@@ -82,7 +82,7 @@ try {
     try {
         if (Test-Path -LiteralPath $Staging) { Remove-Item -LiteralPath $Staging -Recurse -Force }
         $commonHashes = $null
-        $commonPex = $null
+        $commonData = $null
         $archiveRecords = @()
         foreach ($edition in $editions) {
             Assert-SourceUnchanged
@@ -108,12 +108,13 @@ try {
             if (-not $IncludePdb) {
                 Get-ChildItem -LiteralPath (Join-Path $data 'SFSE/Plugins') -Filter '*.pdb' -File | Remove-Item -Force
             }
-            # PEX embeds compilation timestamps; share the first edition's script bytes.
-            $pex = Join-Path $data 'Scripts/OSFUI.pex'
-            if ($commonPex) {
-                Copy-Item -LiteralPath $commonPex -Destination $pex -Force
+            # PEX embeds a compilation timestamp. The shared broker embeds its build-specific PDB path.
+            if ($commonData) {
+                foreach ($relative in 'Scripts/OSFUI.pex', 'SFSE/Plugins/OSF/UI/bin/broker/osfui_browser_broker.exe') {
+                    Copy-Item -LiteralPath (Join-Path $commonData $relative) -Destination (Join-Path $data $relative) -Force
+                }
             } else {
-                $commonPex = $pex
+                $commonData = $data
             }
             & (Join-Path $RepoRoot 'tests/package/test-package.ps1') -DataRoot $data -ExpectedBackend $edition
             Assert-SourceUnchanged
