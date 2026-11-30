@@ -17,6 +17,7 @@ namespace OSFUI::HardwareCursor
 
 		// Window-message thread only.
 		bool g_active{ false };
+		bool g_centerOnCapture{ true };
 		int  g_showRaises{ 0 };  // net ShowCursor(TRUE) calls, undone on Deactivate
 		HCURSOR g_previousCursor{ nullptr };
 		HCURSOR g_appliedCursor{ nullptr };
@@ -55,8 +56,13 @@ namespace OSFUI::HardwareCursor
 		}
 	}
 
-	void Activate(void* a_hwnd)
+	void UpdateCapture(void* a_hwnd, bool a_requested, bool a_foreground)
 	{
+		if (!a_requested) g_centerOnCapture = true;
+		if (!a_requested || !a_foreground) {
+			Deactivate();
+			return;
+		}
 		if (g_active) {
 			return;
 		}
@@ -70,10 +76,13 @@ namespace OSFUI::HardwareCursor
 
 		RECT screen{};
 		if (ClientRectOnScreen(hwnd, screen)) {
-			::SetCursorPos((screen.left + screen.right) / 2, (screen.top + screen.bottom) / 2);
+			if (g_centerOnCapture) {
+				::SetCursorPos((screen.left + screen.right) / 2, (screen.top + screen.bottom) / 2);
+				g_centerOnCapture = false;
+			}
 			::ClipCursor(&screen);
 		}
-		REX::DEBUG("HardwareCursor: activated (showRaises={}, centered + clipped to client)", g_showRaises);
+		REX::DEBUG("HardwareCursor: activated (showRaises={}, clipped to client)", g_showRaises);
 	}
 
 	void Deactivate()

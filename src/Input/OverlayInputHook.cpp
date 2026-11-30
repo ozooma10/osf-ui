@@ -185,9 +185,9 @@ namespace OSFUI::OverlayInputHook
 			auto& runtime = Runtime::Get();
 
 			// Apply capture changes on the window thread.
-			const bool wantHwCursor = runtime.IsInputCaptured() &&
-				(!SurfaceService::Get().InputRenderer() || SurfaceService::Get().FullscreenActive()) && ::GetForegroundWindow() == a_hwnd;
 			const bool keyboardCaptured = runtime.IsInputCaptured();
+			const bool wantsPointer = keyboardCaptured &&
+				(!SurfaceService::Get().InputRenderer() || SurfaceService::Get().FullscreenActive());
 			if (keyboardCaptured != g_keyboardCaptured) {
 				g_keyboardCaptured = keyboardCaptured;
 				g_textInput.Reset();
@@ -200,13 +200,10 @@ namespace OSFUI::OverlayInputHook
 					}
 				}
 			}
-			if (wantHwCursor != HardwareCursor::IsActive()) {
+			const bool hadCursor = HardwareCursor::IsActive();
+			HardwareCursor::UpdateCapture(a_hwnd, wantsPointer, wantsPointer && ::GetForegroundWindow() == a_hwnd);
+			if (hadCursor != HardwareCursor::IsActive()) {
 				g_hasLastAbsoluteClient = false;
-				if (wantHwCursor) {
-					HardwareCursor::Activate(a_hwnd);
-				} else {
-					HardwareCursor::Deactivate();
-				}
 			}
 
 			if (const auto refresh = osfui::browser::RefreshInputStateMessage();

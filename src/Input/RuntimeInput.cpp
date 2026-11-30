@@ -51,7 +51,12 @@ namespace OSFUI
 	{
 		if (m_renderer) m_renderer->SetWindowActive(a_active);
 		if (auto renderer=SurfaceService::Get().InputRenderer()) renderer->SetWindowActive(a_active);
-		if (!a_active) { m_relativePointer.RequestCancel(); SurfaceService::Get().CancelInteraction(); }
+		if (!a_active) {
+			// The window can lose and regain focus between game ticks.
+			m_gamepadFocusLost.store(true);
+			m_relativePointer.RequestCancel();
+			SurfaceService::Get().CancelInteraction();
+		}
 	}
 
 	void Runtime::OnGameWindowRecreated()
@@ -122,7 +127,7 @@ namespace OSFUI
 		m_presentation.CloseActiveMenu();
 	}
 
-	void Runtime::RouteGamepadInput()
+	void Runtime::RouteGamepadInput(bool a_windowActive)
 	{
 		const auto endSession = [this] {
 			if (m_gamepadSession.End()) {
@@ -130,20 +135,40 @@ namespace OSFUI
 			}
 		};
 
+		const bool focusLost = m_gamepadFocusLost.exchange(false);
 		if (!IsInputCaptured() || !m_renderer) {
 			endSession();
 			return;
 		}
 		auto active = SurfaceService::Get().InputView();
 		if (!active) active = m_presentation.ActiveMenu();
-		if (!active) {
+		if (focusLost && m_gamepadSession.Active()) {
+			// A raw page may repeat a held button until its matching release arrives.
+			if (active && *active == m_gamepadView) {
+				DispatchGamepadFrame(*active, m_gamepadSession.Update({}, GamepadSession::Mode::kRaw, m_nowSeconds));
+			}
+			m_gamepadIgnoredButtons.reset();
+			endSession();
+		}
+		if (!a_windowActive || !active) {
 			endSession();
 			return;
 		}
 
+		if (*active != m_gamepadView) {
+			endSession();
+			m_gamepadView = *active;
+		}
+		auto state = m_gamepadSource.Poll(m_nowSeconds);
+		if (!m_gamepadIgnoredButtons) m_gamepadIgnoredButtons = state.buttons;
+		*m_gamepadIgnoredButtons &= state.buttons;
+		state.buttons &= ~*m_gamepadIgnoredButtons;
 		const auto mode = m_viewInputGrants.GamepadModeFor(*active);
-		const auto frame = m_gamepadSession.Update(m_gamepadSource.Poll(m_nowSeconds), mode, m_nowSeconds);
+		DispatchGamepadFrame(*active, m_gamepadSession.Update(state, mode, m_nowSeconds));
+	}
 
+	void Runtime::DispatchGamepadFrame(std::string_view a_view, const GamepadSession::Frame& a_frame)
+	{
 		const auto applyAction = [this](GamepadSession::Action a_action) {
 			std::uint32_t key = 0;
 			switch (a_action) {
@@ -163,33 +188,33 @@ namespace OSFUI
 			if (auto renderer=InputRenderer()) { renderer->InjectKeyEvent(key, true); renderer->InjectKeyEvent(key, false); }
 		};
 
-		for (std::size_t i = 0; i < frame.buttonEdgeCount; ++i) {
-			const auto& edge = frame.buttonEdges[i];
+		for (std::size_t i = 0; i < a_frame.buttonEdgeCount; ++i) {
+			const auto& edge = a_frame.buttonEdges[i];
             if (edge.down && SurfaceService::Get().InputRenderer() &&
                 (edge.idCode == XInputButton::kBack ||
-                    (edge.idCode == XInputButton::kB && *active == osfui::browser::kBrowserView))) {
+                    (edge.idCode == XInputButton::kB && a_view == osfui::browser::kBrowserView))) {
                 SurfaceService::Get().RequestBack();
                 continue;
             }
 			if (m_bridge) {
-				m_bridge->Emit(*active, "ui.gamepad", nlohmann::json{ { "kind", "button" }, { "button", { { "id", edge.idCode }, { "down", edge.down } } } });
+				m_bridge->Emit(a_view, "ui.gamepad", nlohmann::json{ { "kind", "button" }, { "button", { { "id", edge.idCode }, { "down", edge.down } } } });
 			}
 			applyAction(edge.action);
 		}
 
-		if (m_bridge && frame.axesChanged) {
-			m_bridge->Emit(*active, "ui.gamepad", nlohmann::json{ { "kind", "stick" }, { "axes", { { "lx", frame.axes.lx }, { "ly", frame.axes.ly }, { "rx", frame.axes.rx }, { "ry", frame.axes.ry } } } });
+		if (m_bridge && a_frame.axesChanged) {
+			m_bridge->Emit(a_view, "ui.gamepad", nlohmann::json{ { "kind", "stick" }, { "axes", { { "lx", a_frame.axes.lx }, { "ly", a_frame.axes.ly }, { "rx", a_frame.axes.rx }, { "ry", a_frame.axes.ry } } } });
 		}
 
-		applyAction(frame.navigationAction);
-		if (frame.wheelDelta != 0 && SurfaceService::Get().FullscreenActive()) {
+		applyAction(a_frame.navigationAction);
+		if (a_frame.wheelDelta != 0 && SurfaceService::Get().FullscreenActive()) {
 			if (auto surface = SurfaceService::Get().InputRenderer()) {
 				const auto cursor = m_surfacePointer.CursorPosition();
-				surface->InjectMouseWheel(cursor.x, cursor.y, frame.wheelDelta);
+				surface->InjectMouseWheel(cursor.x, cursor.y, a_frame.wheelDelta);
 			}
-		} else if (frame.wheelDelta != 0 && !SurfaceService::Get().InputRenderer()) {
+		} else if (a_frame.wheelDelta != 0 && !SurfaceService::Get().InputRenderer()) {
 			const auto cursor = m_pointerInput.CursorPosition();
-			m_renderer->InjectMouseWheel(cursor.x, cursor.y, frame.wheelDelta);
+			m_renderer->InjectMouseWheel(cursor.x, cursor.y, a_frame.wheelDelta);
 		}
 	}
 

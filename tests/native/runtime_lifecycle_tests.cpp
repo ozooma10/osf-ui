@@ -236,19 +236,71 @@ namespace
         runtime().Update();
         CHECK(!env.rendererWindowActive);
         CHECK(runtime().IsVisible() && runtime().IsInputCaptured() && env.controlsBlocked);
+        const auto gamepadMessages = [] {
+            return std::ranges::count_if(env.sent, [](const auto& message) {
+                return message.view == "acme/menu" && message.body.value("name", "") == "ui.gamepad";
+            });
+        };
+        const auto beforeGamepad = gamepadMessages();
+        env.gamepad.buttons = XInputButton::kB;
+        runtime().Update();
+        runtime().Update();
+        CHECK(gamepadMessages() == beforeGamepad);
+        CHECK(env.backWindowActive.empty());
         env.gameWindowActive = true;
         runtime().EnqueuePresentationRequest(ViewPresentationRequest::Back);
         runtime().Update();
         CHECK(env.rendererWindowActive);
         CHECK(env.backWindowActive == std::vector<bool>{ true }); // Repair before routing Escape.
         CHECK(env.browserFocus && runtime().IsInputCaptured() && env.controlsBlocked);
+        // The game can stop ticking for the entire Alt-Tab. A button first pressed
+        // in the other window must not turn into a new press when the game resumes.
+        env.gamepad.buttons = 0;
+        runtime().Update();
+        const auto beforeReturn = gamepadMessages();
+        runtime().OnGameWindowActivation(false);
+        env.gamepad.buttons = XInputButton::kB;
+        runtime().OnGameWindowActivation(true);
+        runtime().Update();
+        runtime().Update();
+        CHECK(gamepadMessages() == beforeReturn);
+        CHECK(env.backWindowActive == std::vector<bool>{ true });
+        env.gamepad.buttons = 0;
+        runtime().Update();
+        env.gamepad.buttons = XInputButton::kB;
+        runtime().Update();
+        runtime().Update();
+        CHECK(env.backWindowActive == std::vector<bool>({ true, true }));
+        env.gamepad.buttons = 0;
+        runtime().Update();
 
         // Foreground sampling also revokes browser input when no loss message arrives.
+        // Raw pages can repeat until they see the matching release or a neutral stick.
+        const auto gamepadPayloads = [](const nlohmann::json& payload) {
+            return std::ranges::count_if(env.sent, [&](const auto& message) {
+                return message.view == "acme/menu" && message.body.value("name", "") == "ui.gamepad" &&
+                    message.body.at("payload") == payload;
+            });
+        };
+        const nlohmann::json dpadUp = { { "kind", "button" }, { "button", { { "id", XInputButton::kDPadDown }, { "down", false } } } };
+        const nlohmann::json centered = { { "kind", "stick" }, { "axes", { { "lx", 0 }, { "ly", 0 }, { "rx", 0 }, { "ry", 0 } } } };
+        const auto beforeRelease = gamepadPayloads(dpadUp);
+        const auto beforeCenter = gamepadPayloads(centered);
+        env.gamepad.buttons = XInputButton::kDPadDown;
+        env.gamepad.rx = 0.8f;
+        runtime().Update();
         env.gameWindowActive = false;
         runtime().Update();
+        runtime().Update();
+        CHECK(gamepadPayloads(dpadUp) == beforeRelease + 1);
+        CHECK(gamepadPayloads(centered) == beforeCenter + 1);
         CHECK(!env.rendererWindowActive);
+        env.gamepad.rx = 0;
         env.gameWindowActive = true;
         runtime().Update();
+        env.gamepad.buttons = 0;
+        runtime().Update();
+        CHECK(gamepadPayloads(dpadUp) == beforeRelease + 1);
         CHECK(env.rendererWindowActive);
 
         OpenMenu("acme/second");

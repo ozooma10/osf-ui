@@ -127,7 +127,8 @@ namespace OSFUI
 		// Input policy and routing (Input/RuntimeInput.cpp).
 		void ReconcileInputSuppression();
 		// Delivers XInput to the active document as `ui.gamepad` events.
-		void RouteGamepadInput();
+		void RouteGamepadInput(bool a_windowActive);
+		void DispatchGamepadFrame(std::string_view a_view, const GamepadSession::Frame& a_frame);
 
 		// Relative-pointer session; callbacks run on the runtime tick.
 		void ApplyRelativePointerRequest(const ViewRequestQueue::RelativePointerRequest& a_request);
@@ -180,6 +181,10 @@ namespace OSFUI
 		ViewInputGrants m_viewInputGrants;
 		XInputPoller m_gamepadSource;
 		GamepadSession m_gamepadSession;
+		std::atomic_bool m_gamepadFocusLost{ false };
+		std::string m_gamepadView;
+		// Empty until the first sample after focus returns, then mask held buttons until release.
+		std::optional<std::uint32_t> m_gamepadIgnoredButtons{ 0 };
 
 		RetainedStateStore m_retainedState;
 		std::unordered_map<std::string, std::uint32_t> m_viewProtocolFaultCounts;

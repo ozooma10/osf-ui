@@ -48,52 +48,59 @@ int main()
 {
     namespace hardware = OSFUI::HardwareCursor;
     auto hwnd = reinterpret_cast<HWND>(1);
+    const auto open = [&] { hardware::UpdateCapture(hwnd, true, true); };
+    const auto close = [&] { hardware::UpdateCapture(hwnd, false, true); };
 
     // Gameplay can hide the pointer with SetCursor(nullptr) at display count zero.
-    hardware::Activate(hwnd);
+    open();
     CHECK(hardware::IsActive() && cursor == arrow && clipped);
     CHECK(displayCount == 0 && showCalls == 0);
-    hardware::Activate(hwnd);
+    open();
     CHECK(centerCalls == 1); // Repeated activation must not move the mouse again.
-    hardware::Deactivate();
+    hardware::UpdateCapture(hwnd, true, false);
+    CHECK(!hardware::IsActive() && cursor == nullptr && !clipped);
+    open();
+    CHECK(hardware::IsActive() && clipped && centerCalls == 1);
+    close();
     CHECK(!hardware::IsActive() && cursor == nullptr && !clipped);
     CHECK(displayCount == 0 && showCalls == 0);
-    hardware::Deactivate();
+    close();
     CHECK(displayCount == 0);
 
     // Balance only our counter increments; retain changes made by another owner.
     cursor = hand;
     displayCount = -2;
-    hardware::Activate(hwnd);
+    open();
+    CHECK(centerCalls == 2);
     CHECK(cursor == arrow && displayCount == 0);
     ++displayCount;
-    hardware::Deactivate();
+    close();
     CHECK(cursor == hand && displayCount == -1);
 
     // A null shape during capture must not accumulate visibility-counter raises.
     cursor = nullptr;
     displayCount = 0;
     showCalls = 0;
-    hardware::Activate(hwnd);
+    open();
     cursor = nullptr;
     hardware::SetSystemCursorId(32649);
     hardware::Reassert(hwnd);
     CHECK(cursor == hand && showCalls == 0);
-    hardware::Deactivate();
+    close();
     CHECK(cursor == nullptr && displayCount == 0);
 
     // Relinquishing capture must leave a replacement installed by another owner alone.
     hardware::SetSystemCursorId(0);
-    hardware::Activate(hwnd);
+    open();
     cursor = hand;
-    hardware::Deactivate();
+    close();
     CHECK(cursor == hand);
 
     // Repeated open/close or focus-loss cycles cannot leave an arrow behind.
     cursor = nullptr;
     for (int i = 0; i < 20; ++i) {
-        hardware::Activate(hwnd);
-        hardware::Deactivate();
+        open();
+        close();
         CHECK(cursor == nullptr && displayCount == 0 && !clipped);
     }
 
