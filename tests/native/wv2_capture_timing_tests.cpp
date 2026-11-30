@@ -1,4 +1,5 @@
 #include "CaptureTiming.h"
+#include "CaptureVisibility.h"
 #include "check.h"
 #include <cstdio>
 
@@ -21,6 +22,16 @@ namespace
 
 int main()
 {
+	// A show request can arrive before the controller or its document exists.
+	osfui::webview2::CaptureVisibility waiting;
+	waiting.AddVisibleView(false);
+	CHECK(waiting.requested && !waiting.presented && !waiting.complete);
+	waiting.AddVisibleView(true); // A ready sibling can supply a partial frame.
+	CHECK(waiting.presented && !waiting.complete);
+	osfui::webview2::CaptureVisibility revealed;
+	revealed.AddVisibleView(true); // A painted page can legitimately be transparent.
+	CHECK(revealed.presented && revealed.complete);
+
 	const auto original = ReadPolicy();
 	// Emulate an occluded host's coarse-timer policy in this test process only.
 	// Also set an unrelated policy bit to check that it survives both transitions.

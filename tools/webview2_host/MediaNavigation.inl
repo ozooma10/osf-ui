@@ -26,6 +26,7 @@
 				if (view.audio) view.audio->SetLoading(!view.documentNavigation.usable);
 				if (view.documentNavigation.domReady && !view.domSeen) {
 					view.domSeen = true;
+					RevealDocumentWhenReady(view);
 					InitializeCdpInput(view);
 					DrainQueuedViewWork(view);
 				}

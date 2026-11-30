@@ -267,7 +267,7 @@
 			void RetryPendingCapture()
 			{
 				if (!pendingCapture || !pendingCaptureEpoch) return;
-				if (pendingCaptureEpoch != presentationEpoch || !captureHasVisibleView) {
+				if (pendingCaptureEpoch != presentationEpoch || !captureVisibility.presented) {
 					pendingCaptureEpoch = 0;
 					return;
 				}
@@ -321,18 +321,21 @@
 				}
 				slot.lastSerial = serial;
 				lastSlot = writableSlot;
+				lastFrameComplete = captureVisibility.complete;
 				ringWrite = (writableSlot + 1) % kRingSlots;
 				context->Flush();
 				if (!Send(msg::ToJson(msg::Frame{ .slot = lastSlot, .serial = serial,
 					.width = a_width, .height = a_height,
-					.presentationEpoch = a_presentationEpoch }))) return false;
+					.presentationEpoch = a_presentationEpoch, .complete = captureVisibility.complete }))) return false;
 				RecordPerformance(1);
 				if (serial == 1) {
 					log.InfoFwd(std::format("first frame published ({}x{})", a_width, a_height));
 				}
 				if (!captureOpening.view.empty()) {
-					if (auto* view = FindView(captureOpening.view)) view->captureWarm = true;
-					captureOpening = {};
+					if (auto* view = FindView(captureOpening.view); view && view->visual && view->visual.IsVisible()) {
+						view->captureWarm = true;
+						captureOpening = {};
+					}
 				}
 				return true;
 			}
@@ -387,7 +390,7 @@
 
 			void RepublishLatest()
 			{
-				if (!captureOpening.view.empty()) return; // opening requires a fresh capture, never an old ring frame
+				if (!captureVisibility.presented || !lastFrameComplete || !captureOpening.view.empty()) return; // a reveal needs fresh pixels
 				if (!ring[0].texture || ring[lastSlot].lastSerial == 0) return;
 				// Reading a held slot is safe; wait for an ack if no output slot is free.
 				PublishFrame(ring[lastSlot].texture.Get(), ringWidth, ringHeight, presentationEpoch);

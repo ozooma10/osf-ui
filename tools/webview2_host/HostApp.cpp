@@ -5,6 +5,7 @@
 #include "MediaNavigation.h"
 #include "DocumentNavigation.h"
 #include "CaptureTiming.h"
+#include "CaptureVisibility.h"
 #include "CapturePerformance.h"
 
 #include "Core/Ids.h"
@@ -267,7 +268,7 @@ namespace osfui::webview2
 			// Capture callbacks, ring publication and game-message handling share the host STA.
 			bool              captureClosing{ true };
 			unsigned          captureCallbackFailures{};
-			bool              captureHasVisibleView{ false };
+			CaptureVisibility captureVisibility;
 			std::uint32_t      captureCadenceHz{ 0 };
 			CaptureTiming     captureTiming;
 
@@ -283,6 +284,7 @@ namespace osfui::webview2
 			ComPtr<ID3D11Fence> produceFence;
 			std::uint64_t              frameSerial{ 0 };
 			std::uint32_t              lastSlot{ 0 };
+			bool                       lastFrameComplete{ false };
 			std::uint64_t              presentationEpoch{ 0 };
 			std::array<std::uint64_t, kRingSlots> ackedSerials{};
 			std::uint64_t consumeLagDrops{ 0 };
@@ -408,9 +410,13 @@ namespace osfui::webview2
 
 			void RefreshCaptureVisibility()
 			{
-				const bool anyVisible = std::ranges::any_of(views, [](const std::unique_ptr<View>& a_view) { return !a_view->hidden; });
-				const bool changed = std::exchange(captureHasVisibleView, anyVisible) != anyVisible;
-				if (changed) ApplyCaptureCadence();
+				CaptureVisibility next;
+				for (const auto& view : views) {
+					if (!view->hidden) next.AddVisibleView(view->visual && view->visual.IsVisible());
+				}
+				const auto previous = std::exchange(captureVisibility, next);
+				if (previous.presented != next.presented || previous.complete != next.complete) pendingCaptureEpoch = 0;
+				if (previous.requested != next.requested) ApplyCaptureCadence();
 			}
 
 			void HideView(View& a_view)
@@ -438,6 +444,7 @@ namespace osfui::webview2
 				if (!a_view.hidden) {
 					log.Info(std::format("view '{}': show - already visible (visual={})",
 						a_view.id, a_view.visual && a_view.visual.IsVisible()));
+					if (!a_view.remoteContent && (!a_view.visual || !a_view.visual.IsVisible())) return; // promoted on reveal
 					if (captureOpening.view == a_view.id) {
 						PromoteChangedPresentation(a_view); // require a fresh capture even when already shown
 					} else if (PromotePresentation(a_view)) {
@@ -452,26 +459,31 @@ namespace osfui::webview2
 				RefreshCaptureVisibility();
 				if (a_view.controller) a_view.controller->put_IsVisible(TRUE);
 				ReconcileCdpFocus();
-				if (!a_view.remoteContent && a_view.visual && a_view.webView && a_view.domSeen) {
-					a_view.revealPending = true;
-					a_view.revealToken = NewRevealToken();
-					a_view.revealDeadline = ::GetTickCount64() + kRevealTimeoutMs;
-					log.Info(std::format("view '{}': show - reveal pending ({} ms timeout)",
-						a_view.id, kRevealTimeoutMs));
-					const auto revealScript = std::format(
-						L"requestAnimationFrame(function(){{requestAnimationFrame(function(){{"
-						L"chrome.webview.postMessage('{}');}});}});",
-						ToWide(a_view.revealToken));
-					a_view.webView->ExecuteScript(revealScript.c_str(),
-						Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-							[](HRESULT, LPCWSTR) -> HRESULT { return S_OK; }).Get());
+				if (!a_view.remoteContent) {
+					RevealDocumentWhenReady(a_view);
 				} else {
-					log.Info(std::format(
-						"view '{}': show - direct (visual={} webView={} domSeen={})", a_view.id,
-						a_view.visual != nullptr, a_view.webView != nullptr, a_view.domSeen));
 					if (a_view.visual) a_view.visual.IsVisible(true);
+					RefreshCaptureVisibility();
 					PromoteChangedPresentation(a_view);
 				}
+			}
+
+			void RevealDocumentWhenReady(View& a_view)
+			{
+				if (a_view.hidden || a_view.remoteContent || !a_view.domSeen || !a_view.visual ||
+					a_view.visual.IsVisible() || a_view.revealPending) return;
+				a_view.revealPending = true;
+				a_view.revealToken = NewRevealToken();
+				a_view.revealDeadline = ::GetTickCount64() + kRevealTimeoutMs;
+				log.Info(std::format("view '{}': show - reveal pending ({} ms timeout)",
+					a_view.id, kRevealTimeoutMs));
+				const auto revealScript = std::format(
+					L"requestAnimationFrame(function(){{requestAnimationFrame(function(){{"
+					L"chrome.webview.postMessage('{}');}});}});",
+					ToWide(a_view.revealToken));
+				a_view.webView->ExecuteScript(revealScript.c_str(),
+					Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+						[](HRESULT, LPCWSTR) -> HRESULT { return S_OK; }).Get());
 			}
 
 			void CompleteReveal(View& a_view, bool a_timedOut)
@@ -485,7 +497,13 @@ namespace osfui::webview2
 				} else {
 					log.Info(std::format("view '{}': reveal sentinel arrived - showing", a_view.id));
 				}
+				// A show before controller creation has no pixels until this first reveal.
+				// Use the same compositor settling path as a cold launcher open.
+				if (!frameSerial && captureOpening.view.empty()) {
+					captureOpening = { .view = a_view.id, .epoch = (std::max)(presentationEpoch, a_view.pendingPresentationEpoch) };
+				}
 				if (a_view.visual && !a_view.hidden) a_view.visual.IsVisible(true);
+				RefreshCaptureVisibility();
 				PromoteChangedPresentation(a_view);
 			}
 
@@ -696,6 +714,8 @@ namespace osfui::webview2
 						PublishBrowserState(a_view);
 						RecoverPressedMouseButtons(a_view, "main-frame navigation");
 						a_view.domSeen = false;
+					a_view.revealPending = false;
+					a_view.revealToken.clear();
 						a_view.captureWarm = false;
 						SuspendCdpInput(a_view);
 					}
@@ -793,7 +813,8 @@ namespace osfui::webview2
 					(static_cast<float>(width) - static_cast<float>(viewportWidth)) * 0.5f,
 					(static_cast<float>(height) - static_cast<float>(viewportHeight)) * 0.5f,
 					0.0f });
-				a_view.visual.IsVisible(!a_view.hidden);
+				a_view.visual.IsVisible(a_view.remoteContent && !a_view.hidden);
+				RefreshCaptureVisibility();
 				ReorderVisuals();
 				const auto target = a_view.visual.as<::IUnknown>();
 				auto result = a_view.compositionController->put_RootVisualTarget(target.get());
@@ -1197,6 +1218,7 @@ namespace osfui::webview2
 								if (!view->documentNavigation.DomReady(navigationId)) return S_OK;
 								view->mediaNavigation.DomReady(navigationId);
 								view->domSeen = true;
+								RevealDocumentWhenReady(*view);
 								InitializeCdpInput(*view);
 								DrainQueuedViewWork(*view);
 								TickMediaNavigation(*view, ::GetTickCount64());
@@ -1308,7 +1330,7 @@ namespace osfui::webview2
 			void ApplyCaptureCadence()
 			{
 				if (!captureSession) return;
-				const bool visible = captureHasVisibleView;
+				const bool visible = captureVisibility.requested;
 				const std::uint32_t desiredHz = visible ? 60u : 4u;
 				if (captureCadenceHz == desiredHz) return;
 				if (visible) {
@@ -1381,7 +1403,7 @@ namespace osfui::webview2
 					if (!capturedFrame) return;
 					RecordPerformance(0);
 					// Drain captures while hidden so the WGC pool stays current.
-					if (!captureHasVisibleView) return;
+					if (!captureVisibility.presented) return;
 					if (!captureOpening.view.empty() &&
 						(framePresentationEpoch != captureOpening.epoch || AnyRevealPending())) return;
 					auto access = capturedFrame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
