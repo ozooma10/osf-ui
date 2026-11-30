@@ -1,8 +1,8 @@
 # World Screens addon migration and validation
 
-2026-10-19. Local development builds, uncommitted and unpublished. Starcade and
-SSSE now consume the optional `OSFUIWorldScreens.dll` extension. Use the matching
-unreleased core from this checkout; released OSF UI 2.1.0 lacks the surfaces ABI.
+On October 19, 2026, Starcade and SSSE were tested against local development
+builds of the core and the optional `OSFUIWorldScreens.dll` extension. The
+tested extension required the matching core build with the surfaces ABI.
 
 ## Migrated content
 

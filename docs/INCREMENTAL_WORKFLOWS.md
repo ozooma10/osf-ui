@@ -14,3 +14,11 @@ therefore share one compilation. `-Force` requests a fresh compilation.
 
 Run `pwsh -NoProfile -File tests/package/test-workflow-cache.ps1` for the cache's
 failure and invalidation regression checks. No game or browser is launched.
+
+## Deferred CEF staging optimization
+
+The [CEF staging target](../tools/cef_host/CMakeLists.txt) recreates its runtime
+directory on every build, which also removes obsolete SDK files. In the November
+30 measurement, copying 240 files (410 MiB) took 1.36 seconds. Revisit incremental
+staging if developer or CI timings show this copy materially delays builds. Any
+replacement must still remove obsolete files and pass runtime manifest verification.

@@ -3,10 +3,10 @@
 A craftable wall TV for World Screens. Activate **Watch** to open its browser
 fullscreen, choose a website, then close it to keep playing on the TV.
 
-Development content mod: Papyrus and records only, with no DLL. Requires the
-matching unreleased **OSF UI** core and **OSF UI - World Screens** extension, plus
-their SFSE, Address Library and OSF Settings dependencies. Released OSF UI 2.1.0
-does not include the required browser surface APIs.
+This content mod contains Papyrus scripts and game records. Install matching
+builds of **OSF UI** and **OSF UI - World Screens**, along with their SFSE, Address
+Library and OSF Settings dependencies. World Screens requires the core's
+surfaces ABI 1.3.
 
 ## Install and use
 
@@ -72,5 +72,5 @@ retries binding and requests fullscreen; it never queues a delayed automatic ope
 Unload/detach/removal cancels retries and releases the handle. Repeated binding
 does not retire the shared browser.
 
-See the [browser design and verification status](../world-screens/docs/BROWSER_SURFACE.md)
-in the source repository for the remaining browser-runtime acceptance and limitations.
+For the tested playback scenarios and remaining limits, see the
+[browser surface verification notes](../world-screens/docs/BROWSER_SURFACE.md#verification).

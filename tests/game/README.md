@@ -20,16 +20,18 @@ validated, and the complete exact archive is staged. The acceptance consumer
 waits in SFSE Preload for `private_storage.py` to connect to the owned MO2 VFS and
 map normal Documents Settings storage to a private copy. PID, process creation,
 session marker and mapped reads are verified before production Settings loads.
-The runner compares live storage hashes before and after the session. The public
-Settings API, persisted edits, normal F10 menu and input release are exercised.
+The runner compares live storage hashes before and after the session and checks
+the public Settings API and persisted edits. The interactive synthetic suite also
+opens Settings with F10 and checks that closing the menu releases input.
 
 Without that manifest, `-SettingsTestDll` selects an instrumented companion build
 so Settings values remain private; installed assets accompany that DLL. Such a
 run does not establish production Settings acceptance.
 The runner records hashes, checks the selected browser and its loaded payload,
 and refuses an existing Starfield session. It closes its own game normally, with
-the harness's identity-checked cleanup as a fallback. No player profile or save
-is edited. Failed runs and isolated fixture profiles are retained for diagnosis.
+the harness's identity-checked cleanup as a fallback. The run directory retains
+the fixture identity, captures and logs. The harness removes its temporary MO2
+profile and mod after the owned game exits.
 When using an isolated `-HarnessRoot`, the runner also reserves
 `-SharedHarnessRoot` (the primary local harness by default) so concurrent test
 tasks share its desktop lock. A held lock blocks launch without disturbing its
@@ -125,7 +127,7 @@ establish Luma/HDR/frame-generation compatibility, physical controller or IME
 behavior, every resolution/adapter combination, or operation on another machine
 without Evergreen. Those remain separate acceptance checks.
 
-## Background CEF runtime checks
+## Background browser checks
 
 For core cache/lifecycle changes, `-BackgroundChecks` supports either edition
 with a production `-SettingsManifest` and exact `-Package`. It uses the same
@@ -138,12 +140,14 @@ Normal profiles, caches and helper copies are restored by hash. Its journal
 and private storage remain in the run evidence.
 It checks actual HUD pixels, native/Papyrus replies, retained state after reload,
 repeated activation, observed save/load, host recovery and a bounded soak.
-It does not establish interactive input or audio acceptance.
+Keyboard, mouse and audio behavior require separate checks.
 
 ```powershell
 pwsh tests/game/Test-Backend.ps1 -Backend webview2 -BackgroundChecks `
   -Package <exact-production-package.zip> -SettingsManifest <production-settings-manifest.json>
 ```
+
+## CEF runtime checks
 
 `-RuntimeChecks` runs a focused CEF suite without desktop input or focus changes.
 It requires a production Settings archive and an explicitly generated video:
@@ -184,51 +188,11 @@ This scoped suite does not claim keyboard/controller acceptance, every codec,
 an additional game GPU, or Luma/HDR/frame-generation coverage. Failed attempts
 remain in the artifact directory alongside successful runs.
 
-### Verified October 19, 2026
+## Historical acceptance
 
-Run `build/backend-validation/game/20261019-073300-298-cef-stock-runtime` passed
-**68 assertions, zero failures**, with 16 game-window captures and two fresh
-Starfield 1.16.244.0 processes. Test sources were commit `1248ec7`; the unchanged
-production CEF package was built from clean `3c2b849`:
+The earlier CEF runtime probe used package source `3c2b849` and test source
+`1248ec7`. Its local run ID is `20261019-073300-298-cef-stock-runtime`.
 
-- Archive SHA-256: `53EFB38E92F97A9DA2EE3049C58E4ADA40621D326D16D6C4F05FEC81B6723C74`.
-- Helper DLL SHA-256: `8AA5345C61B82B1E53E39B63E7DFB3FC1E328DDBB140D71A6D698E1099051F8C`.
-- Production Settings 1.1.2 archive SHA-256: `EF5183DCBD6A72D7871780FF10EA1FA09621054913AE31F8A7F8B2137788E44A`.
-
-| Check | Observed result |
-| --- | --- |
-| GPU selection | Native game D3D12 LUID `0,954964989` matched Chromium's GPU process; WebGL reported NVIDIA GeForce RTX 3080 / ANGLE D3D11. Game captures contained the rendered HUD. |
-| Video seeking | 10,036,850-byte, 20-second VP8/WebM; bounded and suffix HTTP 206 responses; decoded colors matched seeks to 14.25, 2.5, 9.25 and 18.25 seconds, all at readyState 4; playback resumed. |
-| View isolation | Distinct healthy-HUD game pixels during slow load, renderer crash, automatic recovery, failed navigation/retry and missed reveal. The healthy document survived the sibling renderer crash. |
-| Profile persistence | 622,625-character payload survived in localStorage and IndexedDB, plus a persistent cookie. Normal game/helper shutdown after the write took 924 ms in total, helper exit code 0; a fresh game read the data. Both helpers exited cleanly. |
-
-The original CEF profile was restored byte-for-byte and live Settings hashes
-were unchanged. Consumer publication was error-free in both processes. No new
-production CEF defect was found. The test consumer did expose a transient
-Windows atomic-replace error; `1248ec7` adds bounded retries for access-denied
-and sharing-violation errors without replaying mutations. Earlier diagnostic
-attempts are retained; the final run above supersedes their probe failures.
-
-This is stock-graphics acceptance on this machine's RTX 3080 at a 3440x1409 game
-client size. Other game adapters, codecs, Luma/HDR/frame generation and interactive
-input remain outside this scoped run. The installed WebView2 edition was retained.
-
-### Final 2.1 archives — October 19, 2026
-
-Both final archives from clean `b8b701f` were subsequently tested with the exact
-production Settings 1.1.2 artifact above:
-
-- `20261019-212157-179-webview2-stock`: **100 assertions passed, zero failures**,
-  114 completed observations, 10 visually reviewed captures. Includes keyboard,
-  mouse, focus, Settings F10, menu/HUD, pause, legacy/native/Papyrus, save/load,
-  helper recovery and the full 120-second animation/bridge soak.
-- `20261019-212526-736-cef-stock-runtime`: **68 assertions passed, zero failures**,
-  56 completed observations and 16 captures across two fresh games. Repeated GPU
-  matching, decoded video seeking, view isolation, storage flushing/restoration
-  and graceful exit against the final CEF ZIP.
-
-Both runs used stock graphics on RTX 3080 with a 2560x1409 client. Live Settings
-storage was unchanged, helpers exited with code zero, and there were no evidence
-warnings or device/hook failures. The original CEF profile was restored exactly.
-No new runtime defect was found. The [release record](../../packaging/release-2.1.md)
-pins both archive hashes, source, dependency, deployment and acceptance limits.
+The October 19 record identifies the exact WebView2 and CEF archives from
+`b8b701f`, the production Settings 1.1.2 fixture, and what each game run covered.
+[October 19 archive hashes and game results](../../packaging/release-2.1-2026-10-19.md)

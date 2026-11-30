@@ -4,9 +4,9 @@ Optional extension for material-backed web displays in Starfield. Development ve
 0.1.0; not published. Both projects live in this repository.
 
 Install one OSF UI backend edition, then this extension and a content mod that provides
-screens. **Use OSF UI from this same source revision**: the previously released 2.1.0
-DLL does not export the required `OSFUI_RequestSurfaces` ABI 1.3. The extension checks that
-interface at startup and disables itself when it is missing or incompatible.
+screens. **Use OSF UI from the same source revision as World Screens.** The extension
+requests the `OSFUI_RequestSurfaces` ABI 1.3 at startup and disables itself when
+the interface is missing or incompatible.
 
 This extension has one backend-independent DLL, `SFSE/Plugins/OSFUIWorldScreens.dll`.
 It uses the browser backend selected by the installed OSF UI edition. It ships its own
@@ -21,9 +21,8 @@ Browsing defaults off: enable **Allow web browsing on World Screens** in
 effect on the next launch. This extension ships the schema that declares the setting, so
 players without it never see the option. Websites store cookies and sign-ins in the OSF UI profile folder.
 [OSF Browser TV](../browser-tv/README.md) supplies a separate Papyrus-only craftable
-wall TV; build it with `pwsh tools/build-browser-tv.ps1 -Deploy`. Watch/playback
-and CEF positional audio/lifecycle checks pass; broader acceptance remains in:
-[Browser surface design](docs/BROWSER_SURFACE.md).
+wall TV. Build it with `pwsh tools/build-browser-tv.ps1 -Deploy`. See the
+[browser surface contract](docs/BROWSER_SURFACE.md) for input, consent and playback behavior.
 
 Both editions implement browser audio from loaded TVs, using the world camera as the listener.
 TVs showing the same page share playback and each contributes a positional emitter.
@@ -31,10 +30,10 @@ Sound fades out at 20 m, follows the game's master volume and browser mute, and
 stops when the TV unloads. CEF uses native PCM capture and XAudio2. WebView2 uses
 an embedded, private tab-capture extension and Web Audio HRTF panning; the source
 browser stays muted so startup or capture failure cannot fall back to ordinary output.
-The WebView2 route depends on a Chromium extension allowlist switch verified with
-runtime 155.0.4283.62. Its standalone capture checks pass; production-host and
-in-game positional-audio acceptance remain pending. See the
-[audio implementation and evidence](docs/BROWSER_SURFACE.md#production-webview2-spatial-audio--2026-10-20).
+The WebView2 route depends on a Chromium extension allowlist switch. The October
+20 game run on runtime 155.0.4283.62 verified positional tones, public video
+playback and recovery after the audio collector crashed.
+[WebView2 game-audio results and limits](../../tools/profiling/webview2-game-audio/VALIDATION.md)
 
 ## Ownership and supported screens
 

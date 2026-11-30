@@ -36,4 +36,6 @@ proof of fullscreen admission; inspect the game and compositor logs. Do not open
 the regular Starcade Play overlay for this check, because it uses a different
 view lifecycle.
 
-Record results and remaining gaps in `../../docs/BROWSER_SURFACE.md`.
+Record the tested edition, build, observations and any failed steps with the
+run's evidence. See the [browser surface contract](../../docs/BROWSER_SURFACE.md)
+for the expected input and playback behavior.

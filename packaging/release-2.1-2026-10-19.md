@@ -1,8 +1,8 @@
 # Historical OSF UI 2.1 release record — October 19, 2026
 
-This record applies only to the source and archive hashes below. It is superseded
-for the next update by [the current release record](release-2.1.md). Its Settings
-1.1.2 dependency and acceptance results do not qualify the current candidate.
+This record pairs the October 19 archives with OSF Settings 1.1.2. The
+[October 22 candidate record](release-2.1.md) identifies the later archives
+and their OSF Settings 1.2.0 dependency.
 
 Local release preparation only. Publication, tags, and uploads require separate
 authorization. Public author documentation starts at [the authoring guide](../docs/authoring.md);
@@ -10,7 +10,7 @@ Nexus drafts are in [nexus](nexus/release-2.1-fields.txt).
 
 ## Production dependency
 
-Both editions require OSF Settings 1.1.2 or a compatible newer release. Acceptance
+Both October 19 editions required OSF Settings 1.1.2 or a compatible newer release. Acceptance
 uses this exact production artifact; the version label alone is insufficient:
 
 | Field | Value |

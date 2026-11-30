@@ -1,7 +1,7 @@
-# OSF UI 2.1 release preparation — October 22, 2026
+# OSF UI 2.1 candidate record — October 22, 2026
 
-**Status: candidates built; final game acceptance deferred by the author until
-immediately before release. These archives are not yet qualified for publication.**
+Both candidate archives from `f0eba30d` passed packaging and desktop checks.
+Game acceptance for those exact archives was still pending on October 22.
 
 Both editions require **OSF Settings 1.2.0 or a compatible newer release**, SFSE,
 Address Library, and Starfield 1.16.244.0. WebView2 additionally requires Evergreen;
@@ -112,25 +112,11 @@ The real CEF view-isolation suite passes in
 slow loading, pending-message overflow, failed navigation, missed reveal, and a
 renderer crash. Recovery restores complete compositions; normal shutdown passes.
 
-Earlier attempts are retained: `before/` was invalidated by another Starfield
-session starting, and `after/` received a malformed command-line height
-(`10801440` instead of the intended array). Neither is accepted as a validation
-run. Subsequent checks held the shared harness reservation and had no game
-contention. No game was launched or closed for this investigation. The
-[probe's documented scope](../tools/profiling/backend-bench/README.md) still
-excludes the game's Settings handshake; final game acceptance remains deferred
-by the author.
+### Outstanding game checks for these archives
 
-### Game acceptance deferred
-
-The attempted background CEF runtime run stopped **before game launch** because
-the then-loaded shared harness lacked `New-TemporaryMO2Directory`. Its blocked
-report is `build/backend-validation/game/20261022-151204-190-cef-stock-runtime/`.
-The harness has since incorporated its cleanup module in `ccb0aeac`; a read-only
-check confirms `Common.ps1` now loads the function. The game run was not repeated.
-The author explicitly deferred game testing until immediately before release.
-
-Before publication:
+The desktop probe covered browser output. The October 22 game run stopped
+before launch, leaving the Settings handshake and the following checks open.
+[Desktop benchmark scope](../tools/profiling/backend-bench/README.md)
 
 - Test the exact candidate ZIPs with the production OSF Settings 1.2.0 manifest.
   Cover both editions' input, focus, save/load, launcher handoff and cold opens,
@@ -159,5 +145,5 @@ pwsh tests/game/Test-Backend.ps1 -Backend cef -RuntimeChecks -Package dist/OSF-U
 The retained video is a generated 20-second VP8 fixture, SHA256
 `68209FE14091FE6427FD1686442F2D66838B33FDB02822A020FAD872010C4BEA`.
 
-Do not treat the [October 19 release record](release-2.1-2026-10-19.md) as acceptance
-of this source. That record is historical and used OSF Settings 1.1.2.
+The [October 19 game results](release-2.1-2026-10-19.md) apply to the earlier
+`b8b701f` archives and their OSF Settings 1.1.2 fixture.
