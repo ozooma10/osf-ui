@@ -26,6 +26,13 @@ namespace osfui::webview2
             ULARGE_INTEGER time{.LowPart=ft.dwLowDateTime,.HighPart=ft.dwHighDateTime};
             return time.QuadPart / 10000 - 11644473600000ULL;
         }
+
+        bool MatchesAsset(const std::filesystem::path& file, std::string_view expected)
+        {
+            std::ifstream input(file, std::ios::binary);
+            const std::string bytes{std::istreambuf_iterator<char>(input), {}};
+            return input && bytes == expected;
+        }
     }
 
     std::filesystem::path PrepareAudioExtension(const std::filesystem::path& userData)
@@ -35,13 +42,22 @@ namespace osfui::webview2
         for (const auto& asset : GetEmbeddedAudioExtension()) {
             const auto file = path / asset.name;
             if (!std::filesystem::exists(file)) {
-                std::ofstream output(file, std::ios::binary);
+                // Keep unfinished files outside the extension. Concurrent helpers may publish first.
+                GUID id{};
+                wchar_t name[39]{};
+                if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, name, 39))
+                    throw std::runtime_error("Could not name browser audio extension staging file");
+                const auto staged = path.parent_path() / name;
+                std::ofstream output(staged, std::ios::binary | std::ios::noreplace);
+                if (!output) throw std::runtime_error("Could not stage browser audio extension");
                 output.write(asset.bytes.data(), static_cast<std::streamsize>(asset.bytes.size()));
-                if (!output) throw std::runtime_error("Could not extract browser audio extension");
+                output.close();
+                if (output && MatchesAsset(staged, asset.bytes) &&
+                    MoveFileExW(staged.c_str(), file.c_str(), MOVEFILE_WRITE_THROUGH)) continue;
+                std::error_code ec;
+                std::filesystem::remove(staged, ec);
             }
-            std::ifstream input(file, std::ios::binary);
-            const std::string bytes{std::istreambuf_iterator<char>(input), {}};
-            if (!input || bytes != asset.bytes) throw std::runtime_error("Browser audio extension cache differs from embedded assets");
+            if (!MatchesAsset(file, asset.bytes)) throw std::runtime_error("Browser audio extension cache differs from embedded assets");
         }
         return path;
     }

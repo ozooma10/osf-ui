@@ -494,6 +494,15 @@ namespace osfui::browser::msg
 		};
 	};
 
+	// Only the page handshake opens early replay. Ordinary pre-load traffic stays bounded.
+	[[nodiscard]] inline bool IsPageGreeting(std::string_view text)
+	{
+		const auto message = OSFUI::Json::Parse(text);
+		return message && !message->contains("id") && OSFUI::Json::GetObject(*message, "payload") &&
+			OSFUI::Json::Get(*message, "kind", "") == "send" &&
+			OSFUI::Json::Get(*message, "name", "") == "osfui.hello";
+	}
+
 	struct Console
 	{
 		static constexpr std::string_view kType = "console";

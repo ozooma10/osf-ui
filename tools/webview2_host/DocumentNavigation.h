@@ -10,7 +10,7 @@ namespace osfui::webview2
     {
         std::uint64_t id{};
         bool loading{}, usable{}, domReady{};
-        bool committed{}, errorPage{};
+        bool committed{}, errorPage{}, greeted{};
 
         [[nodiscard]] bool Current(std::uint64_t value) const { return value && value == id; }
         void Start(std::uint64_t value)
@@ -18,14 +18,14 @@ namespace osfui::webview2
             if (Current(value)) return; // Redirects retain the navigation ID.
             id = value;
             loading = true;
-            committed = errorPage = false;
+            committed = errorPage = greeted = false;
         }
         void Commit(std::uint64_t value, bool isErrorPage)
         {
             if (!Current(value) || !loading) return;
             committed = true;
             errorPage = isErrorPage;
-            usable = domReady = false;
+            usable = domReady = greeted = false;
         }
         bool DomReady(std::uint64_t value)
         {

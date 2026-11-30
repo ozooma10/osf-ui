@@ -62,6 +62,12 @@ namespace OSFUI
 			return result;
 		}
 		bool HasRecorded() const { return m_hasRecorded.load(std::memory_order_acquire); }
+		void DiscardRecorded(std::uintptr_t a_list)
+		{
+			std::scoped_lock lock(m_mutex);
+			m_state.DiscardRecorded(a_list);
+			m_hasRecorded.store(m_state.HasRecorded(), std::memory_order_release);
+		}
 		bool HasRecorded(std::span<const std::uintptr_t> a_lists) const
 		{
 			std::scoped_lock lock(m_mutex);

@@ -132,9 +132,11 @@ try {
             Assert-SourceUnchanged
             $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
             "$hash  $([IO.Path]::GetFileName($archive))" | Set-Content -LiteralPath ($archive + '.sha256') -Encoding utf8NoBOM
+            $sourceChanges = @(& git -C $RepoRoot status --porcelain --untracked-files=normal --ignore-submodules=none)
+            if ($LASTEXITCODE) { throw 'Cannot determine package source status' }
             [ordered]@{
                 backend = $edition; version = $Version; sourceCommit = $sourceCommit
-                sourceDirty = [bool](& git status --porcelain --untracked-files=normal --ignore-submodules)
+                sourceDirty = $sourceChanges.Count -gt 0
                 archiveSha256 = $hash; files = $files
             } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath ($archive + '.manifest.json') -Encoding utf8NoBOM
             $archiveRecords += [pscustomobject]@{ backend = $edition; archive = $archive; sha256 = $hash }

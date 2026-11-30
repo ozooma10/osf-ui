@@ -149,6 +149,12 @@ namespace OSFUI
 			return std::ranges::any_of(m_reads, [](const Read& a_read) { return a_read.list != 0; });
 		}
 
+		// A failed Close prevents this command list from reaching the queue.
+		void DiscardRecorded(std::uintptr_t a_list)
+		{
+			std::erase_if(m_reads, [&](const Read& read) { return read.list && read.list == a_list; });
+		}
+
 		// queue == 0 means the completion signal failed. Keep those reads until teardown.
 		void Submitted(std::span<const std::uintptr_t> a_lists, std::uintptr_t a_queue, std::uint64_t a_value)
 		{

@@ -1114,6 +1114,13 @@ namespace osfui::webview2
 								return S_OK;
 							}
 							if (HandlePerformanceMessage(*view, text)) return S_OK;
+							// A trusted page can greet before DOMContentLoaded. Its bridge already receives replies.
+							auto& navigation = view->documentNavigation;
+							if (!view->domSeen && navigation.loading && navigation.committed && !navigation.errorPage &&
+								!navigation.greeted && msg::IsPageGreeting(text)) {
+								navigation.greeted = true;
+								DrainQueuedViewWork(*view);
+							}
 							Send(msg::ToJson(msg::WebMessage{ .view = view->id,
 								.json = std::move(text) }));
 							return S_OK;
@@ -1405,6 +1412,7 @@ namespace osfui::webview2
 				if (!a_view.webView || !a_view.securityReady) return;
 				if (a_view.pendingNavigate) {
 					a_view.domSeen = false;
+					a_view.documentNavigation.greeted = false;
 					SuspendCdpInput(a_view);
 					a_view.currentUrl = *a_view.pendingNavigate;
 					a_view.pendingNavigate.reset();
@@ -1417,7 +1425,7 @@ namespace osfui::webview2
 							.code = static_cast<std::int32_t>(hr) }));
 					}
 				}
-				if (!a_view.domSeen) return;
+				if (!a_view.domSeen && !(a_view.documentNavigation.loading && a_view.documentNavigation.greeted)) return;
 				if (a_view.remoteContent) return;
 				for (auto& message : a_view.queuedPostWeb) {
 					const auto wide = ToWide(message);

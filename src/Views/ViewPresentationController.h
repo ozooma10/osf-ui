@@ -44,6 +44,7 @@ namespace OSFUI
 		[[nodiscard]] std::optional<std::string> ActiveMenu() const;
 		[[nodiscard]] bool IsOpen(std::string_view a_id) const;
 		[[nodiscard]] bool IsInstantiated(std::string_view a_id) const;
+		[[nodiscard]] bool HasInstantiatedViews() const { return !m_instantiated.empty(); }
 
 		// HUDs at z 0..999, the active menu at 1000.
 		struct Layer

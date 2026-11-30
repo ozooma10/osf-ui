@@ -34,6 +34,8 @@ namespace OSFUI
         void SetCursorHandler(std::function<void(std::uint32_t)> handler) { m_cursor = std::move(handler); }
         bool IsInstantiated(std::string_view) const;
         bool TakeInstancesChanged() { return std::exchange(m_instancesChanged, false); }
+        bool CatalogChanged() const { return m_catalogChanged; }
+        bool TakeCatalogChanged() { return std::exchange(m_catalogChanged, false); }
         // File worker: pin entry ownership while refreshing its isolated mirror.
         bool RefreshModFiles(std::string_view);
         // Runtime tick: navigate only the surface documents whose files were refreshed.
@@ -54,6 +56,7 @@ namespace OSFUI
         bool PublishAudioScene(const char*, const API::Surfaces::AudioScene&) noexcept override;
         bool PublishScreenCount(const char*, std::uint32_t) noexcept override;
     private:
+        enum class LoadStatus { Unloaded, Loading, Loaded, Failed };
         struct Entry
         {
             ViewManifest manifest;
@@ -65,7 +68,7 @@ namespace OSFUI
             std::size_t refreshPins{}; // m_mutex; retirement waits for mirror workers
             std::uint32_t screenCount{}; // m_mutex; logical bindings, not feed leases
             bool screenCountChanged{}; // m_mutex; publish on the runtime tick
-            bool loaded{}, failed{};
+            LoadStatus loadStatus{LoadStatus::Unloaded};
             bool browserEnabled{}, browserFullscreen{}, browserGuide{};
             nlohmann::json browserState = nlohmann::json::object();
             std::string browserError;
@@ -89,6 +92,7 @@ namespace OSFUI
         std::shared_ptr<Entry> Find(API::Surfaces::Handle) const;
         void Start(const std::shared_ptr<Entry>&);
         void Navigate(Entry&);
+        void SetLoadStatus(Entry&, LoadStatus);
         void BrowserLayout(Entry&);
         nlohmann::json BrowserState(const Entry&) const;
         void BrowserRequest(std::string_view action, const nlohmann::json&, MessageBridge&);
@@ -113,6 +117,7 @@ namespace OSFUI
         MessageBridge* m_bridge{};
         bool m_developerMode{};
         bool m_instancesChanged{}; // runtime tick only
+        bool m_catalogChanged{};
         std::function<std::optional<std::string>()> m_language;
         std::function<void(std::string_view)> m_resetPage;
         std::function<bool()> m_browserAllowed;

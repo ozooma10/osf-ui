@@ -135,16 +135,7 @@ namespace OSFUI
 		}
 		UpdateDevViewReloadMods();
 		API::BridgeApi::Get().SetViewInstantiated(a_id, false);
-		bool instantiatedViewRemains = false;
-		for (const auto& manifest : m_views.All()) {
-			if (m_presentation.IsInstantiated(manifest.id)) {
-				instantiatedViewRemains = true;
-				break;
-			}
-		}
-		if (!instantiatedViewRemains) {
-			API::BridgeApi::Get().SetBridgeAvailability(false);
-		}
+		UpdateBridgeAvailability();
 		if (m_bridge) {
 			Compat::V1::Papyrus::CloseView(*m_bridge, a_id);
 			m_bridge->OnViewDestroyed(a_id);

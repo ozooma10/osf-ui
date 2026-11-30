@@ -673,8 +673,21 @@ void SurfaceInputLifecycle()
     PluginLoad(); PostLoad(); DataReady(); LoadHud();
     const auto overlayFailure=env.failure;
     auto& service = SurfaceService::Get();
+    const auto catalogStatus = [](std::string_view viewer) -> std::string {
+        if (const auto catalog = StateFor(viewer, "views")) {
+            for (const auto& item : catalog->at("views"))
+                if (item.at("id") == "acme/screen") return item.at("loadState").get<std::string>();
+        }
+        return {};
+    };
     const auto lease=service.Acquire("acme/screen");
-    runtime().Update(); QueueLoad("acme/screen"); QueueHello("acme/screen"); runtime().Update();
+    runtime().Update();
+    CHECK(catalogStatus("acme/hud") == "loading");
+    QueueLoad("acme/screen"); QueueHello("acme/screen");
+    // Inspect the greeting itself, before the runtime finishes its notification pass.
+    env.notifications.push_back([&] { CHECK(catalogStatus("acme/screen") == "loaded"); });
+    runtime().Update();
+    CHECK(catalogStatus("acme/hud") == "loaded");
     CHECK(service.HasAvailableViews() && service.LoadState("acme/screen") == std::string_view("loaded"));
     std::vector<API::Surfaces::Phase> phases;
     const auto callback=+[](std::uint64_t,API::Surfaces::Phase phase,const char*,void* context) noexcept {
@@ -732,8 +745,19 @@ void SurfaceInputLifecycle()
         CHECK(env.restarts==expected);
     };
     // Recovery belongs to the failed host: the healthy surface keeps its document and raw mode.
+    API::Request deferred{};
+    CHECK(api().RegisterRequest("acme.worker", [](const API::Request& request, void* context) noexcept {
+        *static_cast<API::Request*>(context) = request;
+    }, &deferred));
+    runtime().Update();
+    env.message("acme/screen", R"({"kind":"request","name":"worker","id":"surface-reply","payload":{}})");
+    CHECK(deferred.m_token);
+    env.notifications.push_back([deferred] { std::thread([deferred] { deferred.Reply("42"); }).join(); });
     QueueFailure("host-connection");
     runtime().Update();
+    CHECK(std::ranges::count_if(env.sent, [](const auto& msg) {
+        return msg.view == "acme/screen" && msg.body.value("id","") == "surface-reply" && msg.body.at("payload") == 42;
+    }) == 1);
     waitForRestart(1);
     QueueLoad("acme/hud"); QueueHello("acme/hud"); runtime().Update(); runtime().Update();
     CHECK(std::ranges::count(env.navigations,"acme/hud")==2);
@@ -743,6 +767,7 @@ void SurfaceInputLifecycle()
     env.gamepad={}; runtime().Update();
     // Replacing the surface's own document cancels input and clears its previous raw-mode grant.
     QueueFailure("host-connection",0,"surface-acme!screen"); runtime().Update();
+    CHECK(catalogStatus("acme/hud") == "failed");
     CheckReleased();
     CHECK((phases==std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended}));
     waitForRestart(2);
@@ -764,6 +789,7 @@ void SurfaceInputLifecycle()
     env.gameWindowActive=false; runtime().Update(); CheckReleased();
     CHECK((phases==std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended}));
     service.Release(lease); runtime().Update();
+    CHECK(service.LoadState("acme/screen") == std::string_view("unloaded"));
 }
 
 void SurfaceFullscreenLifecycle()
@@ -1011,6 +1037,22 @@ void BrowserConsentLifecycle(bool enabled, bool failedRead)
     env.hosts.at(host).message(view,R"({"kind":"request","id":"consent-nav","name":"browser.navigate","payload":{"input":"example.com"}})");
     CHECK(env.browserCommands.empty() == !allowed);
     if (!allowed) CHECK(env.sent.back().body["payload"]["code"] == "browsing-disabled");
+    if (allowed) {
+        int calls = 0;
+        CHECK(api().RegisterRequest("browser.navigate", [](const API::Request& request, void* context) noexcept {
+            ++*static_cast<int*>(context);
+            request.Reply("null");
+        }, &calls));
+        runtime().Update();
+        const auto navigate = R"({"kind":"request","id":"route","name":"browser.navigate","payload":{"input":"example.org"}})";
+        env.hosts.at("").message("acme/hud", navigate);
+        env.hosts.at(host).message(view, navigate);
+        CHECK(calls == 1 && env.browserCommands.size() == 2);
+        api().RemoveOwnedEndpoint("browser.navigate", &calls);
+        runtime().Update();
+        env.hosts.at(host).message(view, navigate);
+        CHECK(calls == 1 && env.browserCommands.size() == 3);
+    }
     CHECK(env.diagnostics.Has("settings.allowWebBrowsing") == failedRead);
     service.Release(lease); service.Release(plain); runtime().Update();
 }

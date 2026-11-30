@@ -109,6 +109,13 @@ namespace OSFUI
 		if (m_renderer) m_renderer->DrainNotifications();
 		SurfaceService::Get().Update(m_dataLoaded);
 		if (SurfaceService::Get().TakeInstancesChanged()) UpdateDevViewReloadMods();
+		if (SurfaceService::Get().TakeCatalogChanged()) BroadcastViewsData();
+	}
+
+	void Runtime::UpdateBridgeAvailability()
+	{
+		const bool overlayAvailable = m_browserHostRecovery.IsAvailable() && m_presentation.HasInstantiatedViews();
+		API::BridgeApi::Get().SetBridgeAvailability(overlayAvailable || SurfaceService::Get().HasAvailableViews());
 	}
 
 	void Runtime::ProcessRendererFrame()
@@ -158,9 +165,7 @@ namespace OSFUI
 		RouteGamepadInput();
 		DrainSurfacePointer();
 		ProcessRendererFrame();
-        const bool overlayAvailable = m_browserHostRecovery.IsAvailable() && std::ranges::any_of(m_views.All(),
-            [this](const auto& view) { return m_presentation.IsInstantiated(view.id); });
-        API::BridgeApi::Get().SetBridgeAvailability(overlayAvailable || SurfaceService::Get().HasAvailableViews());
+		UpdateBridgeAvailability();
 		// Process queued replies before checking timeouts.
 		if (m_bridge) m_bridge->Tick(now);
 		m_relativePointer.Drain();

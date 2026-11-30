@@ -119,10 +119,21 @@ namespace osfui::cefhost
         }
         void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra) override
         {
-            if (extra) documents_[browser->GetIdentifier()] = {
-                extra->GetString("view").ToString(), extra->GetBool("legacy"), extra->GetBool("remoteContent"), extra->GetBool("devMode") };
+            auto& document = documents_[browser->GetIdentifier()];
+            ++document.browsers;
+            if (extra) {
+                document.id = extra->GetString("view").ToString();
+                document.legacy = extra->GetBool("legacy");
+                document.remoteContent = extra->GetBool("remoteContent");
+                document.devMode = extra->GetBool("devMode");
+            }
         }
-        void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override { documents_.erase(browser->GetIdentifier()); }
+        void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override
+        {
+            // A replacement renderer browser can already be using this ID.
+            const auto found = documents_.find(browser->GetIdentifier());
+            if (found != documents_.end() && --found->second.browsers == 0) documents_.erase(found);
+        }
         void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override
         {
             const auto found = documents_.find(browser->GetIdentifier());
@@ -132,17 +143,17 @@ namespace osfui::cefhost
             CefRefPtr<CefV8Exception> networkError;
             context->Eval(std::string(kNetworkScript), frame->GetURL(), 0, networkResult, networkError);
             if (!frame->IsMain()) return;
-            const auto& [id, legacy, remoteContent, devMode] = found->second;
+            const auto& document = found->second;
             if (!browser::IsTrustedViewDocumentUri(frame->GetURL().ToWString(), browser::kViewHost,
-                ToWide(OSFUI::Ids::ModOf(id)), ToWide(ViewName(id)))) return;
+                ToWide(OSFUI::Ids::ModOf(document.id)), ToWide(ViewName(document.id)))) return;
             auto handler = CefRefPtr<Binding>(new Binding);
             const auto attributes = static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE);
             for (const auto* name : { "__osfCefPost", "__osfCefReveal" })
                 context->GetGlobal()->SetValue(name, CefV8Value::CreateFunction(name, handler), attributes);
             CefRefPtr<CefV8Value> result;
             CefRefPtr<CefV8Exception> error;
-            const auto script = std::string(kBridgeScript) + (legacy ? std::string(kLegacyScript) : "") +
-                (devMode ? std::string(kPerformanceScript) : "");
+            const auto script = std::string(kBridgeScript) + (document.legacy ? std::string(kLegacyScript) : "") +
+                (document.devMode ? std::string(kPerformanceScript) : "");
             if (!context->Eval(script, frame->GetURL(), 0, result, error)) {
                 auto failure = CefProcessMessage::Create("osfui.bridge-error");
                 failure->GetArgumentList()->SetString(0, error ? error->GetMessage() : "CEF bridge injection failed");
@@ -167,7 +178,7 @@ namespace osfui::cefhost
             return true;
         }
     private:
-        struct Document { std::string id; bool legacy{}, remoteContent{}, devMode{}; };
+        struct Document { std::string id; bool legacy{}, remoteContent{true}, devMode{}; unsigned browsers{}; };
         std::map<int, Document> documents_;
         IMPLEMENT_REFCOUNTING(Application);
     };
@@ -199,6 +210,7 @@ namespace osfui::cefhost
         UINT mouseButtons{};
         std::set<UINT> keys;
         PendingMessages pendingWeb;
+        bool webMessagesReady{};
         bool pendingOverflowWarned{}, pageSizeWarned{}, pageRateWarned{};
         ULONGLONG pageWindow{};
         UINT pageMessages{};
@@ -214,6 +226,7 @@ namespace osfui::cefhost
         void ReleaseInput();
         void Reveal();
         void Deliver(std::string payload);
+        void EnableWebMessages();
         std::unique_ptr<SpatialAudio> audio;
         CefRefPtr<CefAudioHandler> GetAudioHandler() override { return audio ? this : nullptr; }
         bool GetAudioParameters(CefRefPtr<CefBrowser>, CefAudioParameters& p) override {
@@ -481,7 +494,7 @@ namespace osfui::cefhost
             }
             if (found != views.end()) {
                 auto& view = *found->second;
-                view.ReleaseInput(); view.loaded = false; view.reveal.Reset();
+                view.ReleaseInput(); view.loaded = view.webMessagesReady = false; view.reveal.Reset();
                 view.surface.Clear(); view.popup.Clear(); view.popupShown = false;
                 MarkDirty();
                 view.browser->GetMainFrame()->LoadURL(url);
@@ -863,7 +876,7 @@ namespace osfui::cefhost
     {
         if (remoteContent) return;
 
-        if (!loaded || !browser) {
+        if (!webMessagesReady || !browser) {
             if (!pendingWeb.Push(std::move(payload)) && !std::exchange(pendingOverflowWarned, true))
                 owner.Log("view '" + id + "': pending web messages exceeded the 64-message/8-MiB cap; dropping oldest");
             return;
@@ -871,6 +884,12 @@ namespace osfui::cefhost
         auto message = CefProcessMessage::Create("osfui.receive");
         message->GetArgumentList()->SetString(0, payload);
         browser->GetMainFrame()->SendProcessMessage(PID_RENDERER, message);
+    }
+    void View::EnableWebMessages()
+    {
+        if (std::exchange(webMessagesReady, true)) return;
+        auto messages = pendingWeb.Take(); pendingOverflowWarned = false;
+        for (auto& message : messages) Deliver(std::move(message));
     }
     bool View::CurrentMainFrame(CefRefPtr<CefFrame> frame) const
     {
@@ -881,7 +900,7 @@ namespace osfui::cefhost
     {
         if (!CurrentMainFrame(frame)) return;
         loadState.Start(frame->GetIdentifier().ToString());
-        ReleaseInput(); loaded = false; reveal.Reset(); popupShown = false; owner.MarkDirty(); PublishBrowserState();
+        ReleaseInput(); loaded = webMessagesReady = false; reveal.Reset(); popupShown = false; owner.MarkDirty(); PublishBrowserState();
     }
     void View::OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status)
     {
@@ -896,9 +915,8 @@ namespace osfui::cefhost
         PublishBrowserState();
         owner.Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = !loaded, .url = frame->GetURL().ToString(),
             .description = loaded ? "" : "CEF document load failed", .code = status }));
-        if (!loaded) return;
-        auto messages = pendingWeb.Take(); pendingOverflowWarned = false;
-        for (auto& message : messages) Deliver(std::move(message));
+        if (!loaded) { webMessagesReady = false; return; }
+        EnableWebMessages();
         if (!hidden) Reveal();
         owner.ReconcileFocus();
     }
@@ -910,7 +928,7 @@ namespace osfui::cefhost
         if (owner.init.devMode) owner.Log("CEF navigation error: " + std::to_string(code) +
             "; loading=" + std::to_string(browser && browser->IsLoading()) + "; text=" + text.ToString());
         loadState.Fail(frame->GetIdentifier().ToString());
-        ReleaseInput(); loaded = false; reveal.Reset();
+        ReleaseInput(); loaded = webMessagesReady = false; reveal.Reset();
         PublishBrowserState();
         owner.MarkDirty();
         owner.Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = true, .url = url.ToString(),
@@ -1014,14 +1032,14 @@ namespace osfui::cefhost
     }
     void View::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus status, int code, const CefString& text)
     {
-        ReleaseInput(); loaded = false; reveal.Reset(); surface.Clear(); popup.Clear(); owner.MarkDirty();
+        ReleaseInput(); loaded = webMessagesReady = false; reveal.Reset(); surface.Clear(); popup.Clear(); owner.MarkDirty();
         owner.Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = true,
             .description = "CEF renderer terminated (status " + std::to_string(status) + "): " + text.ToString(), .code = code }));
     }
     bool View::OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefProcessId source,
         CefRefPtr<CefProcessMessage> message)
     {
-        if (source != PID_RENDERER || !frame->IsMain() || !Trusted(frame->GetURL()) || closing) return false;
+        if (source != PID_RENDERER || !CurrentMainFrame(frame) || !Trusted(frame->GetURL())) return false;
         const auto payload = message->GetArgumentList()->GetString(0).ToString();
         if (payload.size() > browser::kMaxPageMessageBytes) {
             if (!std::exchange(pageSizeWarned, true)) owner.Log("view '" + id + "': dropped page message over the 64 KiB limit");
@@ -1034,6 +1052,8 @@ namespace osfui::cefhost
                 if (!std::exchange(pageRateWarned, true)) owner.Log("view '" + id + "': page-message rate exceeded 128/s; excess messages are dropped");
                 return true;
             }
+            // A trusted document can greet and receive its replay before OnLoadEnd.
+            if (!webMessagesReady && msg::IsPageGreeting(payload)) EnableWebMessages();
             owner.Send(msg::ToJson(msg::WebMessage{ .view = id, .json = payload }));
         } else if (message->GetName() == "osfui.reveal") {
             if (!hidden && loaded && payload == std::to_string(reveal.Token()) && reveal.Sentinel()) {

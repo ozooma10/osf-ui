@@ -25,9 +25,13 @@ namespace OSFUI
     {
         m_bridge = &bridge; m_developerMode = developer; m_language = std::move(language);
         m_resetPage = std::move(resetPage); m_browserAllowed = std::move(browserAllowed);
-        for (const auto* action : {"navigate","back","forward","reload","stop","home","mute","clearData","close","getState","guide"})
-            bridge.RegisterRequest(std::string("browser.") + action,
-                [this, action](const nlohmann::json& payload, MessageBridge& b) { BrowserRequest(action, payload, b); });
+        for (const auto* action : {"navigate","back","forward","reload","stop","home","mute","clearData","close","getState","guide"}) {
+            const auto name = std::string("browser.") + action;
+            const auto handler = [this, action](const nlohmann::json& payload, MessageBridge& b) { BrowserRequest(action, payload, b); };
+            // TV chrome resolves its owner-qualified name first. Native consumers can still use the global name.
+            bridge.RegisterRequest(std::format("{}.{}", Ids::ModOf(osfui::browser::kBrowserView), name), handler);
+            bridge.RegisterRequest(name, handler);
+        }
     }
     nlohmann::json SurfaceService::BrowserState(const Entry& e) const
     {
@@ -61,7 +65,7 @@ namespace OSFUI
     {
         const auto found = std::ranges::find_if(m_entries, [&](const auto& e) {
             return e->manifest.id == b.CurrentSource() && e->manifest.id == osfui::browser::kBrowserView &&
-                !e->manifest.browserChrome.empty() && e->host && !e->failed;
+                !e->manifest.browserChrome.empty() && e->host && e->loadStatus != LoadStatus::Failed;
         });
         if (found == m_entries.end()) { b.Reject("browser-forbidden","Browser controls belong to the trusted browser chrome"); return; }
         auto& e = **found;
@@ -173,7 +177,7 @@ namespace OSFUI
     void SurfaceService::Navigate(Entry& entry)
     {
         entry.audioSent=0;
-        entry.loaded = false;
+        SetLoadStatus(entry, LoadStatus::Loading);
         if (m_resetPage) m_resetPage(entry.manifest.id);
         m_bridge->OnViewCreated(entry.manifest.id);
         API::BridgeApi::Get().SetViewInstantiated(entry.manifest.id, true);
@@ -203,13 +207,13 @@ namespace OSFUI
         if (!host->Initialize({.width=entry->manifest.width, .height=entry->manifest.height, .devMode=m_developerMode,
             .backend=kCompiledBrowserBackend, .resolveLanguage=m_language, .dataDir=Paths::DataDir(), .instanceName="surface-"+profile,
             .remoteMode=entry->browserEnabled})) {
-            entry->failed = true; return;
+            SetLoadStatus(*entry, LoadStatus::Failed); return;
         }
         { std::scoped_lock lock(m_mutex);
           entry->host = std::move(host); entry->gpu = std::make_shared<SurfaceFrames>(entry->host->Frames()); }
         m_instancesChanged = true;
         entry->host->SetWebMessageHandler([this, weak=std::weak_ptr(entry)](std::string_view id, std::string_view json) {
-            if (const auto e=weak.lock(); e && !e->failed && id == e->manifest.id) m_bridge->HandleWebMessage(id, json);
+            if (const auto e=weak.lock(); e && e->loadStatus != LoadStatus::Failed && id == e->manifest.id) m_bridge->HandleWebMessage(id, json);
         });
         entry->host->SetLoadHandler([this, weak=std::weak_ptr(entry)](const BrowserHostClient::LoadEvent& event) {
             if (const auto e=weak.lock()) {
@@ -218,7 +222,7 @@ namespace OSFUI
                     BrowserLayout(*e); return; // Site errors do not retire the chrome or end interaction.
                 }
                 if (event.viewId != e->manifest.id || (!event.failed && !e->recovery.IsAvailable() && !e->recovery.CanAcceptResponse())) return;
-                e->loaded = !event.failed; e->failed = event.failed;
+                SetLoadStatus(*e, event.failed ? LoadStatus::Failed : LoadStatus::Loaded);
                 if (event.failed) { (void)e->recovery.OnFailure(Now(), true); if (InputView() == e->manifest.id) CancelInteraction(); }
                 else { e->recovery.OnResponse(Now()); }
             }
@@ -248,7 +252,7 @@ namespace OSFUI
         entry->host->SetFailureHandler([this, weak=std::weak_ptr(entry)](const BrowserHostClient::FailureEvent& event) {
             if (const auto e=weak.lock()) {
                 RejectBrowserRequests(*e);
-                e->loaded=false; e->failed=true;
+                SetLoadStatus(*e, LoadStatus::Failed);
                 if (BrowserHostRecovery::IsRetryable(event.stage, event.errorCode)) (void)e->recovery.OnFailure(Now(), true);
                 else (void)e->recovery.OnFailure(Now(), false);
                 if (InputView() == e->manifest.id) CancelInteraction();
@@ -288,10 +292,10 @@ namespace OSFUI
                     host->Shutdown();
                     host.reset();
                 });
-                e->loaded=false; e->failed=false; e->recovery.Reset();
+                SetLoadStatus(*e, LoadStatus::Unloaded); e->recovery.Reset();
                 continue;
             }
-            if (demand && !e->host && !e->failed) Start(e);
+            if (demand && !e->host && e->loadStatus != LoadStatus::Failed) Start(e);
             if (!e->host) continue;
             e->host->DrainNotifications();
             bool countChanged;
@@ -303,7 +307,7 @@ namespace OSFUI
                 (void)e->recovery.ExpireResponseWait(Now());
                 e->recovery.ObserveHealth(Now());
                 if (e->recovery.BeginDueAttempt(Now())) {
-                    e->failed=false; e->host->RestartAfterFailure(); Navigate(*e);
+                    e->host->RestartAfterFailure(); Navigate(*e);
                 }
             }
             if (e->browserEnabled) {
@@ -321,12 +325,22 @@ namespace OSFUI
             e->host->Update();
         }
     }
+    void SurfaceService::SetLoadStatus(Entry& entry, LoadStatus status)
+    {
+        if (std::exchange(entry.loadStatus, status) != status) m_catalogChanged = true;
+    }
     bool SurfaceService::HasAvailableViews() const
-    { return std::ranges::any_of(m_entries, [](const auto& e) { return e->host && !e->failed && e->loaded; }); }
+    { return std::ranges::any_of(m_entries, [](const auto& e) { return e->loadStatus == LoadStatus::Loaded; }); }
     const char* SurfaceService::LoadState(std::string_view id) const
     {
-        for (const auto& e : m_entries) if (e->manifest.id == id)
-            return e->failed ? "failed" : (!e->host ? "unloaded" : (e->loaded ? "loaded" : "loading"));
+        for (const auto& e : m_entries) if (e->manifest.id == id) {
+            switch (e->loadStatus) {
+            case LoadStatus::Unloaded: return "unloaded";
+            case LoadStatus::Loading: return "loading";
+            case LoadStatus::Loaded: return "loaded";
+            case LoadStatus::Failed: return "failed";
+            }
+        }
         return "unloaded";
     }
     bool SurfaceService::IsInstantiated(std::string_view id) const
@@ -364,7 +378,7 @@ namespace OSFUI
     {
         bool reloaded = false;
         for (const auto& e : m_entries) {
-            if (!e->host || e->failed || Ids::ModOf(e->manifest.id) != mod) continue;
+            if (!e->host || e->loadStatus == LoadStatus::Failed || Ids::ModOf(e->manifest.id) != mod) continue;
             // Reload invalidates both admitted and queued requests for this
             // document. Invoke callbacks outside m_mutex so they may reenter.
             std::deque<Request> rejected;
@@ -465,17 +479,17 @@ namespace OSFUI
         }
         if (!m_interaction) return;
         const auto e=Find(m_interaction->lease);
-        if (!e || e->failed || (!m_interaction->started && std::chrono::steady_clock::now()-m_interaction->requested > std::chrono::seconds(5))) {
+        if (!e || e->loadStatus == LoadStatus::Failed || (!m_interaction->started && std::chrono::steady_clock::now()-m_interaction->requested > std::chrono::seconds(5))) {
             FinishInteraction("surface-unavailable"); return;
         }
         if (m_interaction->started) {
             // Browser layout changes invalidate the old presentation while the
             // same documents repaint. That temporary gap must not close controls.
-            if (!e->loaded || !e->gpu || (e->manifest.browserChrome.empty() && !e->gpu->Ready()))
+            if (e->loadStatus != LoadStatus::Loaded || !e->gpu || (e->manifest.browserChrome.empty() && !e->gpu->Ready()))
                 FinishInteraction("surface-unavailable");
             return;
         }
-        if (!e->loaded || !e->host || !e->gpu || !e->gpu->Ready()) return;
+        if (e->loadStatus != LoadStatus::Loaded || !e->host || !e->gpu || !e->gpu->Ready()) return;
         if (!neutral) { m_neutral=0; return; }
         if (++m_neutral < 2) return;
         if (!admit()) { FinishInteraction("input-unavailable"); return; }

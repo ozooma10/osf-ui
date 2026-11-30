@@ -53,8 +53,9 @@ function Enter-PrivateBackgroundStorage {
     $root=Assert-ChildPath $parent (Resolve-PhysicalBrowserStorage $logicalRoot)
     $parent=Split-Path $root -Parent
     $backup=Assert-ChildPath $parent (Join-Path $parent ('OSFUI.saved-'+$script:ProbeSession))
-    if(Test-Path -LiteralPath $backup){throw 'Browser backup already exists.'}
-    $script:BackgroundStorageLease=@{root=$root;logicalRoot=$logicalRoot;backup=$backup;existed=$existed;before=(Get-StorageHashes $root);moved=$false;created=$false}
+    $evidence=Assert-ChildPath $parent (Join-Path $parent ('OSFUI.test-'+$script:ProbeSession))
+    if((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath $evidence)){throw 'Browser backup or evidence directory already exists.'}
+    $script:BackgroundStorageLease=@{root=$root;logicalRoot=$logicalRoot;backup=$backup;evidence=$evidence;existed=$existed;before=(Get-StorageHashes $root);moved=$false;created=$false}
     Write-JsonFile (Join-Path $script:Run.path 'background-storage-lease.json') $script:BackgroundStorageLease
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $script:BackgroundStorageLease.moved=$true
@@ -73,17 +74,30 @@ function Exit-PrivateBackgroundStorage {
     $parent=[Environment]::GetFolderPath('LocalApplicationData')
     $root=Assert-ChildPath $parent $lease.root
     $backup=Assert-ChildPath $parent $lease.backup
+    $evidence=Assert-ChildPath (Split-Path $root -Parent) $lease.evidence
     if($lease.created){
-        $marker=Read-JsonFile (Join-Path $root '.osfui-background-test.json')
+        $markerPath=Join-Path $root '.osfui-background-test.json'
+        if(-not (Test-Path -LiteralPath $markerPath)){$markerPath=Join-Path $evidence '.osfui-background-test.json'}
+        $marker=Read-JsonFile $markerPath
         if(-not $marker -or $marker.session -ne $script:ProbeSession){throw 'Browser storage marker mismatch.'}
-        $destination=Assert-ChildPath $script:Run.path (Join-Path $script:Run.path 'browser-storage')
-        if(Test-Path -LiteralPath $destination){throw 'Browser evidence already exists.'}
-        Move-StorageChildren $root $destination
+        Move-StorageChildren $root $evidence
+        $lease.created=$false
     }
-    if($lease.moved){Move-StorageChildren $backup $root;[IO.Directory]::Delete($backup)}
+    if($lease.moved){Move-StorageChildren $backup $root;[IO.Directory]::Delete($backup);$lease.moved=$false}
     Assert-Test ((Get-StorageHashes $root) -ceq $lease.before) 'Original browser profiles, caches and helper copies restored byte-for-byte'
     if(-not $lease.existed){[IO.Directory]::Delete($root)}
     $script:BackgroundStorageLease=$null
+    if(Test-Path -LiteralPath $evidence){
+        # Restore the live profile before exporting evidence, including across volumes.
+        $destination=Assert-ChildPath $script:Run.path (Join-Path $script:Run.path 'browser-storage')
+        if(Test-Path -LiteralPath $destination){throw "Browser evidence already exists. Test data retained at $evidence"}
+        try {[IO.Directory]::Move($evidence,$destination)}
+        catch [IO.IOException] {
+            if(Test-Path -LiteralPath $destination){throw}
+            Copy-Item -LiteralPath $evidence -Destination $destination -Recurse -Force -ErrorAction Stop
+            Remove-Item -LiteralPath (Assert-ChildPath (Split-Path $root -Parent) $evidence) -Recurse -Force -ErrorAction Stop
+        }
+    }
 }
 function Stop-BackgroundBrokers {
     if(-not $script:Session){return}

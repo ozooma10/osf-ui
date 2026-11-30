@@ -114,12 +114,16 @@ namespace OSFUI
 			}
 		}
 
-		const auto entryPath = std::filesystem::path(manifest.entry);
-		if (entryPath.is_absolute() ||
+		const auto suffix = manifest.entry.find_first_of("?#");
+		auto pathText = manifest.entry.substr(0, suffix);
+		std::ranges::replace(pathText, '\\', '/');
+		const std::filesystem::path entryPath{ std::u8string(pathText.begin(), pathText.end()) };
+		if (entryPath.has_root_path() ||
 			std::ranges::any_of(entryPath, [](const auto& part) { return part == ".."; })) {
 			REX::ERROR("ViewManifest: [content] {} entry '{}' must be a relative path inside the view folder", Utf8Path(a_path), manifest.entry);
 			return std::nullopt;
 		}
+		manifest.entry.replace(0, suffix, Utf8Path(entryPath.lexically_normal()));
 
 		// HUDs and world views must never capture input or pause the game.
 		if (manifest.kind != ViewKind::Menu) {

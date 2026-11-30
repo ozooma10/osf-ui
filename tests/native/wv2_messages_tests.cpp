@@ -33,6 +33,13 @@ namespace
 int main()
 {
 	{
+		Check(msg::IsPageGreeting(R"({"payload":{},"name":"osfui.hello","kind":"send"})"), "page greeting permits early replay");
+		Check(!msg::IsPageGreeting(R"({"kind":"send","name":"slow-start","payload":{"name":"osfui.hello"}})"),
+			"ordinary pre-load messages keep the bounded queue");
+		Check(!msg::IsPageGreeting(R"({"kind":"send","name":"osfui.hello","id":"invalid","payload":{}})"),
+			"a malformed greeting cannot enable early replay");
+	}
+	{
 		Check(!msg::FromJson<msg::Init>(json{ { "type", "init" } }).remoteMode,
 			"omitted mode keeps the helper offline");
 		Check(RoundTrip(msg::Init{ .remoteMode = true }).remoteMode,

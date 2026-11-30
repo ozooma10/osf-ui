@@ -6,7 +6,6 @@
 #include <atomic>
 #include <deque>
 #include <future>
-#include <random>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -435,9 +434,10 @@ namespace OSFUI
 		{
 			if (viewFilesPreparation.valid()) return;
 			REX::INFO("BrowserHostClient: preparing view files in the background");
-			viewFilesPreparation = std::async(std::launch::async, [this] {
+			const auto requested = std::chrono::steady_clock::now();
+			viewFilesPreparation = std::async(std::launch::async, [this, requested] {
 				try {
-					const bool ready = ResolveMappedViewsRoot();
+					const bool ready = ResolveMappedViewsRoot(requested);
 					if (ready) REX::INFO("BrowserHostClient: view files ready for this session");
 					return ready;
 				} catch (const std::exception& error) {
@@ -447,21 +447,37 @@ namespace OSFUI
 			}).share();
 		}
 
-		bool ResolveMappedViewsRoot()
+		bool ResolveMappedViewsRoot(std::chrono::steady_clock::time_point requested)
 		{
 			std::scoped_lock mirrorLock(viewsMirrorMutex);
+			struct PreparedRoots {
+				std::filesystem::path dataDir, modern, legacy;
+				std::chrono::steady_clock::time_point completed;
+			};
+			static std::optional<PreparedRoots> lastPreparation;
 			mappedViewsRoot = viewsRoot;
 			mappedLegacyViewsRoot = legacyViewsRoot;
 			usesDevViewsMirror = false;
 
 			const auto localRoot = LocalOsfuiDir();
-			RemoveLegacyMirrors(localRoot);
 			const auto legacyCache = localRoot / "legacy-views-cache";
 			const auto modernCache = localRoot / ViewCache::kCacheDirectory;
 			// Legacy cleanup owns top-level views-dev-*; active instances live outside that namespace.
 			const auto devMirror = config.instanceName.empty() ? localRoot / "views-dev" :
 				localRoot / "view-instances" / config.instanceName / "views-dev";
-			if (!::GetModuleHandleW(L"usvfs_x64.dll")) {
+			const bool usvfs = ::GetModuleHandleW(L"usvfs_x64.dll") != nullptr;
+			if (usvfs && !config.devMode) {
+				RemoveUnusedCopy(devMirror);
+				// Only overlapping requests can share the scan. Later launches recheck the source.
+				if (lastPreparation && lastPreparation->dataDir == config.dataDir && requested < lastPreparation->completed) {
+					mappedViewsRoot = lastPreparation->modern;
+					mappedLegacyViewsRoot = lastPreparation->legacy;
+					return true;
+				}
+			}
+			lastPreparation.reset();
+			RemoveLegacyMirrors(localRoot);
+			if (!usvfs) {
 				// Real installs serve views in place; copies from earlier MO2 sessions are unused.
 				for (const auto& copy : { legacyCache, modernCache, devMirror }) RemoveUnusedCopy(copy);
 				return true;
@@ -487,10 +503,10 @@ namespace OSFUI
 				return true;  // The normal views cache stays for reuse when dev mode is turned off.
 			}
 
-			RemoveUnusedCopy(devMirror);
 			const auto modern = PrepareModCaches(viewsRoot, modernCache, "views cache");
 			if (!modern) return false;
 			mappedViewsRoot = *modern;
+			lastPreparation = PreparedRoots{ config.dataDir, mappedViewsRoot, mappedLegacyViewsRoot, std::chrono::steady_clock::now() };
 			return true;
 		}
 
@@ -618,10 +634,8 @@ namespace OSFUI
 				return;
 			}
 
-			auto pipeSeed = ::GetTickCount64() ^
-				(static_cast<std::uint64_t>(::GetCurrentProcessId()) << 17);
-			std::mt19937_64 rng(pipeSeed);
-			const auto nonce = static_cast<std::uint32_t>(rng());
+			static std::atomic<std::uint32_t> nextPipeNonce{ static_cast<std::uint32_t>(::GetTickCount64()) };
+			const auto nonce = nextPipeNonce.fetch_add(1, std::memory_order_relaxed);
 			const auto pipeName = std::format(L"{}{}-{:08x}",
 				osfui::browser::kPipePrefix, ::GetCurrentProcessId(), nonce);
 			auto args = std::format(L"--pipe={} --game-pid={} --log=\"{}\"",

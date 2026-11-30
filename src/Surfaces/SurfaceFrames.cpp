@@ -124,13 +124,16 @@ namespace OSFUI
             copy.list->CopyResource(output, source);
             const D3D12_RESOURCE_BARRIER after[]{Transition(output, D3D12_RESOURCE_STATE_COPY_DEST, shader), Transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON)};
             copy.list->ResourceBarrier(2, after);
+            if (FAILED(copy.list->Close())) {
+                frames->DiscardRecorded(listId);
+                status.failed = true;
+                status.ready = false;
+                return status;
+            }
             copy.output = output;
             copy.generation = generation; copy.destinationTag = tag;
-            copy.completion = UINT64_MAX; // failures retain all resources
+            copy.completion = UINT64_MAX; // Retain the submitted resources if the fence cannot be signalled.
             const std::array<std::uintptr_t, 1> ids{listId};
-            if (FAILED(copy.list->Close())) {
-                frames->Submitted(ids, 0, 0); status.failed = true; status.idle = false; return status;
-            }
             if (destination != output || destinationTag != tag) status.ready = false;
             destination = output; destinationTag = tag;
             ID3D12CommandList* lists[]{copy.list.Get()};

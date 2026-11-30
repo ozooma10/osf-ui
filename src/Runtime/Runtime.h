@@ -94,6 +94,7 @@ namespace OSFUI
 		void ReconcileFrameState();
 		void CommitPresentation();
 		void ProcessRendererNotifications();
+		void UpdateBridgeAvailability();
 		void ProcessRendererFrame();
 
 		void ApplyPresentationRequests(const std::vector<ViewRequestQueue::Operation>& a_requests);

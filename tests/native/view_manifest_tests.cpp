@@ -119,6 +119,15 @@ int main()
 	manifest = OSFUI::ViewManifest::Load(path);
 	CHECK(manifest);
 	CHECK(manifest && manifest->entry == "index.html?mode=compact#inventory");
+	for (const auto* entry : { "./index.html", ".\\index.html" }) {
+		manifest = OSFUI::ViewManifest::Parse(path, {{"manifestVersion", 1}, {"entry", entry}});
+		CHECK(manifest && manifest->entry == "index.html");
+	}
+	manifest = OSFUI::ViewManifest::Parse(path, {{"manifestVersion", 1}, {"entry", "ui\\./page.html?next=a/../b#./section"}});
+	CHECK(manifest && manifest->entry == "ui/page.html?next=a/../b#./section");
+	for (const auto* entry : { "ui/../index.html", "..\\index.html?q=1", "/ui/index.html" }) {
+		CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion", 1}, {"entry", entry}}));
+	}
 
 	Write(path, R"({ "kind": "hud" })");
 	CHECK(!OSFUI::ViewManifest::Load(path));

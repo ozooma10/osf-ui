@@ -682,7 +682,7 @@ namespace OSFUI
 		if (!m_browserHostRecovery.OnFailure(m_nowSeconds, retryable)) {
 			return;
 		}
-		API::BridgeApi::Get().SetBridgeAvailability(false);
+		UpdateBridgeAvailability();
 		m_osfSettings.ReportFailure("runtime.renderer", "webview.renderer-failed",
 			"The OSF UI browser stopped working",
 			{ { "view", a_event.viewId }, { "stage", a_event.stage }, { "detail", a_event.description }, { "errorCode", a_event.errorCode },

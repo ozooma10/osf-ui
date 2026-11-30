@@ -207,6 +207,22 @@ int main()
 		CHECK(released[0] == 1 && released[1] == 2);
 	}
 
+	// Discarding a list before submit releases only its own recorded reads.
+	{
+		auto state = Open();
+		CHECK(Publish(state, 0, 1) == Result::Accepted);
+		CHECK(state.Record(listA, 1, 1).has_value());
+		CHECK(Publish(state, 1, 2) == Result::Accepted);
+		CHECK(state.Record(listB, 1, 2).has_value());
+		state.SetVisible(false);
+		Submit(state, listB, queueA, 1);
+		state.DiscardRecorded(listA);
+		CHECK(!state.HasRecorded() && state.HasReads());
+		CHECK(state.TakeReleases()[0] == 1);
+		state.Completed(queueA, 1);
+		CHECK(!state.HasReads() && state.TakeReleases()[1] == 2);
+	}
+
 	// Replacing the ring or host waits for old GPU reads, which cannot release new slots.
 	{
 		auto state = Open();
