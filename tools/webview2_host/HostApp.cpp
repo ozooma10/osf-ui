@@ -780,19 +780,36 @@ namespace osfui::webview2
 				result = InstallNetworkGuard(a_view);
 				if (FAILED(result)) {
 					ReportSecurityFailure(a_view, result, "network egress policy installation failed");
+					return S_OK;
+				}
+				result = InstallDocumentScript(a_view);
+				if (FAILED(result)) {
+					log.Error(std::format("view '{}': document script registration failed (0x{:08X})",
+						a_view.id, static_cast<unsigned>(result)));
+					ReportSecurityFailure(a_view, result, "document script registration failed");
 				}
 				return S_OK;
 			}
 
-			HRESULT AddDocumentScript(View& a_view, const EmbeddedScript a_script, std::function<void(HRESULT)> a_completion)
+			// One install keeps the network guard ahead of the bridge and overlay; its completion
+			// is the only path to FinishControllerSetup, and any failure is a security failure.
+			HRESULT InstallDocumentScript(View& a_view)
 			{
-				const auto& source = GetEmbeddedScript(a_script);
+				const auto& source = GetDocumentScript(a_view.legacy, devMode);
 				if (!a_view.webView) return E_POINTER;
 				if (source.empty()) return HRESULT_FROM_WIN32(ERROR_RESOURCE_DATA_NOT_FOUND);
 				return a_view.webView->AddScriptToExecuteOnDocumentCreated(source.c_str(),
 					Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
-						[completion = std::move(a_completion)](HRESULT a_hr, LPCWSTR) -> HRESULT {
-							completion(a_hr);
+						[this, id = a_view.id, generation = a_view.generation](const HRESULT a_hr, LPCWSTR) -> HRESULT {
+							auto* view = FindView(id);
+							if (!view || view->generation != generation) return S_OK;
+							if (FAILED(a_hr)) {
+								log.Error(std::format("view '{}': document script install failed (0x{:08X})",
+									id, static_cast<unsigned>(a_hr)));
+								ReportSecurityFailure(*view, a_hr, "document script installation failed");
+							} else {
+								FinishControllerSetup(*view);
+							}
 							return S_OK;
 						}).Get());
 			}
@@ -809,41 +826,6 @@ namespace osfui::webview2
 					a_view.id, views.size()));
 				DrainQueuedViewWork(a_view);
 				ReconcileCdpFocus();
-			}
-
-			void InstallPerformanceOverlay(View& a_view)
-			{
-				if (!devMode) { FinishControllerSetup(a_view); return; }
-				const auto hr = AddDocumentScript(a_view, EmbeddedScript::PerformanceOverlay,
-					[this, id = a_view.id, generation = a_view.generation](HRESULT result) {
-						auto* view = FindView(id);
-						if (!view || view->generation != generation) return;
-						if (FAILED(result)) log.Warn("Performance overlay installation failed");
-						FinishControllerSetup(*view);
-					});
-				if (FAILED(hr)) {
-					log.Warn("Performance overlay registration failed");
-					FinishControllerSetup(a_view);
-				}
-			}
-
-			void InstallBridgeShim(View& a_view)
-			{
-				const auto hr = AddDocumentScript(a_view,
-					a_view.legacy ? EmbeddedScript::LegacyBridgeShim : EmbeddedScript::BridgeShim,
-					[this, id = a_view.id, generation = a_view.generation](const HRESULT a_scriptHr) {
-						auto* view = FindView(id);
-						if (!view || view->generation != generation) return;
-						if (FAILED(a_scriptHr)) {
-							FailHost("bridge-shim", a_scriptHr, "bridge shim installation failed");
-						} else {
-							// Includes form-control styles for every document and iframe.
-							InstallPerformanceOverlay(*view);
-						}
-					});
-				if (FAILED(hr)) {
-					FailHost("bridge-shim", hr, "bridge shim registration failed");
-				}
 			}
 
 			// Host of a URI, for the deny log / warn-once key only (not a parser).
@@ -925,27 +907,6 @@ namespace osfui::webview2
 						"view '{}': WebResourceRequested handler registration failed (0x{:08X})",
 						a_view.id, static_cast<unsigned>(eventHr)));
 					return eventHr;
-				}
-				const auto viewId = a_view.id;
-				const auto generation = a_view.generation;
-				const auto scriptHr = AddDocumentScript(a_view, EmbeddedScript::NetworkGuard,
-					[this, viewId, generation](const HRESULT a_scriptHr) {
-						auto* current = FindView(viewId);
-						if (!current || current->generation != generation) return;
-						if (FAILED(a_scriptHr)) {
-							log.Error(std::format("egress neuter script install failed (0x{:08X})",
-								static_cast<unsigned>(a_scriptHr)));
-							ReportSecurityFailure(*current, a_scriptHr,
-								"egress transport policy installation failed");
-						} else {
-							InstallBridgeShim(*current);
-						}
-					});
-				if (FAILED(scriptHr)) {
-					log.Error(std::format(
-						"view '{}': egress neuter script registration failed (0x{:08X})",
-						a_view.id, static_cast<unsigned>(scriptHr)));
-					return scriptHr;
 				}
 				return S_OK;
 			}
@@ -1313,7 +1274,7 @@ namespace osfui::webview2
 
 			void DrainQueuedViewWork(View& a_view)
 			{
-				// The controller arrives before the async network guard and FinishControllerSetup complete.
+				// The controller arrives before the async document script and FinishControllerSetup complete.
 				if (!a_view.webView || !a_view.securityReady) return;
 				if (a_view.pendingNavigate) {
 					a_view.domSeen = false;

@@ -4,6 +4,8 @@
 #define NOMINMAX
 #include <Windows.h>
 
+#include <array>
+#include <initializer_list>
 #include <limits>
 
 namespace osfui::webview2
@@ -43,23 +45,37 @@ namespace osfui::webview2
 			}
 			return result;
 		}
+
+		[[nodiscard]] std::wstring Concat(std::initializer_list<std::wstring> a_parts)
+		{
+			std::wstring result;
+			for (const auto& part : a_parts) {
+				if (part.empty()) return {};
+				result += part;
+			}
+			return result;
+		}
 	}
 
-	const std::wstring& GetEmbeddedScript(const EmbeddedScript a_script)
+	const std::wstring& GetFormControlsScript()
 	{
 		static const auto controls = LoadScript(kFormControls);
-		// The shared bridge core is a function expression; bridge-shim.js supplies its call arguments.
-		static const auto bridge = controls + LoadScript(kBridgeCore) + LoadScript(kBridgeShim);
-		static const auto legacyBridge = bridge + LoadScript(kLegacyTransport);
+		return controls;
+	}
+
+	const std::wstring& GetDocumentScript(const bool a_legacy, const bool a_devMode)
+	{
 		static const auto network = LoadScript(kNetworkGuard);
+		// The shared bridge core is a function expression; bridge-shim.js supplies its call arguments.
+		static const auto bridge = Concat({ GetFormControlsScript(), LoadScript(kBridgeCore), LoadScript(kBridgeShim) });
+		static const auto legacy = LoadScript(kLegacyTransport);
 		static const auto performance = LoadScript(kPerformanceOverlay);
-		switch (a_script) {
-		case EmbeddedScript::BridgeShim:   return bridge;
-		case EmbeddedScript::LegacyBridgeShim: return legacyBridge;
-		case EmbeddedScript::NetworkGuard: return network;
-		case EmbeddedScript::FormControls: return controls;
-		case EmbeddedScript::PerformanceOverlay: return performance;
-		}
-		return bridge;
+		static const std::array<std::wstring, 4> scripts{
+			Concat({ network, bridge }),
+			Concat({ network, bridge, legacy }),
+			Concat({ network, bridge, performance }),
+			Concat({ network, bridge, legacy, performance }),
+		};
+		return scripts[(a_legacy ? 1 : 0) + (a_devMode ? 2 : 0)];
 	}
 }

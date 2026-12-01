@@ -4,14 +4,9 @@
 
 namespace osfui::webview2
 {
-	enum class EmbeddedScript
-	{
-		BridgeShim,
-		LegacyBridgeShim,
-		NetworkGuard,
-		FormControls,
-		PerformanceOverlay,
-	};
-
-	[[nodiscard]] const std::wstring& GetEmbeddedScript(EmbeddedScript a_script);
+	// One document-created script, in order: network guard, form controls + bridge (+ the 1.x
+	// transport for legacy views), then the developer-mode performance overlay. Empty when any
+	// embedded part failed to decode.
+	[[nodiscard]] const std::wstring& GetDocumentScript(bool a_legacy, bool a_devMode);
+	[[nodiscard]] const std::wstring& GetFormControlsScript();
 }

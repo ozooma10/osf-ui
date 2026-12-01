@@ -126,7 +126,7 @@ int wmain(int argc, wchar_t** argv)
         winrt::check_hresult(web3->SetVirtualHostNameToFolderMapping(L"select.osfui.test", site.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS));
         done = false;
         // Production injection runs in both the parent and the real sandboxed game frame.
-        winrt::check_hresult(web->AddScriptToExecuteOnDocumentCreated(GetEmbeddedScript(EmbeddedScript::FormControls).c_str(),
+        winrt::check_hresult(web->AddScriptToExecuteOnDocumentCreated(GetFormControlsScript().c_str(),
             Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([&](HRESULT hr, LPCWSTR) {
                 done = SUCCEEDED(hr); return S_OK;
             }).Get()));
