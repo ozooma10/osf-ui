@@ -75,15 +75,6 @@ target("osfui-webview2-host")
         target:add("links", "WebView2LoaderStatic")
     end)
 
--- Windows-only transport tests stay separate from the portable native suite.
-target("wv2-capture-timing-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/wv2_capture_timing_tests.cpp")
-    add_includedirs("tools/webview2_host", "tests/native/stubs")
-    add_syslinks("winmm")
-
 target("wv2-cdp-smoke")
     set_kind("binary")
     set_default(false)
@@ -98,13 +89,6 @@ target("wv2-cdp-smoke")
         target:add("linkdirs", path.join(sdk, "build", "native", "x64"))
         target:add("links", "WebView2LoaderStatic")
     end)
-
-target("wv2-pipe-tests")
-    set_kind("binary")
-    set_default(false)
-    add_files("tests/native/wv2_pipe_tests.cpp", "tools/browser_shared/BrowserPipe.cpp")
-    add_includedirs("tools/browser_shared", "tests/native/stubs")
-    add_syslinks("advapi32")
 
 -- target name == repo folder == MO2 mod folder (deploy goes to XSE_SF_MODS_PATH\<target name>)
 target("OSF UI")
@@ -192,31 +176,6 @@ target("OSF UI - World Screens")
         world_screens_payload.install(target)
     end)
 
-target("osfui-screen-binding-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("extensions/world-screens/tests/screen_binding_tests.cpp")
-    add_includedirs("extensions/world-screens/tests/stubs", "extensions/world-screens/src")
-
-target("osfui-screen-formid-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("extensions/world-screens/tests/screen_formid_tests.cpp",
-        "extensions/world-screens/src/World/ScreenFormId.cpp")
-    add_includedirs("extensions/world-screens/src")
-
-target("osfui-surface-catalog-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("extensions/world-screens/tests/surface_catalog_tests.cpp",
-        "extensions/world-screens/src/World/SurfaceCatalog.cpp",
-        "extensions/world-screens/src/World/WorldAssets.cpp")
-    add_includedirs("extensions/world-screens/src", "src")
-    add_syslinks("bcrypt")
-
 target("osfui-game-consumer")
     set_default(false)
     set_basename("OSFUIBackendTest")
@@ -228,259 +187,117 @@ target("osfui-game-consumer")
     add_includedirs("sdk")
     add_packages("nlohmann_json")
 
-target("osfui-manifest-tests")
-    add_undefines("NDEBUG")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/view_manifest_tests.cpp", "src/Views/ViewManifest.cpp", "src/Views/ViewManager.cpp", "src/Core/Json.cpp")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk", "tools/browser_shared")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
+-- Native unit tests: `xmake test` builds and runs every suite (desktop only, no game).
+-- Defaults match the old tests/native runner: stubs/pch.h force-included, asserts on.
+local function join(...)
+    local out = {}
+    for _, list in ipairs({...}) do for _, item in ipairs(list) do table.insert(out, item) end end
+    return out
+end
 
-target("osfui-view-cache-tests")
-    set_kind("binary")
-    set_default(false)
-    add_undefines("NDEBUG")
-    add_tests("default")
-    add_files("tests/native/view_cache_tests.cpp", "src/Views/ViewCache.cpp")
-    add_includedirs("src")
-
-target("osfui-browser-storage-tests")
-    set_kind("binary")
-    set_default(false)
-    add_undefines("NDEBUG")
-    add_tests("default")
-    add_files("tests/native/browser_storage_tests.cpp", "src/Render/BrowserHostRuntime.cpp", "src/Views/ViewCache.cpp")
-    add_includedirs("tests/native/stubs", "src", "tools/browser_shared")
-    set_pcxxheader("tests/native/stubs/pch.h")
-
-target("osfui-compat-tests")
-    set_kind("binary")
-    set_default(false)
-    set_rundir(os.projectdir())
-    add_tests("default")
-    add_files("tests/native/compat_v1_tests.cpp", "src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp",
-        "src/Compat/V1/LegacyViews.cpp", "src/Views/ViewManifest.cpp", "src/Views/ViewManager.cpp", "src/Core/Json.cpp")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk", "tools/browser_shared")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
-
-target("osfui-legacy-bridge-tests")
-    set_kind("binary")
-    set_default(false)
-    set_rundir(os.projectdir())
-    add_tests("default")
-    add_files("tests/native/legacy_bridge_tests.cpp", "src/Compat/V1/LegacyBridge.cpp",
-        "src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/API/BridgeApi.cpp",
-        "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
-
-target("osfui-raw-input-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/raw_input_packet_tests.cpp")
-    add_includedirs("src", "tests/native/stubs")
-
-target("osfui-shared-frame-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/shared_frame_state_tests.cpp")
-    add_includedirs("src", "tests/native/stubs")
-
-target("osfui-browser-recovery-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/browser_host_recovery_tests.cpp")
-    add_includedirs("src", "tests/native/stubs")
-
-target("osfui-browser-retirement-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/browser_host_retirement_tests.cpp")
-    add_includedirs("src", "tools/browser_shared", "tests/native/stubs")
-
-target("osfui-hardware-cursor-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/hardware_cursor_tests.cpp", "src/Input/HardwareCursor.cpp")
-    add_includedirs("tests/native/cursor_stubs", "tests/native/stubs", "src")
-    set_pcxxheader("tests/native/stubs/pch.h")
-
-target("osfui-browser-backend-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/browser_backend_tests.cpp")
-    add_includedirs("tests/native/stubs", "src", "tools/browser_shared")
-    add_packages("nlohmann_json")
-    set_pcxxheader("tests/native/stubs/pch.h")
-
-target("osfui-remote-uri-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/remote_uri_tests.cpp")
-    add_includedirs("tests/native/stubs")
-
-target("osfui-browser-surface-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/browser_surface_tests.cpp")
-    add_includedirs("tests/native/stubs", "tools/browser_shared")
-
-target("osfui-webview2-navigation-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/wv2_media_navigation_tests.cpp")
-    add_includedirs("tests/native/stubs", "src")
-    add_packages("nlohmann_json")
-
-target("osfui-cef-assets-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/cef_assets_tests.cpp")
-    add_includedirs("tests/native/stubs")
-
-target("osfui-cef-navigation-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/cef_navigation_tests.cpp")
-    add_includedirs("tests/native/stubs")
-
-target("osfui-cef-frame-pacer-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/cef_frame_pacer_tests.cpp")
-    add_includedirs("tests/native/stubs")
-
-target("osfui-cef-composition-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/cef_composition_tests.cpp")
-    add_includedirs("tests/native/stubs")
-
-target("osfui-cef-paint-damage-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/cef_paint_damage_tests.cpp")
-    add_includedirs("tests/native/stubs")
-
-for _, backend in ipairs({"webview2", "cef"}) do
-    target(backend == "cef" and "osfui-runtime-lifecycle-cef-tests" or "osfui-runtime-lifecycle-tests")
+local function native_test(name, files, opts)
+    opts = opts or {}
+    target(name)
         set_kind("binary")
         set_default(false)
-        add_defines("OSFUI_BROWSER_CEF=" .. (backend == "cef" and "1" or "0"))
-        for _, scenario in ipairs({"normal", "hud-menu-reopen", "developer-mode", "stale-selection", "missing-settings", "renderer-init-failure",
-            "input-hook-failure", "focus-menu-failure", "menu-events-failure", "suppression-failure",
-            "recovery", "game-device-failure", "surfaces", "surface-input", "surface-fullscreen",
-            "browser-surface", "browser-disabled", "browser-consent-on", "browser-consent-off", "browser-consent-failed", "surface-reload"}) do
-            add_tests(scenario, {runargs = {scenario, backend}})
+        add_undefines("NDEBUG")
+        add_files(table.unpack(files))
+        if opts.includes then add_includedirs(table.unpack(opts.includes)) end
+        if not opts.isolated then
+            add_includedirs("tests/native/stubs", "tests/native", "src", "sdk", "tools/browser_shared")
+            set_pcxxheader("tests/native/stubs/pch.h")
+            add_packages("nlohmann_json")
         end
-        add_files("tests/native/runtime_lifecycle_tests.cpp", "tests/native/runtime_doubles.cpp",
-            "src/Surfaces/SurfaceService.cpp", "tests/native/surface_frames_double.cpp",
-            "src/Runtime/Runtime.cpp", "src/Runtime/RuntimeFrame.cpp", "src/Views/RuntimeViews.cpp",
-            "src/Bridge/RuntimeBridge.cpp", "src/Input/RuntimeInput.cpp", "src/Input/InputCaptureController.cpp",
-            "src/Input/PointerInputState.cpp", "src/Input/RelativePointerSession.cpp",
-            "src/Input/GamepadSession.cpp", "src/Input/ViewInputGrants.cpp",
-            "src/Views/ViewManifest.cpp", "src/Views/ViewManager.cpp", "src/Views/ViewPresentationController.cpp",
-            "src/Views/ViewOpenCoordinator.cpp", "src/Views/ViewRevealGate.cpp", "src/Views/ViewRequestQueue.cpp",
-            "src/Views/ViewLoadTracker.cpp", "src/Views/ViewRecoveryTracker.cpp",
-            "src/API/BridgeApi.cpp", "src/Bridge/MessageBridge.cpp", "src/Bridge/RetainedStateStore.cpp",
-            "src/Dependency/OSFSettingsClient.cpp", "src/Core/Json.cpp")
-        add_includedirs("tests/native/stubs", "tests/native", "src", "sdk", "tools/browser_shared")
-        set_pcxxheader("tests/native/stubs/pch.h")
-        add_packages("nlohmann_json")
+        if opts.defines then add_defines(table.unpack(opts.defines)) end
+        if opts.syslinks then add_syslinks(table.unpack(opts.syslinks)) end
+        if opts.rundir then set_rundir(os.projectdir()) end
+        for _, scenario in ipairs(opts.scenarios or {"default"}) do
+            if scenario == "default" then add_tests("default") else add_tests(scenario, {runargs = join({scenario}, opts.args or {})}) end
+        end
     target_end()
 end
 
-target("osfui-settings-client-tests")
-    set_kind("binary")
-    set_default(false)
-    set_rundir(os.projectdir())
-    add_tests("default")
-    add_files("tests/native/settings_client_tests.cpp", "src/Dependency/OSFSettingsClient.cpp",
-        "src/API/BridgeApi.cpp", "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
+local bridge = {"src/API/BridgeApi.cpp", "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp"}
+local legacy = {"src/Compat/V1/LegacyBridge.cpp", "src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp"}
+local manifest = {"src/Views/ViewManifest.cpp", "src/Views/ViewManager.cpp", "src/Core/Json.cpp"}
 
-target("osfui-wv2-message-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/wv2_messages_tests.cpp", "src/Core/Json.cpp")
-    add_includedirs("src", "tests/native/stubs", "tools/browser_shared")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
+-- {suite, extra sources, options}; the test source is tests/native/<suite>_tests.cpp.
+for _, suite in ipairs({
+    {"absolute_mouse_mapping"},
+    {"adaptive_view_geometry"},
+    {"api_version", join({"src/API/Exports.cpp"}, bridge)},
+    {"bridge_api", bridge},
+    {"browser_audio"},
+    {"browser_backend"},
+    {"browser_host_recovery"},
+    {"browser_host_retirement"},
+    {"browser_storage", {"src/Render/BrowserHostRuntime.cpp", "src/Views/ViewCache.cpp"}},
+    {"browser_surface"},
+    {"cef_assets"},
+    {"cef_composition"},
+    {"cef_frame_pacer"},
+    {"cef_navigation"},
+    {"cef_paint_damage"},
+    {"compat_v1", join({"src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/Compat/V1/LegacyViews.cpp"}, manifest), {rundir = true}},
+    {"dev_view_files", {"src/Views/Dev/DevViewFiles.cpp", "src/Views/ViewCache.cpp"}},
+    {"gamepad_navigation"},
+    {"gamepad_session", {"src/Input/GamepadSession.cpp", "src/Input/ViewInputGrants.cpp"}},
+    {"hardware_cursor", {"src/Input/HardwareCursor.cpp"}, {includes = {"tests/native/cursor_stubs"}}},
+    {"json", {"src/Core/Json.cpp"}},
+    {"legacy_bridge", join(legacy, bridge), {rundir = true}},
+    {"legacy_papyrus", join({"src/Compat/V1/PapyrusAdapter.cpp", "src/API/PapyrusApi.cpp"}, legacy, bridge), {rundir = true}},
+    {"local_view_uri"},
+    {"papyrus_call"},
+    {"papyrus_form", join({"src/Compat/V1/PapyrusAdapter.cpp", "src/API/PapyrusApi.cpp", "src/Bridge/RetainedStateStore.cpp"}, bridge)},
+    {"raw_input_packet"},
+    {"remote_uri"},
+    {"settings_client", join({"src/Dependency/OSFSettingsClient.cpp"}, bridge), {rundir = true}},
+    {"settings_view_example", join({"examples/settings-view/src/SettingsViewConsumer.cpp"}, bridge)},
+    {"shared_frame_state"},
+    {"view_cache", {"src/Views/ViewCache.cpp"}},
+    {"view_manifest", manifest},
+    {"view_open_coordinator", {"src/Views/ViewOpenCoordinator.cpp"}},
+    {"view_presentation_controller", {"src/Views/ViewPresentationController.cpp"}},
+    {"view_request_queue", {"src/Views/ViewRequestQueue.cpp"}},
+    {"view_reveal_gate", {"src/Views/ViewRevealGate.cpp"}},
+    {"wndproc_chain"},
+    {"wv2_bounded_queue"},
+    {"wv2_capture_timing", {}, {includes = {"tools/webview2_host"}, syslinks = {"winmm"}}},
+    {"wv2_cdp_input", {"src/Core/Json.cpp"}},
+    {"wv2_media_navigation", {"src/Core/Json.cpp"}},
+    {"wv2_messages", {"src/Core/Json.cpp"}},
+    {"wv2_mouse_buttons"},
+    {"wv2_pipe", {"tools/browser_shared/BrowserPipe.cpp"}, {syslinks = {"advapi32"}}},
+}) do
+    native_test("osfui-" .. suite[1]:gsub("_", "-") .. "-tests",
+        join({"tests/native/" .. suite[1] .. "_tests.cpp"}, suite[2] or {}), suite[3])
+end
 
+-- The runtime lifecycle suite runs once per scenario, against both compiled editions.
+for _, backend in ipairs({"webview2", "cef"}) do
+    native_test(backend == "cef" and "osfui-runtime-lifecycle-cef-tests" or "osfui-runtime-lifecycle-tests", {
+        "tests/native/runtime_lifecycle_tests.cpp", "tests/native/runtime_doubles.cpp", "tests/native/surface_frames_double.cpp",
+        "src/Surfaces/SurfaceService.cpp", "src/Runtime/Runtime.cpp", "src/Runtime/RuntimeFrame.cpp", "src/Views/RuntimeViews.cpp",
+        "src/Bridge/RuntimeBridge.cpp", "src/Input/RuntimeInput.cpp", "src/Input/InputCaptureController.cpp",
+        "src/Input/PointerInputState.cpp", "src/Input/RelativePointerSession.cpp", "src/Input/GamepadSession.cpp",
+        "src/Input/ViewInputGrants.cpp", "src/Views/ViewManifest.cpp", "src/Views/ViewManager.cpp",
+        "src/Views/ViewPresentationController.cpp", "src/Views/ViewOpenCoordinator.cpp", "src/Views/ViewRevealGate.cpp",
+        "src/Views/ViewRequestQueue.cpp", "src/Views/ViewLoadTracker.cpp", "src/Views/ViewRecoveryTracker.cpp",
+        "src/API/BridgeApi.cpp", "src/Bridge/MessageBridge.cpp", "src/Bridge/RetainedStateStore.cpp",
+        "src/Dependency/OSFSettingsClient.cpp", "src/Core/Json.cpp"}, {
+        defines = {"OSFUI_BROWSER_CEF=" .. (backend == "cef" and "1" or "0")}, args = {backend},
+        scenarios = {"normal", "hud-menu-reopen", "developer-mode", "stale-selection", "missing-settings",
+            "renderer-init-failure", "input-hook-failure", "focus-menu-failure", "menu-events-failure",
+            "suppression-failure", "recovery", "game-device-failure", "surfaces", "surface-input", "surface-fullscreen",
+            "browser-surface", "browser-disabled", "browser-consent-on", "browser-consent-off", "browser-consent-failed",
+            "surface-reload"}})
+end
 
-target("osfui-view-reveal-tests")
-    set_kind("binary")
-    set_default(false)
-    add_undefines("NDEBUG")
-    add_tests("default")
-    add_files("tests/native/view_reveal_gate_tests.cpp", "src/Views/ViewRevealGate.cpp")
-    add_includedirs("src")
-
-target("osfui-view-open-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/view_open_coordinator_tests.cpp", "src/Views/ViewOpenCoordinator.cpp")
-    add_includedirs("src", "tests/native/stubs")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
-
-target("osfui-view-request-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/view_request_queue_tests.cpp", "src/Views/ViewRequestQueue.cpp")
-    add_includedirs("src", "tests/native/stubs")
-
-target("osfui-bridge-api-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/bridge_api_tests.cpp", "src/API/BridgeApi.cpp", "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp")
-    add_includedirs("src", "sdk", "tests/native/stubs")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
-
-target("osfui-api-version-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/api_version_tests.cpp", "src/API/Exports.cpp", "src/API/BridgeApi.cpp", "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp")
-    add_includedirs("src", "sdk", "tests/native/stubs")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
-
--- Frozen Papyrus signatures through the real protocol bridge, with VM/Settings test doubles.
-target("osfui-legacy-papyrus-tests")
-    set_kind("binary")
-    set_default(false)
-    set_rundir(os.projectdir())
-    add_tests("default")
-    add_files("tests/native/legacy_papyrus_tests.cpp", "src/Compat/V1/PapyrusAdapter.cpp",
-        "src/API/PapyrusApi.cpp", "src/API/BridgeApi.cpp", "src/Compat/V1/LegacyBridge.cpp",
-        "src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp",
-        "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
+-- World Screens extension suites use their own engine stubs.
+native_test("osfui-screen-binding-tests", {"extensions/world-screens/tests/screen_binding_tests.cpp"}, {
+    isolated = true, includes = {"extensions/world-screens/tests/stubs", "extensions/world-screens/src"}})
+native_test("osfui-screen-formid-tests", {"extensions/world-screens/tests/screen_formid_tests.cpp",
+    "extensions/world-screens/src/World/ScreenFormId.cpp"}, {isolated = true, includes = {"extensions/world-screens/src"}})
+native_test("osfui-surface-catalog-tests", {"extensions/world-screens/tests/surface_catalog_tests.cpp",
+    "extensions/world-screens/src/World/SurfaceCatalog.cpp", "extensions/world-screens/src/World/WorldAssets.cpp"}, {
+    isolated = true, includes = {"extensions/world-screens/src", "src"}, syslinks = {"bcrypt"}})

@@ -1,10 +1,16 @@
 [CmdletBinding()]
-param([string]$Generator = 'Visual Studio 18 2026')
+param([string]$Generator = 'Visual Studio 18 2026', [string]$JsonInclude)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $build = Join-Path $repo 'build/audio-endpoint-meter'
-$json = Join-Path $repo 'tests/native/.deps'
-if (-not (Test-Path -LiteralPath (Join-Path $json 'nlohmann/json.hpp'))) { throw 'Pinned JSON headers missing.' }
+if (-not $JsonInclude) {
+    # Reuse the nlohmann_json package xmake installs for the main build.
+    $packages = Join-Path $env:LOCALAPPDATA '.xmake\packages\n\nlohmann_json\v3.11.3'
+    $match = Get-ChildItem -Path "$packages\*\include\nlohmann\json.hpp" -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $match) { throw 'Pass -JsonInclude with the nlohmann_json 3.11.3 include directory, or run xmake once.' }
+    $JsonInclude = Split-Path (Split-Path $match.FullName -Parent) -Parent
+}
+$json = $JsonInclude
 $inputs = @('main.cpp','CMakeLists.txt','AudioMeter.cpp','AudioMeter.h' |
     ForEach-Object { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $_)) })
 function Get-InputHashes {
