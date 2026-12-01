@@ -1,8 +1,6 @@
 #include "HostApp.h"
 #include "EmbeddedScripts.h"
 #include "FormControls.h"
-#include "SpatialAudio.h"
-#include "MediaNavigation.h"
 #include "DocumentNavigation.h"
 #include "CaptureTiming.h"
 #include "CaptureVisibility.h"
@@ -13,7 +11,6 @@
 #include "BrowserBoundedQueue.h"
 #include "BrowserLocalUri.h"
 #include "BrowserContentPolicy.h"
-#include "BrowserSurface.h"
 #include "BrowserMessages.h"
 #include "BrowserPageMessages.h"
 #include "Wv2CdpInput.h"
@@ -62,8 +59,6 @@
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 using nlohmann::json;
-
-static_assert(osfui::webview2::MediaNavigation::kConnectionAborted == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED);
 
 namespace osfui::webview2
 {
@@ -175,7 +170,6 @@ namespace osfui::webview2
 			std::uint32_t         width{ 1 }, height{ 1 };
 			std::uint32_t         viewportWidth{ 1 }, viewportHeight{ 1 };
 			bool                  devMode{ false };
-			bool                  remoteMode{ false };
 			std::string           language;  // game language code from init; empty keeps the WebView2 default
 			bool                  windowActive{ true };
 
@@ -193,9 +187,6 @@ namespace osfui::webview2
 				ComPtr<ICoreWebView2Controller>            controller;
 				ComPtr<ICoreWebView2CompositionController> compositionController;
 				ComPtr<ICoreWebView2>                      webView;
-				std::unique_ptr<SpatialAudio> audio;
-				unsigned audioRestartAttempts{};
-				std::uint64_t nextAudioRestart{};
 				ComPtr<ICoreWebView2DevToolsProtocolEventReceiver> consoleReceiver;
 				ComPtr<ICoreWebView2DevToolsProtocolEventReceiver> exceptionReceiver;
 				bool controllerRequested{ false };
@@ -207,13 +198,7 @@ namespace osfui::webview2
 				PageMessageGate pageGate;
 				std::uint32_t logicalHeight{ kDefaultLogicalHeight };
 				bool legacy{};
-				bool remoteContent{}; // Set before controller creation; immutable.
-				bool browserLoading{}, browserLoadSucceeded{};
-				MediaNavigation mediaNavigation;
 				DocumentNavigation documentNavigation;
-				bool mediaQueryInFlight{}; // At most one outstanding metadata query per controller.
-				std::string lastBrowserState;
-				json lastAudioState;
 				int mouseX{}, mouseY{};
 				bool          revealPending{ false };
 				std::uint64_t revealDeadline{ 0 };
@@ -232,9 +217,6 @@ namespace osfui::webview2
 				bool cdpComposition{ false };
 			};
 			std::vector<std::unique_ptr<View>> views;  // creation order (= z tie-break)
-			std::optional<msg::BrowserLayout> browserLayout;
-			BrowserPointerRouter browserPointer;
-			View* pointerTarget{};
 			std::uint64_t nextViewGeneration{ 1 };
 			View* inputTarget{ nullptr };  // mouse/focus/synthetic-key target
 			bool  captureStarted{ false };
@@ -281,10 +263,6 @@ namespace osfui::webview2
 			} captureOpening;
 
 			ComPtr<ICoreWebView2Environment> environment;
-			std::filesystem::path audioExtensionPath;
-			bool audioExtensionRequested{}, audioExtensionReady{}, audioExtensionFailed{}, browserAudioMuted{};
-			std::uint64_t audioExtensionDeadline{}, audioSceneExpires{};
-			json audioScene;
 			bool environmentRequested{ false };
 
 			bool Send(const json& a_msg, std::unique_ptr<PipeWriter::HandleBatch> a_handles = {})
@@ -425,7 +403,7 @@ namespace osfui::webview2
 				if (!a_view.hidden) {
 					log.Info(std::format("view '{}': show - already visible (visual={})",
 						a_view.id, a_view.visual && a_view.visual.IsVisible()));
-					if (!a_view.remoteContent && (!a_view.visual || !a_view.visual.IsVisible())) return; // promoted on reveal
+					if (!a_view.visual || !a_view.visual.IsVisible()) return; // promoted on reveal
 					if (captureOpening.view == a_view.id) {
 						PromoteChangedPresentation(a_view); // require a fresh capture even when already shown
 					} else if (PromotePresentation(a_view)) {
@@ -440,18 +418,12 @@ namespace osfui::webview2
 				RefreshCaptureVisibility();
 				if (a_view.controller) a_view.controller->put_IsVisible(TRUE);
 				ReconcileCdpFocus();
-				if (!a_view.remoteContent) {
-					RevealDocumentWhenReady(a_view);
-				} else {
-					if (a_view.visual) a_view.visual.IsVisible(true);
-					RefreshCaptureVisibility();
-					PromoteChangedPresentation(a_view);
-				}
+				RevealDocumentWhenReady(a_view);
 			}
 
 			void RevealDocumentWhenReady(View& a_view)
 			{
-				if (a_view.hidden || a_view.remoteContent || !a_view.domSeen || !a_view.visual ||
+				if (a_view.hidden || !a_view.domSeen || !a_view.visual ||
 					a_view.visual.IsVisible() || a_view.revealPending) return;
 				a_view.revealPending = true;
 				a_view.revealToken = NewRevealToken();
@@ -491,12 +463,7 @@ namespace osfui::webview2
 			void TickReveals()
 			{
 				const auto now = ::GetTickCount64();
-				if (audioExtensionRequested && !audioExtensionReady && !audioExtensionFailed &&
-					osfui::browser::audio::ClockMs() >= audioExtensionDeadline)
-					FailAudioExtension("Browser audio extension installation timed out");
 				for (auto& view : views) {
-					TickMediaNavigation(*view, now);
-					if (view->audio) TickAudio(*view);
 					if (view->cdpInput) view->cdpInput->CheckTimeout();
 					if (view->revealPending && now >= view->revealDeadline) {
 						CompleteReveal(*view, /*a_timedOut=*/true);
@@ -506,10 +473,7 @@ namespace osfui::webview2
 
 			void DestroyOneView(View& a_view)
 			{
-				a_view.mediaNavigation.Start(0);
 				a_view.documentNavigation = {};
-				a_view.audio.reset(); // Mute source before closing the collector or source controller.
-				if (pointerTarget == &a_view) { pointerTarget=nullptr; browserPointer.Reset(); }
 				if (captureOpening.view == a_view.id) {
 					captureOpening = {};
 					pendingCaptureEpoch = 0;
@@ -581,19 +545,7 @@ namespace osfui::webview2
 					environmentRequested = false;
 					return false;
 				}
-				auto browserArguments = WebViewBrowserArguments(remoteMode);
-				if (remoteMode) {
-					ComPtr<ICoreWebView2EnvironmentOptions6> extensions;
-					if (FAILED(environmentOptions.As(&extensions)) ||
-						FAILED(extensions->put_AreBrowserExtensionsEnabled(TRUE))) {
-						FailAudioExtension("WebView2 browser extensions are unavailable");
-					} else {
-						try { audioExtensionPath = PrepareAudioExtension(userData); }
-						catch (const std::exception& error) { FailAudioExtension(error.what()); }
-						browserArguments += std::wstring(L" --allowlisted-extension-id=") + kAudioExtensionId +
-							L" --disable-background-timer-throttling";
-					}
-				}
+				const auto browserArguments = WebViewBrowserArguments();
 				const auto optionsHr = environmentOptions->put_AdditionalBrowserArguments(
 					browserArguments.c_str());
 				if (FAILED(optionsHr)) {
@@ -680,17 +632,12 @@ namespace osfui::webview2
 				}
 				std::wstring uri(raw);
 				::CoTaskMemFree(raw);
-				const bool allowed = IsAllowedContentDocument(a_view.remoteContent, uri, a_view.modId, a_view.viewName, a_frame);
+				const bool allowed = IsAllowedContentDocument(uri, a_view.modId, a_view.viewName, a_frame);
 				if (allowed) {
 					if (!a_frame) {
 						UINT64 navigationId{};
 						a_args->get_NavigationId(&navigationId);
 						a_view.documentNavigation.Start(navigationId);
-						a_view.mediaNavigation.Start(navigationId);
-						if (a_view.audio) a_view.audio->SetLoading(true);
-						a_view.audioRestartAttempts = 0;
-						a_view.browserLoading=true; a_view.browserLoadSucceeded=false;
-						PublishBrowserState(a_view);
 						RecoverPressedMouseButtons(a_view, "main-frame navigation");
 						a_view.domSeen = false;
 					a_view.revealPending = false;
@@ -714,7 +661,34 @@ namespace osfui::webview2
 				return S_OK;
 			}
 
-#include "MediaNavigation.inl"
+			void CompleteNavigation(View& view, bool succeeded, int error, std::string source)
+			{
+				view.documentNavigation.Complete(succeeded);
+				Send(msg::ToJson(msg::LoadEvent{
+					.view = view.id, .failed = !succeeded, .url = std::move(source),
+					.description = succeeded ? "" : "The page could not finish loading. Try reloading.",
+					.code = succeeded ? 0 : error }));
+			}
+
+			void CancelNavigation(View& view, std::uint64_t navigationId)
+			{
+				LPWSTR raw{};
+				std::wstring source;
+				if (view.webView && SUCCEEDED(view.webView->get_Source(&raw)) && raw) source = raw;
+				::CoTaskMemFree(raw);
+				const bool allowed = IsAllowedContentDocument(source, view.modId, view.viewName);
+				if (!view.documentNavigation.Cancel(navigationId, allowed)) return;
+				if (view.documentNavigation.domReady && !view.domSeen) {
+					view.domSeen = true;
+					RevealDocumentWhenReady(view);
+					InitializeCdpInput(view);
+					DrainQueuedViewWork(view);
+				}
+				// Cancellation is not a failed host. Only acknowledge a document when
+				// a commit or the previous completed navigation proves one is usable.
+				if (view.documentNavigation.usable)
+					Send(msg::ToJson(msg::LoadEvent{ .view = view.id, .url = ToUtf8(source) }));
+			}
 
 			HRESULT InstallOriginGuards(View& a_view)
 			{
@@ -733,10 +707,6 @@ namespace osfui::webview2
 						}).Get(), &token);
 				return hr;
 			}
-
-#include "RemoteContent.inl"
-#include "AudioRouting.inl"
-#include "BrowserSurface.inl"
 
 			HRESULT OnController(View& a_view, HRESULT a_hr,
 				ICoreWebView2CompositionController* a_composition)
@@ -757,17 +727,6 @@ namespace osfui::webview2
 					ReportControllerFailure(a_view, E_NOINTERFACE,
 						"composition controller created but CoreWebView2 was unavailable");
 					return S_OK;
-				}
-				if (remoteMode && (a_view.id == kBrowserView || a_view.id == kBrowserContent)) {
-					a_view.audio = std::make_unique<SpatialAudio>(a_view.webView.Get(),
-						[this, id = a_view.id](const std::string& error) { log.Warn(std::format("view '{}': {}", id, error)); });
-					if (!a_view.audio->Guarded()) {
-						ReportSecurityFailure(a_view, E_FAIL, "browser audio mute guard could not be installed");
-						return S_OK;
-					}
-					a_view.audio->Update(audioScene, audioSceneExpires);
-					a_view.audio->SetMuted(browserAudioMuted);
-					a_view.audio->SetLoading(true);
 				}
 				ComPtr<ICoreWebView2Settings> settings;
 				if (SUCCEEDED(a_view.webView->get_Settings(&settings)) && settings) {
@@ -792,7 +751,7 @@ namespace osfui::webview2
 					(static_cast<float>(width) - static_cast<float>(viewportWidth)) * 0.5f,
 					(static_cast<float>(height) - static_cast<float>(viewportHeight)) * 0.5f,
 					0.0f });
-				a_view.visual.IsVisible(a_view.remoteContent && !a_view.hidden);
+				a_view.visual.IsVisible(false);
 				RefreshCaptureVisibility();
 				ReorderVisuals();
 				const auto target = a_view.visual.as<::IUnknown>();
@@ -801,25 +760,16 @@ namespace osfui::webview2
 					FailHost("composition-target", result, "put_RootVisualTarget failed", a_view.id);
 					return S_OK;
 				}
-				if (a_view.remoteContent) {
-					result = InstallRemoteContentPolicy(a_view);
-					if (SUCCEEDED(result)) result = InstallBrowserStateEvents(a_view);
-					if (FAILED(result)) {
-						ReportSecurityFailure(a_view, result, "remote-content policy installation failed");
-						return S_OK;
-					}
-				} else {
-					ComPtr<ICoreWebView2_3> webView3;
-					if (FAILED(a_view.webView.As(&webView3))) {
-						ReportSecurityFailure(a_view, E_NOINTERFACE, "virtual-host mapping API unavailable");
-						return S_OK;
-					}
-					const auto& assetRoot = a_view.legacy ? legacyViewsRoot : viewsRoot;
-					result = webView3->SetVirtualHostNameToFolderMapping(kViewHost.data(), assetRoot.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
-					if (FAILED(result)) {
-						ReportSecurityFailure(a_view, result, "OSF UI virtual-host mapping failed");
-						return S_OK;
-					}
+				ComPtr<ICoreWebView2_3> webView3;
+				if (FAILED(a_view.webView.As(&webView3))) {
+					ReportSecurityFailure(a_view, E_NOINTERFACE, "virtual-host mapping API unavailable");
+					return S_OK;
+				}
+				const auto& assetRoot = a_view.legacy ? legacyViewsRoot : viewsRoot;
+				result = webView3->SetVirtualHostNameToFolderMapping(kViewHost.data(), assetRoot.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
+				if (FAILED(result)) {
+					ReportSecurityFailure(a_view, result, "OSF UI virtual-host mapping failed");
+					return S_OK;
 				}
 				ApplyViewLayout();
 				result = InstallOriginGuards(a_view);
@@ -851,7 +801,6 @@ namespace osfui::webview2
 				if (quit.load() || a_view.securityReady || !a_view.webView) return;
 				a_view.securityReady = true;
 				InstallEvents(a_view);
-				InitializeAudio(a_view);
 				if (!captureStarted) {
 					if (!StartCapture()) return;
 					captureStarted = true;
@@ -919,9 +868,7 @@ namespace osfui::webview2
 						a_view.id, static_cast<unsigned>(filterHr)));
 					return FAILED(filterHr) ? filterHr : E_NOINTERFACE;
 				}
-				const std::vector<const wchar_t*> patterns = a_view.remoteContent ?
-					std::vector<const wchar_t*>{ L"*" } : std::vector<const wchar_t*>{ L"http://*", L"https://*" };
-				for (const auto* pattern : patterns) {
+				for (const auto* pattern : { L"http://*", L"https://*" }) {
 					filterHr = webView22->AddWebResourceRequestedFilterWithRequestSourceKinds(
 						pattern, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
 						COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL);
@@ -955,7 +902,7 @@ namespace osfui::webview2
 							}
 							std::wstring uri(raw);
 							::CoTaskMemFree(raw);
-							if (IsAllowedContentResource(view->remoteContent, uri)) return S_OK;
+							if (IsAllowedViewResourceUri(uri, kViewHost)) return S_OK;
 							ComPtr<ICoreWebView2WebResourceResponse> response;
 							const auto responseHr = environment ? environment->CreateWebResourceResponse(nullptr, 403, L"Forbidden", L"", &response) : E_POINTER;
 							const auto putHr = SUCCEEDED(responseHr) && response ? a_args->put_Response(response.Get()) : E_POINTER;
@@ -978,12 +925,6 @@ namespace osfui::webview2
 						"view '{}': WebResourceRequested handler registration failed (0x{:08X})",
 						a_view.id, static_cast<unsigned>(eventHr)));
 					return eventHr;
-				}
-				if (a_view.remoteContent) {
-					// Remote pages receive neither the bridge nor the offline
-					// transport shim. All native policy must be installed first.
-					FinishControllerSetup(a_view);
-					return S_OK;
 				}
 				const auto viewId = a_view.id;
 				const auto generation = a_view.generation;
@@ -1026,7 +967,7 @@ namespace osfui::webview2
 					Callback<ICoreWebView2CursorChangedEventHandler>(
 						[this, view](ICoreWebView2CompositionController* a_sender, ::IUnknown*) -> HRESULT {
 							// Only the input-target view drives the real OS pointer.
-							if (view != (browserLayout ? pointerTarget : inputTarget)) return S_OK;
+							if (view != inputTarget) return S_OK;
 							UINT32 id = 0;
 							if (SUCCEEDED(a_sender->get_SystemCursorId(&id))) {
 								Send(msg::ToJson(msg::Cursor{ .id = id }));
@@ -1044,7 +985,6 @@ namespace osfui::webview2
 					Callback<ICoreWebView2WebMessageReceivedEventHandler>(
 						[this, view](ICoreWebView2*,
 							ICoreWebView2WebMessageReceivedEventArgs* a_args) -> HRESULT {
-							if (view->remoteContent) return S_OK; // No parsing, logging, forwarding or FailHost.
 							constexpr std::size_t kMaxPageMessageChars = kMaxPageMessageBytes;
 							const auto admitted = [this, view](PageMessageGate::Admission a_admission) {
 								if (!a_admission.warning.empty())
@@ -1102,7 +1042,7 @@ namespace osfui::webview2
 								.json = std::move(text) }));
 							return S_OK;
 						}).Get(), &token);
-				if (!a_view.remoteContent) a_view.webView->add_NewWindowRequested(
+				a_view.webView->add_NewWindowRequested(
 					Callback<ICoreWebView2NewWindowRequestedEventHandler>(
 						[this, view](ICoreWebView2*,
 							ICoreWebView2NewWindowRequestedEventArgs* a_args) -> HRESULT {
@@ -1143,14 +1083,6 @@ namespace osfui::webview2
 							std::string source;
 							if (SUCCEEDED(a_sender->get_Source(&raw)) && raw) source = ToUtf8(raw);
 							::CoTaskMemFree(raw);
-							const auto now = ::GetTickCount64();
-							if (view->mediaNavigation.Begin(view->remoteContent, success == TRUE,
-								static_cast<int>(status), httpStatus, navigationId, source, now)) {
-								// Direct media can finish its DOM after the document request aborts.
-								// Keep source output guarded while verifying the committed document.
-								TickMediaNavigation(*view, now);
-								return S_OK;
-							}
 							CompleteNavigation(*view, success == TRUE, static_cast<int>(status), std::move(source));
 							return S_OK;
 						}).Get(), &token);
@@ -1172,12 +1104,10 @@ namespace osfui::webview2
 								UINT64 navigationId{};
 								args->get_NavigationId(&navigationId);
 								if (!view->documentNavigation.DomReady(navigationId)) return S_OK;
-								view->mediaNavigation.DomReady(navigationId);
 								view->domSeen = true;
 								RevealDocumentWhenReady(*view);
 								InitializeCdpInput(*view);
 								DrainQueuedViewWork(*view);
-								TickMediaNavigation(*view, ::GetTickCount64());
 								return S_OK;
 							}).Get(), &token);
 				}
@@ -1188,7 +1118,6 @@ namespace osfui::webview2
 							a_args->get_ProcessFailedKind(&kind);
 							log.Error(std::format("view '{}': browser process failed (kind {})",
 								view->id, static_cast<int>(kind)));
-							if (view->audio) view->audio->Fail("Source browser process failed");
 							switch (kind) {
 							case COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED:
 								RequestQuit("browser-process-exited");
@@ -1196,7 +1125,6 @@ namespace osfui::webview2
 							case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
 							case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
 								view->domSeen = false;
-								view->mediaNavigation.Start(0);
 								view->documentNavigation = {};
 								SuspendCdpInput(*view);
 								Send(msg::ToJson(msg::LoadEvent{
@@ -1403,7 +1331,6 @@ namespace osfui::webview2
 					}
 				}
 				if (!a_view.domSeen && !(a_view.documentNavigation.loading && a_view.documentNavigation.greeted)) return;
-				if (a_view.remoteContent) return;
 				for (const auto& message : a_view.queuedPostWeb.Take()) {
 					const auto wide = ToWide(message);
 					a_view.webView->PostWebMessageAsString(wide.c_str());
@@ -1432,14 +1359,13 @@ namespace osfui::webview2
 				const float offsetY =
 					(static_cast<float>(height) - static_cast<float>(viewportHeight)) * 0.5f;
 				for (auto& view : views) {
-					const auto rect = ViewBounds(*view);
 					if (view->visual) {
-						view->visual.Size({ static_cast<float>(rect.width), static_cast<float>(rect.height) });
-						view->visual.Offset({ offsetX + rect.x, offsetY + rect.y, 0.0f });
+						view->visual.Size({ static_cast<float>(viewportWidth), static_cast<float>(viewportHeight) });
+						view->visual.Offset({ offsetX, offsetY, 0.0f });
 					}
 					if (view->controller) {
 						view->controller->put_Bounds(RECT{ 0, 0,
-							(std::max)(1,rect.width), (std::max)(1,rect.height) });
+							static_cast<LONG>(viewportWidth), static_cast<LONG>(viewportHeight) });
 						ApplyScale(*view);
 					}
 				}
@@ -1551,7 +1477,6 @@ namespace osfui::webview2
 			void RecoverAllPressedMouseButtons(std::string_view a_reason)
 			{
 				for (auto& view : views) RecoverPressedMouseButtons(*view, a_reason);
-				browserPointer.Reset();
 			}
 
 			void SendMouse(const json& a_msg)
@@ -1560,29 +1485,10 @@ namespace osfui::webview2
 				if (!pointerInputEnabled) return;
 				const auto mouse = msg::FromJson<msg::Mouse>(a_msg);
 				View* mouseView = inputTarget;
-				if (browserLayout) {
-					const auto panel = browserPointer.Route(mouse.x, mouse.y, mouse.kind == "button",
-						mouse.button, mouse.down,
-						BrowserPanelRect(viewportWidth,viewportHeight,browserLayout->chromeHeight,browserLayout->fullscreen,browserLayout->landing,BrowserPanel::Chrome),
-						BrowserPanelRect(viewportWidth,viewportHeight,browserLayout->chromeHeight,browserLayout->fullscreen,browserLayout->landing,BrowserPanel::Content));
-					mouseView = panel == BrowserPanel::None ? nullptr :
-						FindView(panel == BrowserPanel::Chrome ? browserLayout->chrome : browserLayout->content);
-					if (pointerTarget != mouseView) {
-						if (pointerTarget && pointerTarget->compositionController)
-							pointerTarget->compositionController->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
-								COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,0,POINT{});
-						pointerTarget = mouseView;
-						UINT32 cursor = 32512;
-						if (mouseView && mouseView->compositionController) mouseView->compositionController->get_SystemCursorId(&cursor);
-						Send(msg::ToJson(msg::Cursor{.id=cursor}));
-					}
-					if (mouseView && mouse.kind == "button" && mouse.down) FocusBrowserView(mouseView);
-				}
 				if (!mouseView || mouseView->hidden || !mouseView->domSeen || !mouseView->compositionController) return;
 				const std::string& kind = mouse.kind;
-				const auto rect = ViewBounds(*mouseView);
-				int x = mouse.x - rect.x;
-				int y = mouse.y - rect.y;
+				int x = mouse.x;
+				int y = mouse.y;
 				mouseView->mouseX=x; mouseView->mouseY=y;
 				if (kind == "move") {
 					capturedMouseX = std::clamp(x, 0, static_cast<int>(viewportWidth) - 1);
@@ -1714,7 +1620,7 @@ namespace osfui::webview2
 					};
 					while (!quit.load()) {
 						if (!SendHeartbeatIfDue()) break;
-						DWORD waitMs = (AnyRevealPending() || remoteMode) ? 50 : 1000;
+						DWORD waitMs = AnyRevealPending() ? 50 : 1000;
 						const auto now = ::GetTickCount64();
 						if (captureOpening.settleUntil > now) {
 							waitMs = static_cast<DWORD>((std::min)(std::uint64_t{ waitMs }, captureOpening.settleUntil - now));

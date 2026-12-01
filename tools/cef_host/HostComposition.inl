@@ -31,12 +31,10 @@
             const float y = (static_cast<float>(height) - viewportHeight) * 0.5f;
             std::vector<Layer> layers;
             for (auto* view : visible) {
-                const auto bounds=ViewBounds(*view);
-                const float left=x+bounds.x, top=y+bounds.y;
-                layers.push_back({ &view->surface, left, top, static_cast<float>(bounds.width), static_cast<float>(bounds.height) });
+                layers.push_back({ &view->surface, x, y, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight) });
                 if (view->popupShown && view->popup.texture) {
                     const float scale = static_cast<float>(view->Scale());
-                    layers.push_back({ &view->popup, left + view->popupRect.x * scale, top + view->popupRect.y * scale,
+                    layers.push_back({ &view->popup, x + view->popupRect.x * scale, y + view->popupRect.y * scale,
                         view->popupRect.width * scale, view->popupRect.height * scale });
                 }
             }

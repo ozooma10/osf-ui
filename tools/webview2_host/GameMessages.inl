@@ -13,7 +13,6 @@
 				viewportHeight = height;
 				userData = std::filesystem::path(ToWide(a_msg.userDataDir));
 				devMode = a_msg.devMode;
-				remoteMode = a_msg.remoteMode;
 				language = a_msg.language;
 				log.InfoFwd("input mode: forwarded CDP; native focus remains in Starfield");
 				if (!userData.is_absolute()) {
@@ -44,24 +43,21 @@
 					return;
 				}
 				auto* view = FindView(a_msg.id);
-				if (!CanCreateContentView(remoteMode, a_msg.remoteContent, a_msg.legacy) ||
-					(view && (view->remoteContent != a_msg.remoteContent || view->legacy != a_msg.legacy))) {
-					FailHost("navigation-policy", E_ACCESSDENIED, "invalid or changed view trust role", a_msg.id);
+				if (view && view->legacy != a_msg.legacy) {
+					FailHost("navigation-policy", E_ACCESSDENIED, "changed view trust role", a_msg.id);
 					return;
 				}
 				const auto mod = ToWide(OSFUI::Ids::ModOf(a_msg.id));
 				const auto name = ToWide(a_msg.id.substr(a_msg.id.find('/') + 1));
 				std::string entry = a_msg.entry;
 				std::ranges::replace(entry, '\\', '/');
-				const auto uri = a_msg.remoteContent ? ToWide(a_msg.url) :
-					L"https://" + std::wstring(kViewHost) + L"/" + mod + L"/" + name + L"/" + ToWide(entry);
-				if ((!a_msg.remoteContent && !a_msg.url.empty()) ||
-					!IsAllowedContentDocument(a_msg.remoteContent, uri, mod, name)) {
+				const auto uri = L"https://" + std::wstring(kViewHost) + L"/" + mod + L"/" + name + L"/" + ToWide(entry);
+				if (!IsAllowedContentDocument(uri, mod, name)) {
 					Send(msg::ToJson(msg::LoadEvent{ .view = a_msg.id, .failed = true,
 						.description = "Navigation blocked by content policy", .code = E_ACCESSDENIED }));
 					return;
 				}
-				if (!view) view = &CreateView(a_msg.id, a_msg.remoteContent, a_msg.legacy);
+				if (!view) view = &CreateView(a_msg.id, a_msg.legacy);
 				view->logicalHeight = (std::max)(1u, a_msg.logicalHeight);
 				ApplyScale(*view);
 				view->pendingNavigate = uri;
@@ -152,7 +148,6 @@
 			void HandlePostWeb(const json& a_msg)
 			{
 				if (auto* view = ResolveView(a_msg)) {
-					if (view->remoteContent) return;
 					if (view->queuedPostWeb.Push(msg::FromJson<msg::PostWeb>(a_msg).json) == PendingMessages::PushResult::FirstDrop)
 						log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest",
 							view->id, PendingMessages::maxCount, PendingMessages::maxBytes));
@@ -167,8 +162,6 @@
 					return;
 				}
 				auto* view = ResolveView(a_msg);
-				if (browserLayout && view && view->id == browserLayout->chrome && !browserLayout->content.empty())
-					view=FindView(browserLayout->content);
 				if (view && view->webView) {
 					const auto hr = view->webView->OpenDevToolsWindow();
 					if (FAILED(hr)) {
@@ -199,9 +192,6 @@
 			{
 				using Handler = void (App::*)(const json&);
 				static constexpr std::pair<std::string_view, Handler> handlers[]{
-					{ msg::BrowserLayout::kType, &App::HandleBrowserLayout },
-					{ msg::BrowserCommand::kType, &App::HandleBrowserCommand },
-					{ msg::BrowserAudio::kType, &App::HandleBrowserAudio },
 					{ msg::Init::kType, &App::HandleInit },
 					{ msg::Navigate::kType, &App::HandleNavigate },
 					{ msg::Resize::kType, &App::HandleResize },

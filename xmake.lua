@@ -50,9 +50,6 @@ target("osfui-webview2-host")
     add_files("tools/webview2_host/scripts/**.js", { rule = "utils.bin2c" })
     add_files("tools/browser_shared/bridge-core.js", "tools/browser_shared/network-guard.js",
         "tools/browser_shared/performance-overlay.js", { rule = "utils.bin2c" })
-    add_files("tools/webview2_host/audio-extension/manifest.json",
-        "tools/webview2_host/audio-extension/collector.html",
-        "tools/webview2_host/audio-extension/collector.js", { rule = "utils.bin2c" })
     add_files("src/Compat/V1/web-transport.js", { rule = "utils.bin2c" })
     add_headerfiles("tools/webview2_host/**.h", "tools/browser_shared/**.h")
     add_includedirs("src", "tools/browser_shared")
@@ -228,12 +225,10 @@ for _, suite in ipairs({
     {"adaptive_view_geometry"},
     {"api_version", join({"src/API/Exports.cpp"}, bridge)},
     {"bridge_api", bridge},
-    {"browser_audio"},
     {"browser_backend"},
     {"browser_host_recovery"},
     {"browser_host_retirement"},
     {"browser_storage", {"src/Render/BrowserHostRuntime.cpp", "src/Views/ViewCache.cpp"}},
-    {"browser_surface"},
     {"cef_assets"},
     {"cef_composition"},
     {"cef_frame_pacer"},
@@ -251,7 +246,6 @@ for _, suite in ipairs({
     {"papyrus_call"},
     {"papyrus_form", join({"src/Compat/V1/PapyrusAdapter.cpp", "src/API/PapyrusApi.cpp", "src/Bridge/RetainedStateStore.cpp"}, bridge)},
     {"raw_input_packet"},
-    {"remote_uri"},
     {"settings_client", join({"src/Dependency/OSFSettingsClient.cpp"}, bridge), {rundir = true}},
     {"settings_view_example", join({"examples/settings-view/src/SettingsViewConsumer.cpp"}, bridge)},
     {"shared_frame_state"},
@@ -266,7 +260,7 @@ for _, suite in ipairs({
     {"wv2_bounded_queue"},
     {"wv2_capture_timing", {}, {includes = {"tools/webview2_host"}, syslinks = {"winmm"}}},
     {"wv2_cdp_input", {"src/Core/Json.cpp"}},
-    {"wv2_media_navigation", {"src/Core/Json.cpp"}},
+    {"wv2_document_navigation"},
     {"wv2_messages", {"src/Core/Json.cpp"}},
     {"wv2_mouse_buttons"},
     {"wv2_pipe", {"tools/browser_shared/BrowserPipe.cpp"}, {syslinks = {"advapi32"}}},
