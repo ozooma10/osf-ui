@@ -46,7 +46,7 @@ target("osfui-webview2-host")
     set_default(false)
     set_runtimes("MT")
     add_rules("utils.bin2c")
-    add_files("tools/webview2_host/**.cpp", "tools/browser_shared/BrowserPipe.cpp")
+    add_files("tools/webview2_host/**.cpp", "tools/browser_shared/BrowserPipe.cpp", "tools/browser_shared/BrowserTextureRing.cpp")
     add_files("tools/webview2_host/scripts/**.js", { rule = "utils.bin2c" })
     add_files("tools/browser_shared/bridge-core.js", "tools/browser_shared/network-guard.js",
         "tools/browser_shared/performance-overlay.js", { rule = "utils.bin2c" })
@@ -255,6 +255,7 @@ for _, suite in ipairs({
     {"settings_client", join({"src/Dependency/OSFSettingsClient.cpp"}, bridge), {rundir = true}},
     {"settings_view_example", join({"examples/settings-view/src/SettingsViewConsumer.cpp"}, bridge)},
     {"shared_frame_state"},
+    {"texture_ring_slots"},
     {"view_cache", {"src/Views/ViewCache.cpp"}},
     {"view_manifest", manifest},
     {"view_open_coordinator", {"src/Views/ViewOpenCoordinator.cpp"}},

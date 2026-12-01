@@ -21,6 +21,7 @@
 #include "BrowserPipe.h"
 #include "BrowserPipeWriter.h"
 #include "BrowserProtocol.h"
+#include "BrowserTextureRing.h"
 #include "Win32Util.h"
 
 #include <algorithm>
@@ -266,21 +267,9 @@ namespace osfui::webview2
 			std::uint32_t      captureCadenceHz{ 0 };
 			CaptureTiming     captureTiming;
 
-			struct Slot
-			{
-				ComPtr<ID3D11Texture2D> texture;
-				HANDLE                  localHandle{ nullptr };
-				std::uint64_t           lastSerial{ 0 };
-			};
-			std::array<Slot, kRingSlots> ring{};
-			std::uint32_t ringWidth{ 0 }, ringHeight{ 0 };
-			std::uint32_t ringWrite{ 0 };
-			ComPtr<ID3D11Fence> produceFence;
-			std::uint64_t              frameSerial{ 0 };
-			std::uint32_t              lastSlot{ 0 };
+			TextureRing                ring;
 			bool                       lastFrameComplete{ false };
 			std::uint64_t              presentationEpoch{ 0 };
-			std::array<std::uint64_t, kRingSlots> ackedSerials{};
 			std::uint64_t consumeLagDrops{ 0 };
 			ComPtr<ID3D11Texture2D> pendingCapture; // one owned latest-wins copy
 			std::uint64_t pendingCaptureEpoch{ 0 };
@@ -491,7 +480,7 @@ namespace osfui::webview2
 				}
 				// A show before controller creation has no pixels until this first reveal.
 				// Use the same compositor settling path as a cold launcher open.
-				if (!frameSerial && captureOpening.view.empty()) {
+				if (!ring.Serial() && captureOpening.view.empty()) {
 					captureOpening = { .view = a_view.id, .epoch = (std::max)(presentationEpoch, a_view.pendingPresentationEpoch) };
 				}
 				if (a_view.visual && !a_view.hidden) a_view.visual.IsVisible(true);
@@ -1680,7 +1669,7 @@ namespace osfui::webview2
 				}
 				captureItem = nullptr;
 				captureOpening = {};
-				ReleaseRing();
+				ring.Release();
 				for (auto& view : views) {
 					DestroyOneView(*view);
 				}
@@ -1780,7 +1769,7 @@ namespace osfui::webview2
 				rootVisual = nullptr;
 				compositor = nullptr;
 				captureDevice = nullptr;
-				produceFence.Reset();
+				ring.Detach();
 				context4.Reset();
 				context.Reset();
 				device5.Reset();

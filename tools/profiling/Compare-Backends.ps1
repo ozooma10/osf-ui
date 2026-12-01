@@ -11,6 +11,7 @@ param(
     [switch]$Lifecycle,
     [switch]$ColdOpen,
     [string]$CefHost,
+    [string]$WebView2Host,
     [string[]]$Backends = @('webview2', 'cef')
 )
 $ErrorActionPreference = 'Stop'
@@ -41,6 +42,7 @@ $hosts = @{
     cef = Join-Path $repo 'build\cef-host\runtime\osfui_cef_host.exe'
 }
 if ($CefHost) { $hosts.cef = [IO.Path]::GetFullPath($CefHost) }
+if ($WebView2Host) { $hosts.webview2 = [IO.Path]::GetFullPath($WebView2Host) }
 $assets = Join-Path $OutDir 'views'
 foreach ($view in 'main', 'second', 'third') {
     $destination = Join-Path $assets "bench\$view"

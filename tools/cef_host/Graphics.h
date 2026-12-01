@@ -7,8 +7,7 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
-#include "BrowserMessages.h"
-#include "BrowserPipeWriter.h"
+#include "BrowserTextureRing.h"
 #include "PaintDamage.h"
 
 namespace osfui::cefhost
@@ -38,8 +37,7 @@ namespace osfui::cefhost
     class Graphics
     {
     public:
-        // Queues without pipe I/O. The batch closes duplicated game handles unless written.
-        using Send = std::function<bool(const nlohmann::json&, std::unique_ptr<browser::PipeWriter::HandleBatch>)>;
+        using Send = browser::TextureRing::Send;
         Graphics() = default;
         ~Graphics();
         void Initialize(LUID adapter, HANDLE game, Send send);
@@ -49,32 +47,20 @@ namespace osfui::cefhost
 
     private:
         void EnsureSurface(Surface& surface, UINT width, UINT height);
-        void EnsureRing(UINT width, UINT height);
-        void ReleaseRing();
-        HANDLE Duplicate(HANDLE handle);
-        struct Slot
-        {
-            Surface surface;
-            ComPtr<ID3D11RenderTargetView> target;
-            HANDLE handle{};
-            std::uint64_t serial{}, acknowledged{};
-        };
-        std::array<Slot, browser::kRingSlots> slots_;
+        browser::TextureRing ring_;
+        std::array<ComPtr<ID3D11RenderTargetView>, browser::kRingSlots> targets_; // views of the current ring
         ComPtr<ID3D11Device> device_;
         ComPtr<ID3D11Device1> device1_;
         ComPtr<ID3D11Device5> device5_;
         ComPtr<ID3D11DeviceContext> context_;
         ComPtr<ID3D11DeviceContext4> context4_;
-        ComPtr<ID3D11Fence> produceFence_, copyFence_;
+        ComPtr<ID3D11Fence> copyFence_;
         ComPtr<ID3D11VertexShader> vertex_;
         ComPtr<ID3D11PixelShader> pixel_;
         ComPtr<ID3D11SamplerState> sampler_;
         ComPtr<ID3D11BlendState> blend_;
         ComPtr<ID3D11RasterizerState> raster_;
-        HANDLE copyEvent_{}, game_{};
-        LUID adapter_{};
-        Send send_;
-        UINT width_{}, height_{}, nextSlot_{};
-        std::uint64_t serial_{}, copySerial_{};
+        HANDLE copyEvent_{};
+        std::uint64_t copySerial_{};
     };
 }

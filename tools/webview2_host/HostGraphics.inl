@@ -76,6 +76,10 @@
 				}
 				captureDevice = inspectable.as<
 					winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice>();
+				ring.Attach(device5, context4, gameProcess, graphicsAdapterLuid,
+					[this](const json& a_msg, std::unique_ptr<PipeWriter::HandleBatch> a_handles) {
+						return Send(a_msg, std::move(a_handles));
+					});
 				return true;
 			}
 
@@ -118,126 +122,15 @@
 				return true;
 			}
 
-			void ReleaseRing()
-			{
-				for (auto& slot : ring) {
-					if (slot.localHandle) {
-						::CloseHandle(slot.localHandle);
-						slot.localHandle = nullptr;
-					}
-					slot.texture.Reset();
-					slot.lastSerial = 0;
-				}
-				ringWidth = ringHeight = 0;
-				ringWrite = 0;
-			}
-
-			bool EnsureProduceFence()
-			{
-				if (!produceFence) {
-					const auto hr = device5->CreateFence(0, D3D11_FENCE_FLAG_SHARED,
-						IID_PPV_ARGS(&produceFence));
-					if (FAILED(hr)) {
-						FailHost("capture-ring", hr, "CreateFence(produce) failed");
-						return false;
-					}
-				}
-				return true;
-			}
-
-			[[nodiscard]] HANDLE DuplicateToGame(HANDLE a_local)
-			{
-				HANDLE remote = nullptr;
-				if (!::DuplicateHandle(::GetCurrentProcess(), a_local, gameProcess,
-						&remote, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-					FailHost("capture-ring", HRESULT_FROM_WIN32(::GetLastError()), "DuplicateHandle into game failed");
-					return nullptr;
-				}
-				return remote;
-			}
-
 			// Host STA. Returns false when the ring could not be built.
 			bool EnsureRing(std::uint32_t a_width, std::uint32_t a_height)
 			{
-				if (ring[0].texture && ringWidth == a_width && ringHeight == a_height) {
-					return true;
-				}
-				ReleaseRing();
-				if (!EnsureProduceFence()) return false;
-
-				D3D11_TEXTURE2D_DESC desc{};
-				desc.Width = a_width;
-				desc.Height = a_height;
-				desc.MipLevels = 1;
-				desc.ArraySize = 1;
-				desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-				desc.SampleDesc.Count = 1;
-				desc.Usage = D3D11_USAGE_DEFAULT;
-				desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-				desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-				// No keyed-mutex fallback: the game reads slots without AcquireSync.
-				for (auto& slot : ring) {
-					if (const auto hr = device->CreateTexture2D(&desc, nullptr, &slot.texture); FAILED(hr)) {
-						FailHost("capture-ring", hr, "shared texture creation failed");
-						ReleaseRing();
-						return false;
-					}
-				}
-				for (auto& slot : ring) {
-					ComPtr<IDXGIResource1> resource;
-					if (const auto hr = slot.texture.As(&resource); FAILED(hr)) {
-						FailHost("capture-ring", hr, "IDXGIResource1 unavailable for shared texture");
-						ReleaseRing();
-						return false;
-					}
-					if (const auto hr = resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &slot.localHandle); FAILED(hr)) {
-						FailHost("capture-ring", hr, "texture CreateSharedHandle failed");
-						ReleaseRing();
-						return false;
-					}
-				}
-				ringWidth = a_width;
-				ringHeight = a_height;
-				ringWrite = 0;
-
-				std::vector<std::uint64_t> slots;
-				slots.reserve(kRingSlots);
-				auto remoteHandles = std::make_unique<PipeWriter::HandleBatch>(gameProcess, kRingSlots + 1);
-				for (auto& slot : ring) {
-					const auto remote = DuplicateToGame(slot.localHandle);
-					if (!remote) {
-						ReleaseRing();
-						return false;
-					}
-					remoteHandles->Add(remote);
-					slots.push_back(reinterpret_cast<std::uint64_t>(remote));
-				}
-				HANDLE produceLocal = nullptr;
-				if (const auto hr = produceFence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr,
-						&produceLocal); FAILED(hr)) {
-					FailHost("capture-ring", hr, "produce fence CreateSharedHandle failed");
-					ReleaseRing();
+				const bool rebuild = ring.Width() != a_width || ring.Height() != a_height;
+				if (const auto error = ring.Ensure(a_width, a_height)) {
+					if (!error->sendFailed) FailHost("capture-ring", error->code, error->operation);
 					return false;
 				}
-				const auto produceRemote = DuplicateToGame(produceLocal);
-				::CloseHandle(produceLocal);
-				if (!produceRemote) {
-					ReleaseRing();
-					return false;
-				}
-				remoteHandles->Add(produceRemote);
-				if (!Send(msg::ToJson(msg::Textures{
-					.width = a_width,
-					.height = a_height,
-					.slots = std::move(slots),
-					.produceFence = reinterpret_cast<std::uint64_t>(produceRemote),
-					.adapterLuidLow = graphicsAdapterLuid.LowPart,
-					.adapterLuidHigh = static_cast<std::uint32_t>(graphicsAdapterLuid.HighPart),
-				}), std::move(remoteHandles))) {
-					ReleaseRing();
-					return false;
-				}
-				log.InfoFwd(std::format("shared texture ring ready {}x{} ({} slots)", a_width, a_height, kRingSlots));
+				if (rebuild) log.InfoFwd(std::format("shared texture ring ready {}x{} ({} slots)", a_width, a_height, kRingSlots));
 				return true;
 			}
 
@@ -291,42 +184,25 @@
 						::GetTickCount64() < captureOpening.settleUntil)) return false;
 				if (!EnsureRing(a_width, a_height)) return false;
 
-				auto writableSlot = kRingSlots;
-				for (std::uint32_t offset = 0; offset < kRingSlots; ++offset) {
-					const auto candidate = (ringWrite + offset) % kRingSlots;
-					if (ring[candidate].lastSerial == 0 ||
-						ackedSerials[candidate] >= ring[candidate].lastSerial) {
-						writableSlot = candidate;
-						break;
-					}
-				}
-				if (writableSlot == kRingSlots) {
+				const auto writableSlot = ring.Acquire();
+				if (!writableSlot) {
 					++consumeLagDrops;
 					if (consumeLagDrops == 1 || consumeLagDrops % 300 == 0) {
 						log.Info(std::format("capture backpressure (all {} slots reserved, {} deferrals); retaining latest capture", kRingSlots, consumeLagDrops));
 					}
 					return false;
 				}
-				auto& slot = ring[writableSlot];
-
-				if (slot.texture.Get() != a_source) {
-					context->CopyResource(slot.texture.Get(), a_source);
+				// A republish of the latest slot can land back in that same slot.
+				if (auto* slot = ring.Texture(*writableSlot); slot != a_source) {
+					context->CopyResource(slot, a_source);
 				}
 
-				const auto serial = ++frameSerial;
-				if (const auto hr = context4->Signal(produceFence.Get(), serial); FAILED(hr)) {
-					FailHost("capture-signal", hr, "could not signal the shared frame fence");
+				if (const auto error = ring.Publish(*writableSlot, a_presentationEpoch, captureVisibility.complete)) {
+					if (!error->sendFailed) FailHost("capture-signal", error->code, error->operation);
 					return false;
 				}
-				slot.lastSerial = serial;
-				lastSlot = writableSlot;
 				lastFrameComplete = captureVisibility.complete;
-				ringWrite = (writableSlot + 1) % kRingSlots;
-				context->Flush();
-				if (!Send(msg::ToJson(msg::Frame{ .slot = lastSlot, .serial = serial,
-					.width = a_width, .height = a_height,
-					.presentationEpoch = a_presentationEpoch, .complete = captureVisibility.complete }))) return false;
-				if (serial == 1) {
+				if (ring.Serial() == 1) {
 					log.InfoFwd(std::format("first frame published ({}x{})", a_width, a_height));
 				}
 				if (!captureOpening.view.empty()) {
@@ -389,9 +265,10 @@
 			void RepublishLatest()
 			{
 				if (!captureVisibility.presented || !lastFrameComplete || !captureOpening.view.empty()) return; // a reveal needs fresh pixels
-				if (!ring[0].texture || ring[lastSlot].lastSerial == 0) return;
+				auto* latest = ring.Latest();
+				if (!latest) return;
 				// Reading a held slot is safe; wait for an ack if no output slot is free.
-				PublishFrame(ring[lastSlot].texture.Get(), ringWidth, ringHeight, presentationEpoch);
+				PublishFrame(latest, ring.Width(), ring.Height(), presentationEpoch);
 			}
 
 			View* FindView(std::string_view a_id)

@@ -12,6 +12,10 @@ namespace osfui::cefhost
         {
             if (FAILED(hr)) throw GraphicsError(hr, operation);
         }
+        void Check(const std::optional<browser::TextureRing::Error>& error)
+        {
+            if (error) throw GraphicsError(error->code, error->operation);
+        }
         constexpr char kShader[] = R"(
             struct Vertex { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
             Vertex VS(uint id : SV_VertexID) {
@@ -24,14 +28,10 @@ namespace osfui::cefhost
     }
     Graphics::~Graphics()
     {
-        ReleaseRing();
         if (copyEvent_) CloseHandle(copyEvent_);
     }
     void Graphics::Initialize(LUID adapter, HANDLE game, Send send)
     {
-        game_ = game;
-        adapter_ = adapter;
-        send_ = std::move(send);
         ComPtr<IDXGIFactory4> factory;
         Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "CreateDXGIFactory1");
         ComPtr<IDXGIAdapter> dxgiAdapter;
@@ -43,7 +43,7 @@ namespace osfui::cefhost
         Check(device_.As(&device1_), "Query ID3D11Device1");
         Check(device_.As(&device5_), "Query ID3D11Device5");
         Check(context_.As(&context4_), "Query ID3D11DeviceContext4");
-        Check(device5_->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&produceFence_)), "Create produce fence");
+        ring_.Attach(device5_, context4_, game, adapter, std::move(send));
         Check(device5_->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&copyFence_)), "Create copy fence");
         copyEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!copyEvent_) throw GraphicsError(HRESULT_FROM_WIN32(GetLastError()), "Create copy completion event");
@@ -122,79 +122,17 @@ namespace osfui::cefhost
         if (copyFence_->GetCompletedValue() == (std::numeric_limits<UINT64>::max)())
             throw GraphicsError(DXGI_ERROR_DEVICE_REMOVED, "CEF copy device removed", true);
     }
-    HANDLE Graphics::Duplicate(HANDLE handle)
-    {
-        HANDLE remote{};
-        if (!DuplicateHandle(GetCurrentProcess(), handle, game_, &remote, 0, FALSE, DUPLICATE_SAME_ACCESS))
-            throw GraphicsError(HRESULT_FROM_WIN32(GetLastError()), "Duplicate CEF texture handle into game");
-        return remote;
-    }
-    void Graphics::ReleaseRing()
-    {
-        for (auto& slot : slots_) {
-            if (slot.handle) CloseHandle(slot.handle);
-            slot = {};
-        }
-        width_ = height_ = 0;
-    }
-    void Graphics::EnsureRing(UINT width, UINT height)
-    {
-        if (width_ == width && height_ == height) return;
-        if (!width || !height || width > 16384 || height > 16384)
-            throw GraphicsError(E_INVALIDARG, "Invalid output dimensions");
-        ReleaseRing();
-        HANDLE localFence{};
-        try {
-            // Owns the game-side duplicates until the writer delivers the announcement.
-            auto remote = std::make_unique<browser::PipeWriter::HandleBatch>(game_, slots_.size() + 1);
-            browser::msg::Textures message{ .width = width, .height = height,
-                .adapterLuidLow = adapter_.LowPart, .adapterLuidHigh = static_cast<UINT>(adapter_.HighPart) };
-            D3D11_TEXTURE2D_DESC desc{};
-            desc.Width = width; desc.Height = height;
-            desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-            desc.Usage = D3D11_USAGE_DEFAULT;
-            desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-            desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-            for (auto& slot : slots_) {
-                Check(device_->CreateTexture2D(&desc, nullptr, &slot.surface.texture), "Create shared CEF ring texture");
-                Check(device_->CreateRenderTargetView(slot.surface.texture.Get(), nullptr, &slot.target), "Create ring RTV");
-                ComPtr<IDXGIResource1> resource;
-                Check(slot.surface.texture.As(&resource), "Query shared resource");
-                Check(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
-                    nullptr, &slot.handle), "Create ring handle");
-                const auto duplicated = Duplicate(slot.handle);
-                remote->Add(duplicated);
-                message.slots.push_back(reinterpret_cast<UINT64>(duplicated));
-            }
-            Check(produceFence_->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &localFence), "Share produce fence");
-            const auto duplicated = Duplicate(localFence);
-            CloseHandle(localFence); localFence = nullptr;
-            remote->Add(duplicated);
-            message.produceFence = reinterpret_cast<UINT64>(duplicated);
-            // Queued ahead of every Frame that references this ring.
-            if (!send_(browser::msg::ToJson(message), std::move(remote))) throw GraphicsError(E_FAIL, "Send CEF texture ring");
-            width_ = width; height_ = height;
-        } catch (...) {
-            if (localFence) CloseHandle(localFence);
-            ReleaseRing();
-            throw;
-        }
-    }
     bool Graphics::Publish(std::span<const Layer> layers, UINT width, UINT height, std::uint64_t epoch, bool complete)
     {
-        EnsureRing(width, height);
-        UINT index = browser::kRingSlots;
-        for (UINT i = 0; i < slots_.size(); ++i) {
-            const auto candidate = (nextSlot_ + i) % static_cast<UINT>(slots_.size());
-            const auto& slot = slots_[candidate];
-            if (!slot.serial || slot.acknowledged >= slot.serial) { index = candidate; break; }
-        }
-        if (index == browser::kRingSlots) return false; // normal backpressure; retain owned view surfaces
-        auto& slot = slots_[index];
+        if (ring_.Width() != width || ring_.Height() != height) targets_ = {};
+        Check(ring_.Ensure(width, height));
+        const auto index = ring_.Acquire();
+        if (!index) return false; // normal backpressure; retain owned view surfaces
+        auto& target = targets_[*index];
+        if (!target) Check(device_->CreateRenderTargetView(ring_.Texture(*index), nullptr, &target), "Create ring RTV");
         constexpr float transparent[4]{};
-        context_->ClearRenderTargetView(slot.target.Get(), transparent);
-        context_->OMSetRenderTargets(1, slot.target.GetAddressOf(), nullptr);
+        context_->ClearRenderTargetView(target.Get(), transparent);
+        context_->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
         context_->OMSetBlendState(blend_.Get(), nullptr, 0xffffffff);
         context_->RSSetState(raster_.Get());
         context_->IASetInputLayout(nullptr);
@@ -212,19 +150,11 @@ namespace osfui::cefhost
         ID3D11ShaderResourceView* empty = nullptr;
         context_->PSSetShaderResources(0, 1, &empty);
         context_->OMSetRenderTargets(0, nullptr, nullptr);
-        const auto serial = ++serial_;
-        Check(context4_->Signal(produceFence_.Get(), serial), "Signal CEF frame fence");
-        context_->Flush();
-        slot.serial = serial;
-        nextSlot_ = (index + 1) % static_cast<UINT>(slots_.size());
-        if (!send_(browser::msg::ToJson(browser::msg::Frame{ .slot = index, .serial = serial,
-            .width = width, .height = height, .presentationEpoch = epoch, .complete = complete }), nullptr))
-            throw GraphicsError(E_FAIL, "Send CEF frame");
+        Check(ring_.Publish(*index, epoch, complete));
         return true;
     }
     void Graphics::Acknowledge(UINT slot, std::uint64_t serial)
     {
-        if (slot < slots_.size() && serial <= serial_)
-            slots_[slot].acknowledged = (std::max)(slots_[slot].acknowledged, serial);
+        ring_.Acknowledge(slot, serial);
     }
 }

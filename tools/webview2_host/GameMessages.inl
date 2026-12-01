@@ -142,12 +142,10 @@
 			void HandleFrameAck(const json& a_msg)
 			{
 				const auto ack = msg::FromJson<msg::FrameAck>(a_msg);
-				if (ack.slot >= kRingSlots) {
+				if (!ring.Acknowledge(ack.slot, ack.serial)) {
 					log.Warn(std::format("ignoring frame acknowledgement for invalid slot {}", ack.slot));
 					return;
 				}
-				auto& completed = ackedSerials[ack.slot];
-				completed = (std::max)(completed, ack.serial);
 				RetryPendingCapture();
 			}
 
