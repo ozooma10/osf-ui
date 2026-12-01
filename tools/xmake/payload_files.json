@@ -1,0 +1,19 @@
+{
+    "core": {
+        "SFSE/Plugins/OSF/UI/views/shared/osfui.js": "web/osfui.js",
+        "SFSE/Plugins/OSF/UI/views/shared/osfui.css": "web/osfui.css",
+        "SFSE/Plugins/OSF/UI/views/shared/gamepadnav.js": "web/gamepadnav.js",
+        "SFSE/Plugins/OSFUI/views/shared/osfui.js": "src/Compat/V1/web/osfui.js",
+        "SFSE/Plugins/OSFUI/views/shared/osfui.css": "src/Compat/V1/web/osfui.css",
+        "SFSE/Plugins/OSF/Settings/schemas/osfui.json": "data/SFSE/Plugins/OSF/Settings/schemas/osfui.json",
+        "Scripts/OSFUI.pex": "build/papyrus/OSFUI.pex",
+        "Scripts/Source/OSFUI.psc": "data/Scripts/Source/OSFUI.psc"
+    },
+    "worldScreens": {
+        "Scripts/OSFUIWorldScreens.pex": "build/papyrus/OSFUIWorldScreens.pex",
+        "Scripts/Source/OSFUIWorldScreens.psc": "extensions/world-screens/data/Scripts/Source/OSFUIWorldScreens.psc",
+        "SFSE/Plugins/OSF/WorldScreens/README.md": "extensions/world-screens/README.md",
+        "SFSE/Plugins/OSF/WorldScreens/LICENSE": "LICENSE",
+        "SFSE/Plugins/OSF/WorldScreens/EXCEPTIONS": "EXCEPTIONS"
+    }
+}

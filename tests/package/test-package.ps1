@@ -10,18 +10,10 @@ if (-not (Test-Path -LiteralPath $root -PathType Container)) {
     throw "Staged Data root does not exist: $root"
 }
 
-$required = @(
-    'SFSE\Plugins\OSFUI.dll',
-    'SFSE\Plugins\OSF\UI\bin\broker\osfui_browser_broker.exe',
-    'SFSE\Plugins\OSF\UI\views\shared\osfui.js',
-    'SFSE\Plugins\OSF\UI\views\shared\osfui.css',
-    'SFSE\Plugins\OSF\UI\views\shared\gamepadnav.js',
-    'SFSE\Plugins\OSFUI\views\shared\osfui.js',
-    'SFSE\Plugins\OSFUI\views\shared\osfui.css',
-    'SFSE\Plugins\OSF\Settings\schemas\osfui.json',
-    'Scripts\OSFUI.pex',
-    'Scripts\Source\OSFUI.psc'
-)
+# Copied files come from the list the xmake payload module installs from.
+$payload = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../tools/xmake/payload_files.json') -Raw |
+    ConvertFrom-Json -AsHashtable).core.Keys)
+$required = @('SFSE/Plugins/OSFUI.dll', 'SFSE/Plugins/OSF/UI/bin/broker/osfui_browser_broker.exe') + $payload
 foreach ($relative in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $relative) -PathType Leaf)) {
         throw "Missing OSF UI-owned package path: $relative"
@@ -100,9 +92,9 @@ foreach ($relative in 'SFSE\Plugins\OSFUI\settings', 'SFSE\Plugins\OSFUI\views\o
 }
 
 $legacyRoot = Join-Path $root 'SFSE\Plugins\OSFUI'
-$legacyOwned = @('views\shared\osfui.js', 'views\shared\osfui.css')
+$legacyOwned = @($payload | Where-Object { $_.StartsWith('SFSE/Plugins/OSFUI/') })
 foreach ($file in Get-ChildItem -LiteralPath $legacyRoot -Recurse -File -Force) {
-    if ([IO.Path]::GetRelativePath($legacyRoot, $file.FullName) -notin $legacyOwned) {
+    if ([IO.Path]::GetRelativePath($root, $file.FullName).Replace('\', '/') -notin $legacyOwned) {
         throw "Unexpected legacy compatibility payload: $($file.FullName)"
     }
 }

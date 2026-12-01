@@ -1,12 +1,10 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$DataRoot)
 $ErrorActionPreference = 'Stop'
-$required = @(
-    'SFSE/Plugins/OSFUIWorldScreens.dll',
-    'Scripts/OSFUIWorldScreens.pex', 'Scripts/Source/OSFUIWorldScreens.psc',
-    'SFSE/Plugins/OSF/WorldScreens/README.md',
-    'SFSE/Plugins/OSF/WorldScreens/LICENSE', 'SFSE/Plugins/OSF/WorldScreens/EXCEPTIONS'
-)
+# Copied files come from the list the xmake payload module installs from.
+$payload = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../tools/xmake/payload_files.json') -Raw |
+    ConvertFrom-Json -AsHashtable).worldScreens.Keys
+$required = @('SFSE/Plugins/OSFUIWorldScreens.dll') + @($payload)
 $allowed = $required + 'SFSE/Plugins/OSFUIWorldScreens.pdb'
 foreach ($name in $required) {
     $file = Get-Item -LiteralPath (Join-Path $DataRoot $name)
