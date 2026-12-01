@@ -141,46 +141,6 @@ test('child frames never create a duplicate overlay or sampler', () => {
   assert.equal(f.panels.length, 0);
 });
 
-test('native telemetry uses session IDs, expires, logs with F11 and stops when hidden', () => {
-  const f = fixture('webview2');
-  const messages = () => f.posted.filter(v => v.startsWith('__osfuiPerformance:'))
-    .map(v => JSON.parse(v.slice('__osfuiPerformance:'.length)));
-  assert.equal(messages().length, 0);
-  f.toggle();
-  const id = f.api.snapshot().diagnosticSession;
-  assert.equal(messages()[0].action, 'start');
-  const payload = { capture: { fps: 13 }, publication: { fps: 12 }, queueDeferrals: 1,
-    scrollHitches: 2, hitches: [{ stage: 'capture', gapMs: 80 }] };
-  f.receive({ kind: 'osfui.nativePerformance', session: 'old', payload });
-  assert.equal(f.api.snapshot().native, null);
-  f.receive({ kind: 'osfui.nativePerformance', session: id, payload });
-  assert.equal(f.api.snapshot().native.capture.fps, 13);
-  assert.equal(f.api.snapshot().native.status, 'current');
-  f.step(1600);
-  assert.equal(f.api.snapshot().native.status, 'stale');
-  f.listeners.get('scroll')();
-  assert.equal(messages().at(-1).scrolling, true);
-  f.toggle();
-  assert.equal(messages().at(-1).action, 'stop');
-  const logged = JSON.parse(f.logs[0].slice('[OSF UI performance] '.length));
-  assert.equal(logged.diagnosticSession, id);
-  assert.equal(logged.native.capture.fps, 13);
-  f.toggle();
-  const next = f.api.snapshot().diagnosticSession;
-  assert.notEqual(next, id);
-  f.receive({ kind: 'osfui.nativePerformance', session: id, payload });
-  assert.equal(f.api.snapshot().native, null);
-  f.visibility(false);
-  assert.equal(messages().at(-1).action, 'pause');
-  f.step(5000);
-  f.visibility(true);
-  assert.equal(messages().at(-1).action, 'start');
-  assert.equal(messages().at(-1).session, next);
-  f.api.reset();
-  assert.notEqual(f.api.snapshot().diagnosticSession, next);
-  assert.equal(messages().at(-1).action, 'start');
-});
-
 test('browser hitch log is bounded, survives rolling window expiry and resets explicitly', () => {
   const f = fixture('webview2');
   f.toggle(); f.step(0);

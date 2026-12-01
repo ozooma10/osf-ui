@@ -1,5 +1,5 @@
 // Injected into local top-level views only, and only in Developer mode.
-// Browser timing plus optional native capture/publication telemetry; never game FPS.
+// Browser timing only; never game FPS.
 (() => {
   if (window.top !== window) return;
   const bridge = window.osfui = window.osfui || {};
@@ -15,11 +15,8 @@
   let scrollUntil = -Infinity, observer = null, longTasksSupported = false;
   let panel = null, readout = null, graph = null;
   let total;
-  let session = '', sequence = 0, sessionStart = 0, native = null, nativeAt = -Infinity;
+  let sessionStart = 0;
   let hitches = [], hitchCount = 0;
-  let lastScroll = -Infinity;
-  const nativeRequest = action => bridge.nativePerformance?.(action, session, performance.now() <= scrollUntil,
-    Number.isFinite(lastScroll) ? performance.now() - lastScroll : 60000);
   function hitch(stage, duration, at = performance.now()) {
     ++hitchCount;
     if (hitches.length === 32) hitches.shift();
@@ -30,20 +27,16 @@
     head = count = 0;
     previous = null;
     lastDraw = scrollUntil = -Infinity;
-    lastScroll = -Infinity;
   }
 
   function reset() {
     clearWindow();
-    session = `${Date.now().toString(36)}-${++sequence}`;
     sessionStart = performance.now();
-    native = null; nativeAt = -Infinity;
     hitches = []; hitchCount = 0;
     total = { frames: 0, measuredMs: 0, worstMs: 0, over33ms: 0, over50ms: 0,
       longTasks: 0, longTaskMs: 0, longestTaskMs: 0 };
     // Discard observer records from before this reset.
     observer?.takeRecords();
-    if (running) nativeRequest('start');
   }
 
   function recent(now) {
@@ -73,9 +66,7 @@
     return { source: 'browser requestAnimationFrame (not game/GPU FPS)',
       page: location.pathname, enabled, sampling: running, windowMs,
       recent: summarize(samples), scroll: summarize(samples.filter(s => s.scroll)),
-      session: { ...total, longTasksSupported }, diagnosticSession: session,
-      native: native ? { ...native, status: performance.now() - nativeAt > 1500 ? 'stale' : 'current',
-        ageMs: performance.now() - nativeAt } : null,
+      session: { ...total, longTasksSupported },
       hitches: hitches.map(h => ({ ...h })), hitchesOmitted: hitchCount - hitches.length };
   }
 
@@ -103,7 +94,7 @@
     canvas.height = 64;
     graph = canvas.getContext('2d');
     const note = document.createElement('small');
-    note.textContent = 'Last 5s · native totals cover all views, not game FPS. Idle capture gaps are normal. Scroll hitches: >50ms. F11: hide + save logs.';
+    note.textContent = 'Last 5s · browser timing, not game FPS. Scroll hitches: >50ms. F11: hide + save logs.';
     section.append(title, readout, canvas, note);
     shadow.append(style, section);
     document.documentElement.append(panel);
@@ -114,14 +105,7 @@
     if (!readout) return;
     const s = snapshot();
     const ms = value => Number.isFinite(value) ? value.toFixed(1) : '—';
-    const n = s.native;
-    const nativeText = n?.status === 'current' ?
-      `Capture ${ms(n.capture.fps)} FPS / Published ${ms(n.publication.fps)} FPS\n` +
-      `Capture gap: p95 ${ms(n.capture.p95GapMs)} / max ${ms(n.capture.worstGapMs)} ms\n` +
-      `Publish gap: p95 ${ms(n.publication.p95GapMs)} / max ${ms(n.publication.worstGapMs)} ms\n` +
-      `Queue deferrals ${n.queueDeferrals} / Scroll hitches ${n.scrollHitches}\n` :
-      `Native capture: ${n ? 'stale' : bridge.nativePerformance ? 'waiting' : 'unavailable on this backend'}\n`;
-    readout.textContent = `Browser ${ms(s.recent.fps)} FPS / Scroll ${ms(s.scroll.fps)}\n` + nativeText +
+    readout.textContent = `Browser ${ms(s.recent.fps)} FPS / Scroll ${ms(s.scroll.fps)}\n` +
       `Frame ms: avg ${ms(s.recent.averageMs)} / p95 ${ms(s.recent.p95Ms)}\n` +
       `Worst: ${ms(s.recent.worstMs)} ms / session ${ms(total.worstMs)}\n` +
       `Last 5s: >33ms ${s.recent.over33ms} / >50ms ${s.recent.over50ms}\n` +
@@ -159,15 +143,12 @@
       if (delta > 50) { ++total.over50ms; hitch('browser-frame', delta, now); }
     }
     previous = now;
-    if (now - lastDraw >= 250) { lastDraw = now; nativeRequest('sample'); draw(now); }
+    if (now - lastDraw >= 250) { lastDraw = now; draw(now); }
     raf = requestAnimationFrame(frame);
   }
 
   function onScroll() {
-    const starting = performance.now() > scrollUntil;
-    lastScroll = performance.now();
-    scrollUntil = lastScroll + 200;
-    if (starting) nativeRequest('sample');
+    scrollUntil = performance.now() + 200;
   }
 
   function reconcile() {
@@ -176,8 +157,6 @@
     running = wanted;
     clearWindow(); // Hiding, caching or alt-tabbing is not a slow frame.
     if (running) {
-      native = null; nativeAt = -Infinity;
-      nativeRequest('start');
       mount();
       document.addEventListener('scroll', onScroll, { capture: true, passive: true });
       try {
@@ -197,7 +176,6 @@
       } catch (_) { observer?.disconnect(); observer = null; longTasksSupported = false; }
       raf = requestAnimationFrame(frame);
     } else {
-      nativeRequest(enabled ? 'pause' : 'stop');
       cancelAnimationFrame(raf);
       raf = 0;
       observer?.disconnect();
@@ -219,16 +197,10 @@
     if (!enabled) return;
     console.info('[OSF UI performance] ' + JSON.stringify(snapshot()));
     enabled = false;
-    if (!running) nativeRequest('stop');
     reconcile();
   }
 
   bridge.performance = Object.freeze({ show, hide, reset, snapshot,
-    updateNative: (id, value) => {
-      if (!running || id !== session || !value || typeof value !== 'object' ||
-          !value.capture || !value.publication) return;
-      native = value; nativeAt = performance.now();
-    },
     toggle: () => enabled ? hide() : show(),
     // Transport-level visibility works with both the modern and bundled v1 SDK.
     setVisible: visible => { viewVisible = visible; reconcile(); } });

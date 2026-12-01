@@ -6,7 +6,6 @@
 #include "DocumentNavigation.h"
 #include "CaptureTiming.h"
 #include "CaptureVisibility.h"
-#include "CapturePerformance.h"
 
 #include "Core/Ids.h"
 #include "Core/Json.h"
@@ -213,7 +212,6 @@ namespace osfui::webview2
 				bool browserLoading{}, browserLoadSucceeded{};
 				MediaNavigation mediaNavigation;
 				DocumentNavigation documentNavigation;
-				std::unique_ptr<CapturePerformance> performance;
 				bool mediaQueryInFlight{}; // At most one outstanding metadata query per controller.
 				std::string lastBrowserState;
 				json lastAudioState;
@@ -360,7 +358,6 @@ namespace osfui::webview2
 				pipeDead.store(true, std::memory_order_release);
 				::SetEvent(wakeEvent);
 			}
-#include "HostPerformance.inl"
 #include "HostGraphics.inl"
 #include "CdpInput.inl"
 
@@ -421,7 +418,6 @@ namespace osfui::webview2
 
 			void HideView(View& a_view)
 			{
-				if (a_view.performance) a_view.performance->SetActive(false, CapturePerformance::Now());
 				if (captureOpening.view == a_view.id) {
 					captureOpening = {};
 					pendingCaptureEpoch = 0;
@@ -525,7 +521,6 @@ namespace osfui::webview2
 
 			void DestroyOneView(View& a_view)
 			{
-				StopPerformance(a_view, "view destroyed");
 				a_view.mediaNavigation.Start(0);
 				a_view.documentNavigation = {};
 				a_view.audio.reset(); // Mute source before closing the collector or source controller.
@@ -705,7 +700,6 @@ namespace osfui::webview2
 					if (!a_frame) {
 						UINT64 navigationId{};
 						a_args->get_NavigationId(&navigationId);
-						StopPerformance(a_view, "navigation");
 						a_view.documentNavigation.Start(navigationId);
 						a_view.mediaNavigation.Start(navigationId);
 						if (a_view.audio) a_view.audio->SetLoading(true);
@@ -1134,7 +1128,6 @@ namespace osfui::webview2
 								}
 								return S_OK;
 							}
-							if (HandlePerformanceMessage(*view, text)) return S_OK;
 							// A trusted page can greet before DOMContentLoaded. Its bridge already receives replies.
 							auto& navigation = view->documentNavigation;
 							if (!view->domSeen && navigation.loading && navigation.committed && !navigation.errorPage &&
@@ -1401,7 +1394,6 @@ namespace osfui::webview2
 					const auto framePresentationEpoch = presentationEpoch;
 					const auto capturedFrame = a_pool.TryGetNextFrame();
 					if (!capturedFrame) return;
-					RecordPerformance(0);
 					// Drain captures while hidden so the WGC pool stays current.
 					if (!captureVisibility.presented) return;
 					if (!captureOpening.view.empty() &&
