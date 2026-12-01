@@ -41,14 +41,9 @@ try {
         'C:\Modding\Starfield\SettledSystemsExchange\Build\market-display\Data',
         (Join-Path $script:ModRoot 'OSF Settings'),(Join-Path $script:ModRoot 'Auto Load'))){Copy-Tree $payload $mod}
     foreach($dll in @((Join-Path $HarnessRoot 'build/bin/OSFTestHarness.dll'),(Join-Path $repo 'build/windows/x64/releasedbg/OSFUIBackendTest.dll'))){Copy-Item $dll (Join-Path $mod 'SFSE/Plugins')}
-    $compiler=Join-Path $script:Config.Game 'Tools/Papyrus Compiler/PapyrusCompiler.exe'
-    Push-Location $PSScriptRoot
-    try {
-        foreach($probeSource in @('OSFWorldScreenProbe.psc','OSFWorldWorkshopProbe.psc')){
-            & $compiler $probeSource "-i=$PSScriptRoot;C:\Modding\Starfield\ARCHIVE\Starcade\Web-and-Papyrus\Source;C:\Modding\Starfield\PapyrusSource" "-o=$(Join-Path $mod 'Scripts')" '-f=C:\Modding\Starfield\PapyrusSource\Starfield_Papyrus_Flags.flg'
-            if($LASTEXITCODE){throw 'Private Papyrus probe compilation failed.'}
-        }
-    } finally {Pop-Location}
+    foreach($probeSource in @('OSFWorldScreenProbe','OSFWorldWorkshopProbe')){
+        & (Join-Path $repo 'tools/build-papyrus.ps1') -Compiler (Join-Path $script:Config.Game 'Tools/Papyrus Compiler/PapyrusCompiler.exe') -Script $probeSource -Source $PSScriptRoot -ExtraImports 'C:\Modding\Starfield\ARCHIVE\Starcade\Web-and-Papyrus\Source' -Output (Join-Path $mod 'Scripts') -Force
+    }
     # Observe DOM and real bridge replies only in this private copy of the addons.
     $views=Join-Path $mod 'SFSE/Plugins/OSF/UI/views'
     foreach($manifest in Get-ChildItem $views -Filter manifest.json -File -Recurse){
