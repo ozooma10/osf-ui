@@ -59,7 +59,8 @@ The Settings reports are indexed in the sibling artifact directory at
 - Verify F11 before and after changing Developer mode. With the default setting,
   F11 should reach the page. After enabling Developer mode and restarting, F11
   should toggle diagnostics. After disabling it and restarting again, diagnostics
-  should be unavailable. [Packaged acceptance guide](../tests/game/README.md)
+  should be unavailable. The packaged acceptance guide is
+  `scenarios/OSFUIBackend/README.md` in the private sibling OSF Test Harness.
 - The full instrumented Settings game suite still lacks a complete pass on this
   candidate. Physical controller input and recovery from an engine load failure
   remain documented Settings limitations. The stock-graphics runs also leave

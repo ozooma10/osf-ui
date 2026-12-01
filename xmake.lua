@@ -161,17 +161,6 @@ target("OSF UI - World Screens")
         import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")}).stage(target, true)
     end)
 
-target("osfui-game-consumer")
-    set_default(false)
-    set_basename("OSFUIBackendTest")
-    add_rules("commonlibsf.plugin", {
-        name = "OSF UI Backend Test", author = "OSF UI",
-        description = "Disposable public API acceptance consumer"
-    })
-    add_files("tests/game/Consumer.cpp")
-    add_includedirs("sdk")
-    add_packages("nlohmann_json")
-
 -- Native unit tests: `xmake test` builds and runs every suite (desktop only, no game).
 -- Defaults match the old tests/native runner: stubs/pch.h force-included, asserts on.
 local function join(...)
