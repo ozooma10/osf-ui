@@ -14,7 +14,6 @@
 #include "BrowserMessages.h"
 #include "BrowserPageMessages.h"
 #include "Wv2CdpInput.h"
-#include "BrowserMouseButtons.h"
 #include "BrowserPipe.h"
 #include "BrowserPipeWriter.h"
 #include "BrowserProtocol.h"
@@ -210,7 +209,7 @@ namespace osfui::webview2
 				std::wstring currentUrl;
 				std::optional<std::wstring> pendingNavigate;
 				PendingMessages queuedPostWeb;
-				SyntheticMouseButtons syntheticMouseButtons;
+				std::uint8_t mouseButtons{ 0 }; // bit i = pipe button i (left, right, middle)
 				std::shared_ptr<CdpInputQueue> cdpInput;
 				CdpPressedKeys cdpKeys;
 				std::optional<bool> cdpFocused;
@@ -1371,68 +1370,55 @@ namespace osfui::webview2
 				}
 			}
 
-			[[nodiscard]] static COREWEBVIEW2_MOUSE_EVENT_KIND MouseButtonUpKind(SyntheticMouseButton a_button) noexcept
-			{
-				switch (a_button) {
-				case SyntheticMouseButton::left:
-					return COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP;
-				case SyntheticMouseButton::right:
-					return COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP;
-				case SyntheticMouseButton::middle:
-					return COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP;
-				}
-				return COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP;
-			}
+			static constexpr COREWEBVIEW2_MOUSE_EVENT_KIND kMouseDown[3]{ COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN,
+				COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOWN };
+			static constexpr COREWEBVIEW2_MOUSE_EVENT_KIND kMouseUp[3]{ COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
+				COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP };
+			static constexpr UINT32 kMouseKeys[3]{ COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON,
+				COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON };
+			static constexpr std::string_view kMouseNames[3]{ "left", "right", "middle" };
 
-			[[nodiscard]] static COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS MouseVirtualKeys(SyntheticMouseButtonMask a_buttons) noexcept
+			[[nodiscard]] static COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS MouseVirtualKeys(std::uint8_t a_buttons) noexcept
 			{
 				UINT32 keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
-				if ((a_buttons & MouseButtonBit(SyntheticMouseButton::left)) != 0) {
-					keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON;
-				}
-				if ((a_buttons & MouseButtonBit(SyntheticMouseButton::right)) != 0) {
-					keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON;
-				}
-				if ((a_buttons & MouseButtonBit(SyntheticMouseButton::middle)) != 0) {
-					keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON;
-				}
+				for (int i = 0; i < 3; ++i) if (a_buttons & (1u << i)) keys |= kMouseKeys[i];
 				return static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys);
 			}
 
-			[[nodiscard]] static std::string DescribeMouseButtons(SyntheticMouseButtonMask a_buttons)
+			[[nodiscard]] static std::string DescribeMouseButtons(std::uint8_t a_buttons)
 			{
 				std::string result;
-				for (const auto button : kSyntheticMouseReleaseOrder) {
-					if ((a_buttons & MouseButtonBit(button)) == 0) continue;
+				for (int i = 0; i < 3; ++i) if (a_buttons & (1u << i)) {
 					if (!result.empty()) result += ',';
-					result += MouseButtonName(button);
+					result += kMouseNames[i];
 				}
 				return result.empty() ? "none" : result;
 			}
 
-			SyntheticMouseButtonMask RecoverPressedMouseButtons(View& a_view, std::string_view a_reason)
+			// Release synthetic button-downs that would otherwise stay held across a view boundary.
+			void RecoverPressedMouseButtons(View& a_view, std::string_view a_reason)
 			{
-				const auto pressed = a_view.syntheticMouseButtons.TakePressed();
-				if (pressed == 0) return 0;
+				const auto pressed = a_view.mouseButtons;
+				a_view.mouseButtons = 0;
+				if (pressed == 0) return;
 
 				auto remaining = pressed;
-				SyntheticMouseButtonMask failed = 0;
-				for (const auto button : kSyntheticMouseReleaseOrder) {
-					const auto bit = MouseButtonBit(button);
+				std::uint8_t failed = 0;
+				for (int i = 0; i < 3; ++i) {
+					const auto bit = static_cast<std::uint8_t>(1u << i);
 					if ((pressed & bit) == 0) continue;
-					remaining &= static_cast<SyntheticMouseButtonMask>(~bit);
+					remaining &= static_cast<std::uint8_t>(~bit);
 					const auto hr = a_view.compositionController ?
 						a_view.compositionController->SendMouseInput(
-							MouseButtonUpKind(button), MouseVirtualKeys(remaining), 0,
+							kMouseUp[i], MouseVirtualKeys(remaining), 0,
 							POINT{ a_view.mouseX, a_view.mouseY }) :
 						E_POINTER;
 					if (FAILED(hr)) failed |= bit;
 				}
 
 				const auto recovery = ++syntheticMouseRecoveryCount;
-				log.Warn(std::format("MouseInputRecovery #{}: view '{}' crossed '{}' with unmatched {} synthetic button-down; forced button-up delivery {}{}", 
+				log.Warn(std::format("MouseInputRecovery #{}: view '{}' crossed '{}' with unmatched {} synthetic button-down; forced button-up delivery {}{}",
 					recovery, a_view.id, a_reason, DescribeMouseButtons(pressed), failed == 0 ? "succeeded" : "failed for ", failed == 0 ? "" : DescribeMouseButtons(failed)));
-				return pressed;
 			}
 
 			void RecoverAllPressedMouseButtons(std::string_view a_reason)
@@ -1457,37 +1443,23 @@ namespace osfui::webview2
 				}
 				COREWEBVIEW2_MOUSE_EVENT_KIND eventKind{};
 				UINT32 data = 0;
-				std::optional<SyntheticMouseButton> trackedButton;
-				bool buttonDown = false;
+				auto buttons = mouseView->mouseButtons;
 				if (kind == "move") {
 					eventKind = COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE;
 				} else if (kind == "wheel") {
 					eventKind = COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL;
 					data = static_cast<UINT32>(mouse.wheel);
 				} else {
-					const int  button = mouse.button;
-					const bool down = mouse.down;
-					buttonDown = down;
-					if (button == 0) {
-						trackedButton = SyntheticMouseButton::left;
-						eventKind = down ? COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN : COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP;
-					} else if (button == 1) {
-						trackedButton = SyntheticMouseButton::right;
-						eventKind = down ? COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN : COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP;
-					} else {
-						trackedButton = SyntheticMouseButton::middle;
-						eventKind = down ? COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOWN : COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP;
-					}
+					const int button = mouse.button == 0 || mouse.button == 1 ? mouse.button : 2;
+					const auto bit = static_cast<std::uint8_t>(1u << button);
+					eventKind = mouse.down ? kMouseDown[button] : kMouseUp[button];
+					buttons = static_cast<std::uint8_t>(mouse.down ? buttons | bit : buttons & ~bit);
 				}
-				auto buttons = mouseView->syntheticMouseButtons;
-				if (trackedButton) buttons.Observe(*trackedButton, buttonDown);
 				const auto virtualKeys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(
-					static_cast<UINT32>(MouseVirtualKeys(buttons.Pressed())) | (mouse.modifiers & (MK_SHIFT | MK_CONTROL)));
+					static_cast<UINT32>(MouseVirtualKeys(buttons)) | (mouse.modifiers & (MK_SHIFT | MK_CONTROL)));
 				const auto hr = mouseView->compositionController->SendMouseInput(eventKind,
 					virtualKeys, data, POINT{ x, y });
-				if (SUCCEEDED(hr) && trackedButton) {
-					mouseView->syntheticMouseButtons.Observe(*trackedButton, buttonDown);
-				}
+				if (SUCCEEDED(hr)) mouseView->mouseButtons = buttons;
 			}
 
 #include "GameMessages.inl"

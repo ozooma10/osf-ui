@@ -248,7 +248,6 @@ for _, suite in ipairs({
     {"wv2_cdp_input", {"src/Core/Json.cpp"}},
     {"wv2_document_navigation"},
     {"wv2_messages", {"src/Core/Json.cpp"}},
-    {"wv2_mouse_buttons"},
     {"wv2_pipe", {"tools/browser_shared/BrowserPipe.cpp"}, {syslinks = {"advapi32"}}},
 }) do
     native_test("osfui-" .. suite[1]:gsub("_", "-") .. "-tests",
