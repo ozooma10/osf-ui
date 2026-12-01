@@ -65,12 +65,6 @@ namespace OSFUI
 		}
 
 
-		bool HasMarkOfTheWeb(const std::filesystem::path& a_file)
-		{
-			return ::GetFileAttributesW((a_file.native() + L":Zone.Identifier").c_str()) !=
-			       INVALID_FILE_ATTRIBUTES;
-		}
-
 		bool BrowserHostProcessRunning(const std::wstring& a_name)
 		{
 			const HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -100,9 +94,6 @@ namespace OSFUI
 				if (name == "views-mirror" || name.starts_with("views-mirror-") || name.starts_with("views-dev-")) {
 					legacy.push_back(it->path());
 				}
-			}
-			for (std::filesystem::directory_iterator it(a_localRoot / "bin", ec), end; !ec && it != end; it.increment(ec)) {
-				if (it->is_directory(ec)) legacy.push_back(it->path());
 			}
 			std::size_t removed = 0;
 			for (const auto& path : legacy) {
@@ -237,7 +228,7 @@ namespace OSFUI
         inline static std::mutex viewsMirrorMutex; // Shared cache preparation across surface hosts.
 		bool                  usesDevViewsMirror{ false };  // mutable views-dev tree
 		std::shared_future<bool> viewFilesPreparation;  // Started by Runtime; consumed by the transport worker.
-		std::filesystem::path browserHostExeSource, browserHostExeMirror;
+		std::filesystem::path browserHostExeSource, browserHostExe;
 		std::filesystem::path browserBrokerExe;
 		bool                  runtimeCopiesPruned{ false };  // worker-only; once per session
 		std::filesystem::path browserHostLog;  // set in Initialize; read by worker + notify drain
@@ -458,7 +449,7 @@ namespace OSFUI
 			// Legacy cleanup owns top-level views-dev-*; active instances live outside that namespace.
 			const auto devMirror = config.instanceName.empty() ? localRoot / "views-dev" :
 				localRoot / "view-instances" / config.instanceName / "views-dev";
-			const bool usvfs = ::GetModuleHandleW(L"usvfs_x64.dll") != nullptr;
+			const bool usvfs = UsesVirtualFilesystem();
 			if (usvfs && !config.devMode) {
 				RemoveUnusedCopy(devMirror);
 				// Only overlapping requests can share the scan. Later launches recheck the source.
@@ -521,11 +512,11 @@ namespace OSFUI
 			return true;
 		}
 
-        bool MirrorHostExe()
+        bool PrepareHelpers()
         {
             const auto prepared = PrepareHostExecutable(kCompiledBrowserBackend, browserHostExeSource, LocalOsfuiDir());
             if (!prepared) return false;
-            browserHostExeMirror = *prepared;
+            browserHostExe = *prepared;
             const auto broker = PrepareBrowserBroker(config.dataDir, LocalOsfuiDir());
             if (!broker) return false;
             browserBrokerExe = *broker;
@@ -569,17 +560,17 @@ namespace OSFUI
 		void LogBrowserHostStartFailureDiagnostics(std::filesystem::file_time_type a_launchTime)
 		{
 			std::error_code ec;
-			const auto exeSize = std::filesystem::file_size(browserHostExeMirror, ec);
+			const auto exeSize = std::filesystem::file_size(browserHostExe, ec);
 			if (ec) {
-				REX::ERROR("BrowserHostDiag: browser-host executable mirror is GONE from {} ({}) — an "
+				REX::ERROR("BrowserHostDiag: browser-host executable is GONE from {} ({}) — an "
 						   "antivirus likely quarantined it; restore/exclude it and retry",
-					Utf8Path(browserHostExeMirror), ec.message());
-			} else if (HasMarkOfTheWeb(browserHostExeMirror)) {
-				REX::ERROR("BrowserHostDiag: browser-host executable mirror still carries Mark-of-the-Web — "
+					Utf8Path(browserHostExe), ec.message());
+			} else if (HasMarkOfTheWeb(browserHostExe)) {
+				REX::ERROR("BrowserHostDiag: browser-host executable carries Mark-of-the-Web — "
 						   "SmartScreen has likely blocked the launch silently; unblock {} "
-						   "(file Properties -> Unblock)", Utf8Path(browserHostExeMirror));
+						   "(file Properties -> Unblock)", Utf8Path(browserHostExe));
 			} else {
-				REX::INFO("BrowserHostDiag: browser-host executable mirror present ({} bytes, no Mark-of-the-Web)",
+				REX::INFO("BrowserHostDiag: browser-host executable present ({} bytes, no Mark-of-the-Web)",
 					exeSize);
 			}
 
@@ -622,7 +613,7 @@ namespace OSFUI
 				return;
 			}
 			if (lifecycle.load(std::memory_order_acquire) != Lifecycle::Starting) return;
-			if (!MirrorHostExe()) {
+			if (!PrepareHelpers()) {
 				SignalDead("browser-host executable preparation failed");
 				return;
 			}
@@ -641,7 +632,7 @@ namespace OSFUI
 			}
 			if (!IsStarting()) return;
 
-			const bool usvfs = ::GetModuleHandleW(L"usvfs_x64.dll") != nullptr;
+			const bool usvfs = UsesVirtualFilesystem();
 			const bool elevated = osfui::win32::IsProcessElevated();
 			if (elevated && usvfs) {
 				REX::WARN("BrowserHostClient: the game is running elevated under "
@@ -649,7 +640,7 @@ namespace OSFUI
 			}
 			const auto launchTime = std::filesystem::file_time_type::clock::now();
 			const auto launch = osfui::browser::LaunchDetached(
-				browserHostExeMirror.native(), args, browserBrokerExe.native(), /*a_preferBroker=*/usvfs, [this] { return !IsStarting(); });
+				browserHostExe.native(), args, browserBrokerExe.native(), /*a_preferBroker=*/usvfs, [this] { return !IsStarting(); });
 			if (!launch.ok) {
 				REX::ERROR("BrowserHostClient: browser-host launch failed [{}]", launch.detail);
 				SignalDead("browser-host launch failed");
@@ -722,7 +713,7 @@ namespace OSFUI
                 osfui::browser::BackendName(kCompiledBrowserBackend), *peerPid, runtimeVersion);
             if (!std::exchange(runtimeCopiesPruned, true)) {
                 // Deleting an old ~400 MiB runtime must not delay the first frame.
-                std::thread([root = LocalOsfuiDir(), host = browserHostExeMirror, broker = browserBrokerExe] {
+                std::thread([root = LocalOsfuiDir(), host = browserHostExe, broker = browserBrokerExe] {
                     PruneBrowserRuntimeCopies(root, host, broker);
                 }).detach();
             }

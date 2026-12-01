@@ -9,16 +9,15 @@
 
 namespace OSFUI
 {
+    bool UsesVirtualFilesystem() { return ::GetModuleHandleW(L"usvfs_x64.dll") != nullptr; }
+
+    bool HasMarkOfTheWeb(const std::filesystem::path& file)
+    {
+        return ::GetFileAttributesW((file.native() + L":Zone.Identifier").c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
+
     namespace
     {
-        bool HasMarkOfTheWeb(const std::filesystem::path& file)
-        {
-            return ::GetFileAttributesW((file.native() + L":Zone.Identifier").c_str()) != INVALID_FILE_ATTRIBUTES;
-        }
-
-        // Only MO2's USVFS hides the shipped files from the helper; real installs launch in place.
-        bool UsesVirtualFilesystem() { return ::GetModuleHandleW(L"usvfs_x64.dll") != nullptr; }
-
         // USVFS redirects the open but not handle path queries, so the kernel reports the backing file.
         std::optional<std::filesystem::path> BackingFile(const std::filesystem::path& file, bool directory = false)
         {
@@ -91,18 +90,50 @@ namespace OSFUI
             return backing;
         }
 
-        // Launch straight from the MO2 mod folder when one folder backs the whole tree.
-        std::optional<std::filesystem::path> InPlace(const std::filesystem::path& root, std::string_view label)
+        // Launch straight from the MO2 mod folder when one folder backs the whole tree. The broker starts
+        // the host through Explorer, where a Mark-of-the-Web executable can meet a SmartScreen prompt
+        // hidden behind the game; local copies are written by streaming and never carry the mark.
+        std::optional<std::filesystem::path> InPlace(const std::filesystem::path& root,
+            const std::filesystem::path& executable, std::string_view label)
         {
             const auto started = ::GetTickCount64();
             std::string why;
-            const auto backing = BackingFolder(root, why);
+            auto backing = BackingFolder(root, why);
+            if (backing && HasMarkOfTheWeb(*backing / executable)) {
+                why = Utf8Path(executable) + " carries Mark-of-the-Web";
+                backing.reset();
+            }
             if (!backing) {
                 REX::WARN("{} cannot launch from its MO2 mod folder ({}); using a local copy", label, why);
                 return std::nullopt;
             }
             REX::INFO("{} launches in place from {} ({} ms)", label, Utf8Path(*backing), ::GetTickCount64() - started);
             return backing;
+        }
+
+        // Real installs launch in place (CreateProcess does not consult Mark-of-the-Web). Under MO2 a
+        // helper launches from its mod folder or else a versioned local copy; separate generations
+        // never replace files a running helper still holds.
+        std::optional<std::filesystem::path> StageHelper(const std::filesystem::path& folder,
+            const std::filesystem::path& executable, const std::filesystem::path& cacheRoot,
+            std::string_view salt, std::string_view label)
+        {
+            if (!UsesVirtualFilesystem()) return folder / executable;
+            if (const auto backing = InPlace(folder, executable, label)) return *backing / executable;
+            std::string error;
+            const auto prepared = ViewCache::Prepare(folder, cacheRoot, salt,
+                std::format("{}-{}", ::GetCurrentProcessId(), ::GetTickCount64()), error);
+            if (!prepared) {
+                REX::ERROR("{} preparation failed: {}", label, error);
+                return std::nullopt;
+            }
+            REX::INFO("{} {} at {}", label, prepared->reused ? "reused" : "prepared", Utf8Path(prepared->generation));
+            const auto staged = prepared->generation / executable;
+            if (HasMarkOfTheWeb(staged) && !::DeleteFileW((staged.native() + L":Zone.Identifier").c_str())) {
+                REX::WARN("{} copy carries Mark-of-the-Web and stripping it failed ({}); SmartScreen may "
+                          "silently block its launch", label, ::GetLastError());
+            }
+            return staged;
         }
 
         void PruneCopies(const std::filesystem::path& root, const std::filesystem::path& keep, std::string_view label)
@@ -138,17 +169,8 @@ namespace OSFUI
     std::optional<std::filesystem::path> PrepareBrowserBroker(const std::filesystem::path& dataDir,
         const std::filesystem::path& localRoot)
     {
-        if (!UsesVirtualFilesystem()) return dataDir / "bin" / "broker" / "osfui_browser_broker.exe";
-        if (const auto backing = InPlace(dataDir / "bin" / "broker", "Browser broker"))
-            return *backing / "osfui_browser_broker.exe";
-        std::string error;
-        const auto prepared = ViewCache::Prepare(dataDir / "bin" / "broker", localRoot / "browser-broker",
-            "osfui-browser-broker-1", std::format("{}-{}", ::GetCurrentProcessId(), ::GetTickCount64()), error);
-        if (!prepared) {
-            REX::ERROR("Browser broker preparation failed: {}", error);
-            return std::nullopt;
-        }
-        return prepared->generation / "osfui_browser_broker.exe";
+        return StageHelper(dataDir / "bin" / "broker", "osfui_browser_broker.exe", localRoot / "browser-broker",
+            "osfui-browser-broker-1", "Browser broker");
     }
 
     bool ValidateHostPayload(osfui::browser::Backend backend, const std::filesystem::path& executable, std::string& error)
@@ -171,83 +193,27 @@ namespace OSFUI
 
     std::optional<std::filesystem::path> PrepareHostExecutable(osfui::browser::Backend backend,
         const std::filesystem::path& source, const std::filesystem::path& localRoot)
-	{
-		std::filesystem::path mirror;
-		if (backend == osfui::browser::Backend::Cef) {
-			if (!UsesVirtualFilesystem()) return source;
-			if (const auto backing = InPlace(source.parent_path(), "CEF runtime")) return *backing / source.filename();
-			// Fallback: MO2's virtual DLL/resource tree must be materialized alongside the bootstrap.
-			// Separate generations avoid replacing a runtime still held by Chromium children.
-			std::string error;
-			const auto prepared = ViewCache::Prepare(source.parent_path(),
-				localRoot / "cef-runtime", "osfui-cef-runtime-1",
-				std::format("{}-{}", ::GetCurrentProcessId(), ::GetTickCount64()), error);
-			if (!prepared) {
-				REX::ERROR("CEF runtime preparation failed: {}", error);
-				return std::nullopt;
-			}
-			mirror = prepared->generation / source.filename();
-			REX::INFO("CEF runtime {} at {}", prepared->reused ? "reused" : "prepared", Utf8Path(prepared->generation));
-			return mirror;
-		}
-		const auto mirrorDir = localRoot / "bin";
-		mirror = mirrorDir / "osfui_webview2_host.exe";
-		std::error_code ec;
-		std::filesystem::create_directories(mirrorDir, ec);
-		ec.clear();
-		const auto sourceSize = std::filesystem::file_size(source, ec);
-		if (ec) {
-			REX::ERROR("BrowserHostClient: browser-host executable missing at {} ({})",
-				Utf8Path(source), ec.message());
-			return std::nullopt;
-		}
-		ec.clear();
-		const auto mirrorSize = std::filesystem::file_size(mirror, ec);
-		const bool haveMirror = !ec;
-		const bool sameSize = haveMirror && mirrorSize == sourceSize;
-		const bool sameTime = haveMirror &&
-			std::filesystem::last_write_time(source, ec) <=
-				std::filesystem::last_write_time(mirror, ec);
-		if (!(sameSize && sameTime)) {
-			ec.clear();
-			std::filesystem::copy_file(source, mirror,
-				std::filesystem::copy_options::overwrite_existing, ec);
-			if (ec) {
-				if (sameSize) {
-					// Reuse an in-use mirror only when its content matches the shipped host.
-					REX::WARN("BrowserHostClient: browser-host executable mirror busy; reusing existing copy ({})", ec.message());
-				} else {
-					REX::ERROR("BrowserHostClient: browser-host executable mirror copy failed ({})", ec.message());
-					return std::nullopt;
-				}
-			}
-		}
-		// Strip the copied Zone.Identifier so a hidden SmartScreen prompt cannot block launch.
-		if (HasMarkOfTheWeb(mirror)) {
-			if (::DeleteFileW((mirror.native() + L":Zone.Identifier").c_str())) {
-				REX::INFO("BrowserHostClient: stripped Mark-of-the-Web from the "
-						  "browser-host executable mirror");
-			} else {
-				REX::WARN("BrowserHostClient: browser-host executable mirror carries "
-						  "Mark-of-the-Web and stripping it failed ({}) — SmartScreen "
-						  "may silently block browser-host launch", ::GetLastError());
-			}
-		}
-		return mirror;
-	}
+    {
+        // The WebView2 helper's folder also holds the small broker; both stage as one tree.
+        if (backend == osfui::browser::Backend::Cef)
+            return StageHelper(source.parent_path(), source.filename(), localRoot / "cef-runtime",
+                "osfui-cef-runtime-1", "CEF runtime");
+        return StageHelper(source.parent_path(), source.filename(), localRoot / "webview2-runtime",
+            "osfui-webview2-runtime-1", "WebView2 helper");
+    }
 
     void PruneBrowserRuntimeCopies(const std::filesystem::path& localRoot,
         const std::filesystem::path& hostExe, const std::filesystem::path& brokerExe)
     {
-        // Keeps only the generations this launch uses; switching editions or leaving MO2 removes them all.
+        // Keeps only the copies this launch uses; switching editions or leaving MO2 removes them all.
         PruneCopies(localRoot / "cef-runtime", hostExe.parent_path(), "CEF runtime");
+        PruneCopies(localRoot / "webview2-runtime", hostExe.parent_path(), "WebView2 helper");
         PruneCopies(localRoot / "browser-broker", brokerExe.parent_path(), "browser broker");
-        // The WebView2 helper copy is unused once the CEF edition is running.
-        const auto webView2Copy = localRoot / "bin" / "osfui_webview2_host.exe";
-        if (SamePath(hostExe, webView2Copy)) return;
+        // Earlier releases mirrored the WebView2 helper (and older versioned copies) into bin.
         std::error_code ec;
-        if (std::filesystem::remove(webView2Copy, ec)) REX::INFO("Removed unused WebView2 helper copy");
-        if (ec) REX::WARN("Unused WebView2 helper copy not removed ({}); retrying next launch", ec.message());
+        const auto removed = std::filesystem::remove_all(localRoot / "bin", ec);
+        if (ec) REX::WARN("Legacy WebView2 helper copy not removed ({}); retrying next launch", ec.message());
+        else if (removed) REX::INFO("Removed legacy WebView2 helper copy");
     }
 
 }
