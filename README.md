@@ -51,6 +51,16 @@ scenarios against both editions; `xmake test <target>/<scenario>` runs one. The 
 listed in one table near the end of `xmake.lua`. Web-side tests run with
 `node --test tests/native/*.cjs extensions/world-screens/tests/*.mjs`.
 
+### Release packages
+
+`pwsh tools/package.ps1` builds, validates, and zips each edition into `dist/` (or `-OutDir`) as
+`OSF-UI-v<version>-<tag>-<edition>.zip` with `.sha256` and `.manifest.json` beside it; it never deploys or publishes.
+`-Backend webview2|cef` packages one edition (default `both`); `-Tag` defaults to `rc` (pass `-Tag ''` for none);
+`-Version` must match `src/Core/Version.h`. `-SkipBuild` reuses `build/package/native/<edition>`, and `-RequireClean`
+refuses a dirty tree for release builds. PDBs are left out unless `-IncludePdb` (`-NoPdb` is accepted for old commands).
+`pwsh tools/package-world-screens.ps1 [-OutDir <dir>] [-IncludePdb]` builds the optional extension with the current
+`xmake f` configuration and zips it into `dist/` the same way.
+
 ## License
 
 [GPL-3.0](LICENSE) with the additional permissions in [EXCEPTIONS](EXCEPTIONS).
