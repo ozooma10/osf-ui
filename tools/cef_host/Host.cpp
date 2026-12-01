@@ -24,7 +24,6 @@
 #include "FrameSchedule.h"
 #include "RevealState.h"
 #include "LoadState.h"
-#include "FramePacer.h"
 #include "FrameTimer.h"
 #include "LocalAssets.h"
 #include "BrowserPageMessages.h"
@@ -195,7 +194,7 @@ namespace osfui::cefhost
         RevealState reveal;
         LoadState loadState;
         std::uint64_t paintSerial{}, publishedPaintSerial{};
-        FramePacer::Clock::time_point lastPaint{};
+        FrameSchedule::Clock::time_point lastPaint{};
         int order{};
         CefMouseEvent mouse;
         UINT mouseButtons{};
@@ -349,9 +348,9 @@ namespace osfui::cefhost
         }
         bool ScheduleFrame(bool coalesce = false)
         {
-            const auto delay = output.Queue(FramePacer::Clock::now(), coalesce);
+            const auto delay = output.Queue(FrameSchedule::Clock::now(), coalesce);
             if (!delay) return false;
-            if (*delay > FramePacer::Clock::duration::zero()) {
+            if (*delay > FrameSchedule::Clock::duration::zero()) {
                 if (!frameTimer.Arm(*delay)) Fatal("cef-timer", HRESULT_FROM_WIN32(GetLastError()), "Cannot arm CEF frame timer");
             }
             else Post([this] { FrameReady(); });
@@ -360,7 +359,7 @@ namespace osfui::cefhost
         void FrameReady()
         {
             if (!output.Woke()) return;
-            if (output.Remaining(FramePacer::Clock::now()) > FramePacer::Clock::duration::zero()) ScheduleFrame();
+            if (output.Remaining(FrameSchedule::Clock::now()) > FrameSchedule::Clock::duration::zero()) ScheduleFrame();
             else Compose();
         }
         void MarkDirty() { output.Invalidate(); ScheduleFrame(); }
@@ -731,7 +730,7 @@ namespace osfui::cefhost
             const auto copy = target.damage.Select(visible, dirtyRects, counter);
             owner.graphics.CopyPaint(info.shared_texture_handle, visible, copy, target);
             target.damage.Copied(visible, counter);
-            if (type == PET_VIEW) { ++paintSerial; lastPaint = FramePacer::Clock::now(); }
+            if (type == PET_VIEW) { ++paintSerial; lastPaint = FrameSchedule::Clock::now(); }
             if (type == PET_VIEW) reveal.Painted();
             if (!hidden && (type == PET_VIEW || popupShown)) owner.MarkDirty();
         } catch (const GraphicsError& error) { owner.GraphicsFailure(error); }

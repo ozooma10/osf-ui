@@ -17,13 +17,13 @@
             // Keep dirty work pending; the next paint will schedule it. Ready
             // siblings may still publish while another view loads or fails.
             if (visible.empty()) return;
-            const auto now = FramePacer::Clock::now();
+            const auto now = FrameSchedule::Clock::now();
             const bool fresh = std::any_of(visible.begin(), visible.end(), [](auto* view) {
                 return view->paintSerial != view->publishedPaintSerial;
             });
             const bool waiting = visible.size() > 1 && std::any_of(visible.begin(), visible.end(), [now](auto* view) {
                 return view->paintSerial == view->publishedPaintSerial &&
-                    now - view->lastPaint < 2 * FramePacer::period;
+                    now - view->lastPaint < 2 * FrameSchedule::period;
             });
             if (fresh && waiting && ScheduleFrame(true)) return;
             std::stable_sort(visible.begin(), visible.end(), [](auto* a, auto* b) { return a->order < b->order; });
@@ -40,6 +40,6 @@
             }
             if (graphics.Publish(layers, width, height, epoch, complete)) {
                 for (auto* view : visible) view->publishedPaintSerial = view->paintSerial;
-                output.Published(FramePacer::Clock::now());
+                output.Published(FrameSchedule::Clock::now());
             } else output.Blocked(); // New paints replace surfaces; an ack wakes publication.
         }

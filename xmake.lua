@@ -218,7 +218,6 @@ for _, suite in ipairs({
     {"browser_storage", {"src/Render/BrowserHostRuntime.cpp", "src/Views/ViewCache.cpp"}},
     {"cef_assets"},
     {"cef_composition"},
-    {"cef_frame_pacer"},
     {"cef_navigation"},
     {"cef_paint_damage"},
     {"compat_v1", join({"src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/Compat/V1/LegacyViews.cpp"}, manifest), {rundir = true}},
