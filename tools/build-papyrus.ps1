@@ -8,7 +8,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
-. (Join-Path $PSScriptRoot 'WorkflowCache.ps1')
 if (-not $Compiler) {
     $Compiler = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield\Tools\Papyrus Compiler\PapyrusCompiler.exe'
 }
@@ -27,19 +26,16 @@ if (-not (Test-Path -LiteralPath $Compiler -PathType Leaf) -or
 }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 $pex = Join-Path $output "$scriptName.pex"
-$null = Invoke-WorkflowCached -Stamp (Join-Path $output "$scriptName.cache.json") -Force:$Force -Fingerprint {
-    Get-WorkflowFingerprint -Paths @($source, $Imports, (Split-Path $Compiler -Parent), $PSCommandPath,
-        (Join-Path $PSScriptRoot 'WorkflowCache.ps1')) -Values @($Compiler, $scriptName)
-} -Outputs { @($pex) } -Action {
-    Push-Location $source
-    try {
-        # A failed compiler must not leave an older PEX eligible for a new receipt.
-        if (Test-Path -LiteralPath $pex) { Remove-Item -LiteralPath $pex -Force }
-        & $Compiler "$scriptName.psc" "-i=$source;$Imports" "-o=$output" "-f=$flags"
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pex)) {
-            throw "$scriptName Papyrus compilation failed."
-        }
-    } finally {
-        Pop-Location
+$newest = Get-ChildItem -LiteralPath $source -Filter '*.psc' | Measure-Object LastWriteTimeUtc -Maximum
+if (-not $Force -and (Test-Path -LiteralPath $pex) -and (Get-Item -LiteralPath $pex).LastWriteTimeUtc -ge $newest.Maximum) { return }
+Push-Location $source
+try {
+    # A failed compiler must not leave an older PEX that looks current.
+    if (Test-Path -LiteralPath $pex) { Remove-Item -LiteralPath $pex -Force }
+    & $Compiler "$scriptName.psc" "-i=$source;$Imports" "-o=$output" "-f=$flags"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pex)) {
+        throw "$scriptName Papyrus compilation failed."
     }
+} finally {
+    Pop-Location
 }

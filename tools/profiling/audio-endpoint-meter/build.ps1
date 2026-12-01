@@ -5,7 +5,7 @@ $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $build = Join-Path $repo 'build/audio-endpoint-meter'
 $json = Join-Path $repo 'tests/native/.deps'
 if (-not (Test-Path -LiteralPath (Join-Path $json 'nlohmann/json.hpp'))) { throw 'Pinned JSON headers missing.' }
-$inputs = @('main.cpp','CMakeLists.txt','../webview2-tab-audio/AudioMeter.cpp','../webview2-tab-audio/AudioMeter.h' |
+$inputs = @('main.cpp','CMakeLists.txt','AudioMeter.cpp','AudioMeter.h' |
     ForEach-Object { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $_)) })
 function Get-InputHashes {
     @($inputs | ForEach-Object { [pscustomobject]@{path=$_;sha256=(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash} })

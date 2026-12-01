@@ -1,6 +1,6 @@
 # Read-only endpoint measurements
 
-This small CLI reuses the validated `webview2-tab-audio/AudioMeter` implementation.
+This small CLI measures the default render endpoint with `AudioMeter`.
 It measures the default render endpoint's native channels and a selected tone
 component. It does not launch/control the game or browser, acquire the harness
 lock, change audio volume/mute, or retain PCM/WAV recordings.

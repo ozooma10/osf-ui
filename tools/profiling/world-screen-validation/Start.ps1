@@ -120,7 +120,7 @@ try {
     $view=Join-Path $mod 'SFSE/Plugins/OSF/UI/views/osfui.browser/tv'
     if(-not (Test-Path -LiteralPath (Join-Path $view 'chrome.html'))){throw 'ExtensionData must include the complete reserved browser view.'}
     Copy-Item (Join-Path $fixtureTools 'observe.js') $view
-    Copy-Item (Join-Path $repo 'tools/profiling/browser-audio/tone.js') $view
+    Copy-Item (Join-Path $repo 'tools/profiling/webview2-game-audio/tone.js') $view
     Add-Content (Join-Path $view 'chrome.html') '<script type="module" src="./tone.js"></script>'
     Add-Content (Join-Path $view 'chrome.html') '<script type="module" src="./observe.js"></script>'
     # Map only the owned process's Settings folder before production Settings initializes.

@@ -1,4 +1,8 @@
-<# Build WebView2 and CEF editions with a compiled backend choice and shared public API. Never deploys or publishes. #>
+<#
+Build WebView2 and CEF editions with a compiled backend choice and shared public API. Never deploys or publishes.
+Native outputs are kept per edition in build/package/native/<backend>; -SkipBuild reuses them. With -Backend both,
+the first edition's browser broker is packaged in both archives (same code, but each build embeds its own PDB path).
+#>
 [CmdletBinding()]
 param(
     [ValidateSet('both', 'webview2', 'cef')][string]$Backend = 'both',

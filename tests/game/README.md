@@ -192,7 +192,3 @@ remain in the artifact directory alongside successful runs.
 
 The earlier CEF runtime probe used package source `3c2b849` and test source
 `1248ec7`. Its local run ID is `20261019-073300-298-cef-stock-runtime`.
-
-The October 19 record identifies the exact WebView2 and CEF archives from
-`b8b701f`, the production Settings 1.1.2 fixture, and what each game run covered.
-[October 19 archive hashes and game results](../../packaging/release-2.1-2026-10-19.md)

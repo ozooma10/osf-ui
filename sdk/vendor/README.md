@@ -28,9 +28,7 @@ that opens the view after Settings closes.
 Direct view opens work without the launcher. Launcher results use the shared
 `OSFSettings::API::Status` codes, including `UnknownLauncher` and `UnknownLaunchRequest`.
 
-The October 19 candidates used Settings 1.1.2 at `6de2876b`. The dated record
-identifies the exact archive, loaded DLL and game results.
-[October 19 acceptance record](../../packaging/release-2.1-2026-10-19.md)
+The October 19 candidates used Settings 1.1.2 at `6de2876b`.
 
 ### Historical 2.0 pairing
 
