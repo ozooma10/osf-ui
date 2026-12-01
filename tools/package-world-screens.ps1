@@ -6,6 +6,7 @@ Set-StrictMode -Version Latest
 $repo = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 if (-not $OutDir) { $OutDir = Join-Path $repo 'dist' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
+. (Join-Path $PSScriptRoot 'package-common.ps1')
 # Unique staging preserves prior packages and cannot inherit stale core files.
 $stage = Join-Path $repo ('build/package/world-screens-' + [Guid]::NewGuid().ToString('N'))
 $data = Join-Path $stage 'Data'
@@ -26,29 +27,11 @@ try {
             if (Test-Path -LiteralPath $pdb) { Remove-Item -LiteralPath $pdb }
         }
         & (Join-Path $repo 'tests/package/test-world-screens-package.ps1') -DataRoot $data
-        $files = @(Get-ChildItem -LiteralPath $data -Recurse -File | Sort-Object FullName | ForEach-Object {
-            [ordered]@{path=[IO.Path]::GetRelativePath($data,$_.FullName).Replace('\','/'); sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}
-        })
+        $files = Get-FileManifest $data
         New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
         $archive = Join-Path $OutDir ('OSF-UI-World-Screens-v0.1.0-dev-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')
-        Compress-Archive -LiteralPath $data -DestinationPath $archive -CompressionLevel Optimal
-        $zip = [IO.Compression.ZipFile]::OpenRead($archive)
-        try {
-            $entries = @($zip.Entries | Where-Object Name)
-            if ($entries.Count -ne $files.Count) { throw 'Archive file count differs from staging' }
-            foreach ($file in $files) {
-                $entry = @($entries | Where-Object { $_.FullName.Replace('\','/') -ceq ('Data/' + $file.path) })
-                if ($entry.Count -ne 1) { throw "Missing or duplicated archive file: $($file.path)" }
-                $stream = $entry[0].Open()
-                try { $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
-                finally { $stream.Dispose() }
-                if ($hash -ne $file.sha256) { throw "Archive hash mismatch: $($file.path)" }
-            }
-        } finally { $zip.Dispose() }
-        $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-        [ordered]@{version='0.1.0-dev'; coreRequirement='matching source revision; surfaces ABI 1.3'; sourceCommit=(& git rev-parse HEAD); sourceDirty=[bool](& git status --porcelain --ignore-submodules=all); archiveSha256=$hash; files=$files} |
-            ConvertTo-Json -Depth 5 | Set-Content -LiteralPath ($archive + '.manifest.json') -Encoding utf8NoBOM
-        "$hash  $([IO.Path]::GetFileName($archive))" | Set-Content -LiteralPath ($archive + '.sha256') -Encoding utf8NoBOM
+        New-VerifiedArchive $data $archive $files
+        $null = Write-ArchiveRecords $archive $repo ([ordered]@{ version = '0.1.0-dev'; coreRequirement = 'matching source revision; surfaces ABI 1.3'; sourceCommit = (& git -C $repo rev-parse HEAD) }) $files
         Write-Host "Verified local archive: $archive"
         Write-Host "Staging: $data"
     } finally { Pop-Location }

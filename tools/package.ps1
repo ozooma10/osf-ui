@@ -52,32 +52,7 @@ $editions = @(if ($Backend -eq 'both') { 'webview2'; 'cef' } else { $Backend })
 $previousSdk = $env:WEBVIEW2_SDK_DIR
 $previousMods = $env:XSE_SF_MODS_PATH
 $previousGame = $env:XSE_SF_GAME_PATH
-function FileManifest([string]$Root) {
-    @(Get-ChildItem -LiteralPath $Root -Recurse -File | Sort-Object FullName | ForEach-Object {
-        [ordered]@{ path = [IO.Path]::GetRelativePath($Root, $_.FullName).Replace('\', '/'); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
-    })
-}
-function VerifyArchive([string]$Archive, $Files) {
-    $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
-    try {
-        $entries = @{}
-        foreach ($entry in $zip.Entries) {
-            if (-not $entry.Name) { continue }
-            $name = $entry.FullName.Replace('\', '/')
-            if ($entries.ContainsKey($name)) { throw "Duplicate ZIP entry: $name" }
-            $entries[$name] = $entry
-        }
-        if ($entries.Count -ne $Files.Count) { throw 'Archive contents differ from the verified staging tree' }
-        foreach ($file in $Files) {
-            $name = 'Data/' + $file.path
-            if (-not $entries.ContainsKey($name)) { throw "Missing ZIP entry: $name" }
-            $stream = $entries[$name].Open()
-            try { $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
-            finally { $stream.Dispose() }
-            if ($hash -ne $file.sha256) { throw "ZIP content hash mismatch: $name" }
-        }
-    } finally { $zip.Dispose() }
-}
+. (Join-Path $PSScriptRoot 'package-common.ps1')
 try {
     if ($WebView2SdkDir) { $env:WEBVIEW2_SDK_DIR = $WebView2SdkDir }
     $env:XSE_SF_MODS_PATH = $null
@@ -122,7 +97,7 @@ try {
             }
             & (Join-Path $RepoRoot 'tests/package/test-package.ps1') -DataRoot $data -ExpectedBackend $edition
             Assert-SourceUnchanged
-            $files = FileManifest $data
+            $files = Get-FileManifest $data
             $shared = @($files | Where-Object {
                 $_.path -notin @('SFSE/Plugins/OSFUI.dll', 'SFSE/Plugins/OSFUI.pdb') -and
                 (-not $_.path.StartsWith('SFSE/Plugins/OSF/UI/bin/') -or $_.path.StartsWith('SFSE/Plugins/OSF/UI/bin/broker/'))
@@ -132,18 +107,9 @@ try {
             elseif ($commonHashes -ne $sharedJson) { throw 'The editions do not contain identical common files' }
             New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
             $archive = Join-Path $OutDir "OSF-UI-$versionLabel-$edition.zip"
-            Compress-Archive -LiteralPath $data -DestinationPath $archive -CompressionLevel Optimal -Force
-            VerifyArchive $archive $files
+            New-VerifiedArchive $data $archive $files
             Assert-SourceUnchanged
-            $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-            "$hash  $([IO.Path]::GetFileName($archive))" | Set-Content -LiteralPath ($archive + '.sha256') -Encoding utf8NoBOM
-            $sourceChanges = @(& git -C $RepoRoot status --porcelain --untracked-files=normal --ignore-submodules=none)
-            if ($LASTEXITCODE) { throw 'Cannot determine package source status' }
-            [ordered]@{
-                backend = $edition; version = $Version; sourceCommit = $sourceCommit
-                sourceDirty = $sourceChanges.Count -gt 0
-                archiveSha256 = $hash; files = $files
-            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath ($archive + '.manifest.json') -Encoding utf8NoBOM
+            $hash = Write-ArchiveRecords $archive $RepoRoot ([ordered]@{ backend = $edition; version = $Version; sourceCommit = $sourceCommit }) $files
             $archiveRecords += [pscustomobject]@{ backend = $edition; archive = $archive; sha256 = $hash }
             Write-Host "Created $archive"
             Write-Host "SHA256 $hash"

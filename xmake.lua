@@ -153,25 +153,12 @@ target("OSF UI - World Screens")
     add_packages("nlohmann_json")
     add_syslinks("d3d12", "bcrypt", "ole32", "user32", "version")
     set_pcxxheader("src/pch.h")
-    before_build(function(target)
-        if os.getenv("XSE_SF_MODS_PATH") or os.getenv("XSE_SF_GAME_PATH") then
-            import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")})
-            world_screens_payload.build_papyrus()
-        end
-    end)
+    -- Papyrus + data: on every install, and on builds only when a deploy path is set.
     after_build(function(target)
-        if os.getenv("XSE_SF_MODS_PATH") or os.getenv("XSE_SF_GAME_PATH") then
-            import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")})
-            world_screens_payload.install(target)
-        end
-    end)
-    before_install(function(target)
-        import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")})
-        world_screens_payload.build_papyrus()
+        import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")}).stage(target, false)
     end)
     after_install(function(target)
-        import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")})
-        world_screens_payload.install(target)
+        import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")}).stage(target, true)
     end)
 
 target("osfui-game-consumer")
