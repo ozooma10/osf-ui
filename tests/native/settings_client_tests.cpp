@@ -110,9 +110,7 @@ int main()
                 }
             return found;
         };
-        // The schema filename is the settings mod ID core reads consent from.
-        CHECK(consentSettings(root / "extensions/world-screens/data/SFSE/Plugins/OSF/Settings/schemas/osfuiworldscreens.json") == 1);
-        // Core must not offer the setting to players without the extension.
+        // No shipped schema offers browsing consent, so it always stays off.
         CHECK(consentSettings(root / "data/SFSE/Plugins/OSF/Settings/schemas/osfui.json") == 0);
     }
     {

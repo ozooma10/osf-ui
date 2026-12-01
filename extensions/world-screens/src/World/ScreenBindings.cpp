@@ -150,19 +150,6 @@ namespace OSFUI::ScreenBindings
         return std::nullopt;
     }
 
-    std::vector<ReadyReference> ReadyReferences(std::string_view a_view)
-    {
-        std::lock_guard lock(mutex);
-        std::vector<ReadyReference> result;
-        if (!enabled || replacingSession) return result;
-        for (const auto& [id,binding]:bindings) {
-            if (binding.token && binding.view==a_view && binding.privateGeometry && binding.applied &&
-                binding.appliedToken==binding.token && !binding.refresh)
-                result.push_back({binding.token,id,binding.base,binding.reference,binding.root});
-        }
-        return result;
-    }
-
     void OnSetup(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_root, RE::NiAVObject* a_cachedSource)
     {
         std::lock_guard lock(mutex);

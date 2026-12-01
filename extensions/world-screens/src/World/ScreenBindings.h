@@ -31,14 +31,6 @@ namespace OSFUI::ScreenBindings
     // bindings. An absent view has zero bindings; session replacement is empty.
     std::unordered_map<std::string,std::uint32_t> CountBindings();
     void Tick();
-    struct ReadyReference
-    {
-        std::uint32_t token{}, reference{}, base{};
-        // Identity checks only. Consumers must resolve the form afresh and must
-        // never dereference these saved addresses.
-        std::uintptr_t object{}, root{};
-    };
-    std::vector<ReadyReference> ReadyReferences(std::string_view a_view);
     // Borrowed solely inside original material setup. a_cachedSource is
     // supplied by the scoped model-load call; null on a queued appearance update.
     void OnSetup(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_root, RE::NiAVObject* a_cachedSource);

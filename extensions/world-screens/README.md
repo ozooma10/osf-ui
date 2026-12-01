@@ -12,27 +12,8 @@ This extension has one backend-independent DLL, `SFSE/Plugins/OSFUIWorldScreens.
 It uses the browser backend selected by the installed OSF UI edition. It ships its own
 `Scripts/OSFUIWorldScreens.pex` and source, with no replacement for `OSFUI.dll`,
 `OSFUI.pex`, browser helpers, or the core web kit. Core remains usable without it.
-
-The extension also owns the reserved `osfui.browser/tv` view, its trusted browser
-controls and named placeholder texture. Content mods bind to that ID instead of
-shipping copies of its pages. Its two-view implementation exists for both editions.
-Browsing defaults off: enable **Allow web browsing on World Screens** in
-**Mods → OSF UI - World Screens**, then restart Starfield. Turning it off also takes
-effect on the next launch. This extension ships the schema that declares the setting, so
-players without it never see the option. Websites store cookies and sign-ins in the OSF UI profile folder.
-[OSF Browser TV](../browser-tv/README.md) supplies a separate Papyrus-only craftable
-wall TV. Build it with `pwsh tools/build-browser-tv.ps1 -Deploy`. See the
-[browser surface contract](docs/BROWSER_SURFACE.md) for input, consent and playback behavior.
-
-Both editions implement browser audio from loaded TVs, using the world camera as the listener.
-TVs showing the same page share playback and each contributes a positional emitter.
-Sound fades out at 20 m, follows the game's master volume and browser mute, and
-stops when the TV unloads. CEF uses native PCM capture and XAudio2. WebView2 uses
-an embedded, private tab-capture extension and Web Audio HRTF panning; the source
-browser stays muted so startup or capture failure cannot fall back to ordinary output.
-The WebView2 route depends on a Chromium extension allowlist switch. The October
-20 game run on runtime 155.0.4283.62 verified positional tones, public video
-playback and recovery after the audio collector crashed.
+It ships no views, screens, materials or placed references of its own: content mods
+supply every view and the screens that show it.
 
 ## Ownership and supported screens
 
@@ -57,9 +38,8 @@ copy nothing. Browsers start on demand and retire once outstanding GPU reads fin
 the final binding is released, or 10 seconds after the last loaded screen unloads.
 The 256 MiB output-texture budget excludes browser/helper memory and shared capture
 rings. Live engine resource owners prevent eviction; budget pressure defers new outputs.
-
-The browser's bound-screen count includes logical bindings whose references are temporarily
-unloaded. It is independent of the one shared feed lease and of the distance-limited audio emitters.
+A retired browser keeps no page state: the next one loads the page afresh, so the page
+must restore anything it needs (such as playback position) itself.
 
 ## Build and local package
 
@@ -71,7 +51,7 @@ pwsh tools/package-world-screens.ps1
 ```
 
 Core builds deploy through `XSE_SF_MODS_PATH` into `OSF UI`. Extension builds copy
-scripts, docs and view assets; `xmake install 'OSF UI - World Screens'` installs
+scripts and docs; `xmake install 'OSF UI - World Screens'` installs
 the extension DLL into its separate mod folder. Unset that variable and `XSE_SF_GAME_PATH` to
 build without deployment. The packaging script always disables deployment, creates a
 local development archive, verifies its allowlisted payload, and does not publish.
@@ -138,8 +118,10 @@ behaves like a pausing menu: the cursor is shown, the screen's page is drawn
 letterboxed over the game at its manifest resolution, and the mouse is routed to it. The page keeps running on the world
 screen when the interaction ends. Only views whose manifest sets `"fullscreen": true` are
 admitted; others end `Rejected` with reason `fullscreen-unsupported`. Papyrus uses
-`OSFUIWorldScreens.OpenFullscreen(handle)`. Choose a manifest resolution that stays legible
-fullscreen; it is never resized.
+`OSFUIWorldScreens.OpenFullscreen(handle)`; `true` means the request was queued, not admitted.
+Admission additionally needs two ticks of neutral input and game focus that allows a menu
+to open. Core maps the pointer through the letterbox and ignores clicks in the bars. Choose a manifest resolution
+that stays legible fullscreen; it is never resized.
 
 `tools/world_content.py` provides the shared BA2, NIF and plugin authoring helpers
 used by the migrated Starcade and SSSE builders. It preserves placement hierarchy
@@ -160,11 +142,11 @@ meshes must use the new paths together.
 Native lifecycle tests cover optional startup, shared demand, API version rejection,
 input admission/cancellation, fullscreen admission, pause, letterboxed pointer mapping,
 and GPU-busy retirement using engine/GPU doubles. The fullscreen draw itself is GPU work
-and is only verified in game.
+and is only verified in game, with the [fullscreen fixture](tests/manual/README.md)
+(page identity, pointer mapping, pause and input release).
 Binding tests cover private geometry, replacement, invalidation, and save/load tokens.
-Node tests cover generated texture identities, material profiles, and Browser TV
-state rendering (`node --test extensions/world-screens/tests/browser-chrome.test.mjs`
-from the repository root). Build and package
+Node tests cover generated texture identities and material profiles
+(`node --test extensions/world-screens/tests/*.mjs` from the repository root). Build and package
 checks are separate from actual GPU, input, and save/load acceptance in Starfield.
 The old monolithic prototype's runtime results do not validate these newly split DLLs.
 

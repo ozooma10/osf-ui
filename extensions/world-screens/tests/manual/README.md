@@ -37,5 +37,5 @@ the regular Starcade Play overlay for this check, because it uses a different
 view lifecycle.
 
 Record the tested edition, build, observations and any failed steps with the
-run's evidence. See the [browser surface contract](../../docs/BROWSER_SURFACE.md)
+run's evidence. See [fullscreen interaction](../../README.md#author-a-screen)
 for the expected input and playback behavior.

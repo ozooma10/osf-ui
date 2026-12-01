@@ -3,7 +3,6 @@
 #include "World/WorldTexture.h"
 #include "World/ScreenBindingRuntime.h"
 #include "World/ScreenBindings.h"
-#include "World/ScreenAudio.h"
 #include "World/ScreenInteraction.h"
 #include "Core/NativeMainThreadQueue.h"
 #include "REX/FModule.h"
@@ -49,12 +48,6 @@ namespace OSFUI::Extension
                         static bool dataInitialized{};
                         if (!dataInitialized) { ScreenBindingRuntime::OnDataLoaded(); dataInitialized=true; }
                         ScreenBindings::Tick();
-                        static auto audioAt=std::chrono::steady_clock::time_point{};
-                        const auto now=std::chrono::steady_clock::now();
-                        if (now-audioAt>=std::chrono::milliseconds(50)) {
-                            core->PublishAudioScene("osfui.browser/tv",ScreenAudio::Capture());
-                            audioAt=now;
-                        }
                     },
                         "world-screen material refresh",[]{refreshPending=false;});
                     if (!posted) refreshPending=false;
@@ -64,9 +57,7 @@ namespace OSFUI::Extension
                 demand.reserve(views.size());
                 for (const auto& view:views) {
                     const auto it=counts.find(view.id);
-                    const auto count=it==counts.end() ? 0u : it->second;
-                    demand.push_back(count);
-                    if (view.id=="osfui.browser/tv") core->PublishScreenCount(view.id.c_str(),count);
+                    demand.push_back(it==counts.end() ? 0u : it->second);
                 }
                 WorldTexture::SetDemand(demand);
                 std::vector<std::shared_ptr<Interaction>> pending;

@@ -74,7 +74,6 @@ int main() {
         "ready selected binding forwards interaction to core");
     Check(I::Decide(true,false,S::Resolve(aToken),"mod/a",true)==I::Action::Keep,
         "forwarded interaction remains valid without an admission timeout");
-    Check(S::ReadyReferences("mod/a").size()==2,"ready mirror snapshot supplies both references");
     a.scene=&unknown;
     S::OnSetup(&a,&unknown,nullptr);
     Check(S::Resolve(aToken) && !S::Resolve(aToken)->ready && S::Resolve(bToken)->ready,
@@ -83,8 +82,7 @@ int main() {
         "selected graph invalidation ends a forwarded or active interaction despite a healthy mirror");
     Check(I::Decide(false,false,S::Resolve(aToken),"mod/a",false)==I::Action::Wait,
         "unforwarded interaction can wait for selected graph recovery");
-    Check(S::ReadyReferences("mod/a").size()==1,"invalidated geometry is excluded from audio candidates");
-    Check(S::CountBindings().at("mod/a")==2,"logical screen count includes an unready reference excluded from audio");
+    Check(S::CountBindings().at("mod/a")==2,"logical screen count includes an unready reference");
     a.scene=&aRoot;
     aRoot.material=491362;
     S::OnSetup(&a,&aRoot,&source);
