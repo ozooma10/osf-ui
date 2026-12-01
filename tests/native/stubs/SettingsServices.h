@@ -15,9 +15,7 @@ namespace SettingsTest
     struct Settings : ISettings
     {
         bool ready = true;
-        std::map<std::string, bool> values{{"developerMode", false}, {"allowWebBrowsing", false}, {"cefPrototype", false}, {"showDetails", false}};
-        // Mods listed here are not installed, so their settings answer UnknownMod.
-        std::set<std::string> missingMods;
+        std::map<std::string, bool> values{{"developerMode", false}, {"cefPrototype", false}, {"showDetails", false}};
         std::vector<std::pair<std::string, std::string>> readKeys;
         std::map<std::string, Status> readStatus;
         int reads = 0, acquisitions = 0, releases = 0, registrations = 0;
@@ -39,7 +37,6 @@ namespace SettingsTest
         {
             ++reads;
             readKeys.emplace_back(mod ? mod : "", key ? key : "");
-            if (missingMods.contains(mod ? mod : "")) return Status::UnknownMod;
             if (readStatus.contains(key) && readStatus.at(key) != Status::Ok) return readStatus.at(key);
             if (!values.contains(key)) return Status::UnknownSetting;
             *out = values.at(key);

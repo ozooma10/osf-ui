@@ -16,7 +16,7 @@ namespace OSFUI
         static SurfaceService& Get();
         void Configure(const std::vector<ViewManifest>&);
         void Initialize(MessageBridge&, bool developerMode, std::function<std::optional<std::string>()> language,
-            std::function<void(std::string_view)> resetPage, std::function<bool()> browserAllowed = {});
+            std::function<void(std::string_view)> resetPage);
         void Update(bool dataLoaded);
         bool WantsInteraction() const;
         // fullscreenAvailable: the overlay compositor can draw a fullscreen surface.
@@ -52,8 +52,6 @@ namespace OSFUI
         bool IsIdle(API::Surfaces::Handle) noexcept override;
         API::Surfaces::Interaction BeginInteraction(API::Surfaces::Handle, const API::Surfaces::InteractionOptions&, API::Surfaces::InteractionCallback, void*) noexcept override;
         bool EndInteraction(API::Surfaces::Interaction) noexcept override;
-        bool PublishAudioScene(const char*, const API::Surfaces::AudioScene&) noexcept override;
-        bool PublishScreenCount(const char*, std::uint32_t) noexcept override;
     private:
         enum class LoadStatus { Unloaded, Loading, Loaded, Failed };
         struct Entry
@@ -65,16 +63,7 @@ namespace OSFUI
             BrowserHostRecovery recovery;
             std::size_t demand{};
             std::size_t refreshPins{}; // m_mutex; retirement waits for mirror workers
-            std::uint32_t screenCount{}; // m_mutex; logical bindings, not feed leases
-            bool screenCountChanged{}; // m_mutex; publish on the runtime tick
             LoadStatus loadStatus{LoadStatus::Unloaded};
-            bool browserEnabled{}, browserFullscreen{}, browserGuide{};
-            nlohmann::json browserState = nlohmann::json::object();
-            std::string browserError;
-            std::unordered_set<MessageBridge::DeferToken> browserRequests;
-            API::Surfaces::AudioScene audioScene;
-            std::chrono::steady_clock::time_point audioAt{};
-            std::uint64_t audioRevision{}, audioSent{};
         };
         struct Request
         {
@@ -92,10 +81,6 @@ namespace OSFUI
         void Start(const std::shared_ptr<Entry>&);
         void Navigate(Entry&);
         void SetLoadStatus(Entry&, LoadStatus);
-        void BrowserLayout(Entry&);
-        nlohmann::json BrowserState(const Entry&) const;
-        void BrowserRequest(std::string_view action, const nlohmann::json&, MessageBridge&);
-        void RejectBrowserRequests(Entry&);
         mutable std::mutex m_mutex;
         std::vector<std::shared_ptr<Entry>> m_entries;
         std::unordered_map<API::Surfaces::Handle, std::shared_ptr<Entry>> m_leases;
@@ -119,6 +104,5 @@ namespace OSFUI
         bool m_catalogChanged{};
         std::function<std::optional<std::string>()> m_language;
         std::function<void(std::string_view)> m_resetPage;
-        std::function<bool()> m_browserAllowed;
     };
 }

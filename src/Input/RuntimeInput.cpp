@@ -1,7 +1,6 @@
 #include "Runtime/Runtime.h"
 
 #include "BrowserMessages.h"
-#include "BrowserSurface.h"
 #include "Input/MenuEventSink.h"
 #include "Input/OverlayInputHook.h"
 
@@ -165,9 +164,7 @@ namespace OSFUI
 
 		for (std::size_t i = 0; i < frame.buttonEdgeCount; ++i) {
 			const auto& edge = frame.buttonEdges[i];
-            if (edge.down && SurfaceService::Get().InputRenderer() &&
-                (edge.idCode == XInputButton::kBack ||
-                    (edge.idCode == XInputButton::kB && *active == osfui::browser::kBrowserView))) {
+            if (edge.down && SurfaceService::Get().InputRenderer() && edge.idCode == XInputButton::kBack) {
                 SurfaceService::Get().RequestBack();
                 continue;
             }

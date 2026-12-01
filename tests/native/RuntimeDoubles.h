@@ -66,11 +66,7 @@ namespace RuntimeTest
         std::vector<MouseEvent> mouse;
         std::vector<bool> backWindowActive;
         std::vector<SentMessage> sent;
-        std::map<std::string,bool> remoteMode;
         std::map<std::string,bool> restartPending;
-        std::vector<osfui::browser::msg::BrowserLayout> browserLayouts;
-        std::vector<osfui::browser::msg::BrowserCommand> browserCommands;
-        std::vector<osfui::browser::msg::BrowserAudio> browserAudio;
         OSFUI::BrowserHostClient::LoadHandler load;
         OSFUI::BrowserHostClient::FailureHandler failure;
         OSFUI::BrowserHostClient::WebMessageHandler message;
@@ -79,8 +75,6 @@ namespace RuntimeTest
             OSFUI::BrowserHostClient::LoadHandler load;
             OSFUI::BrowserHostClient::FailureHandler failure;
             OSFUI::BrowserHostClient::WebMessageHandler message;
-            OSFUI::BrowserHostClient::BrowserStateHandler browserState;
-            OSFUI::BrowserHostClient::BrowserResultHandler browserResult;
             OSFUI::BrowserHostClient::BackHandler back;
         };
         std::map<std::string, HostCallbacks> hosts;

@@ -21,7 +21,6 @@ int main()
         OSFSettingsClient client;
         CHECK(!client.Initialize());
         CHECK(!client.Available());
-        CHECK(!client.AllowWebBrowsing());
         CHECK(!client.AcquireInputSuppression());
         CHECK(!client.Language());
     }
@@ -48,70 +47,17 @@ int main()
         settings.values["developerMode"] = false;
         settings.values["cefPrototype"] = false;
         CHECK(client.DeveloperMode()); // Startup-only, no live subscription.
-        CHECK(settings.reads == 2 && !settings.changed);
-        CHECK(!client.AllowWebBrowsing()); // Developer mode is not consent.
-    }
-    for (const bool enabled : {false,true}) {
-        SettingsTest::Settings settings; SettingsTest::Diagnostics diagnostics;
-        settings.values["allowWebBrowsing"] = enabled;
-        Install(&settings,&diagnostics);
-        OSFSettingsClient client;
-        CHECK(!client.AllowWebBrowsing());
-        CHECK(client.Initialize());
-        CHECK(client.AllowWebBrowsing() == enabled && !client.DeveloperMode());
-        // Consent is declared by the World Screens extension, not by core's own schema.
-        CHECK(settings.readKeys.at(0).first == "osfui" && settings.readKeys.at(0).second == "developerMode");
-        CHECK(settings.readKeys.at(1).first == "osfuiworldscreens");
-        CHECK(settings.readKeys.at(1).second == "allowWebBrowsing");
-        settings.values["allowWebBrowsing"] = !enabled;
-        CHECK(client.AllowWebBrowsing() == enabled); // A running host keeps its launch-time trust policy.
-        OSFSettingsClient nextLaunch;
-        CHECK(nextLaunch.Initialize());
-        CHECK(nextLaunch.AllowWebBrowsing() == !enabled);
-    }
-    {
-        SettingsTest::Settings settings; SettingsTest::Diagnostics diagnostics;
-        settings.values["allowWebBrowsing"] = true;
-        settings.missingMods.insert("osfuiworldscreens"); // The extension is optional and simply absent.
-        Install(&settings,&diagnostics);
-        OSFSettingsClient client;
-        CHECK(client.Initialize() && !client.AllowWebBrowsing());
-        CHECK(!diagnostics.Has("settings.allowWebBrowsing")); // Not installed is not a broken installation.
+        CHECK(settings.reads == 1 && !settings.changed);
     }
     for (const auto status : {Status::UnknownSetting,Status::TypeMismatch,Status::NotReady,Status::InternalError}) {
         SettingsTest::Settings settings; SettingsTest::Diagnostics diagnostics;
-        settings.values["allowWebBrowsing"] = true;
-        settings.readStatus["allowWebBrowsing"] = status;
+        settings.values["developerMode"] = true;
+        settings.readStatus["developerMode"] = status;
         Install(&settings,&diagnostics);
         OSFSettingsClient client;
-        CHECK(client.Initialize()); // Only browsing is disabled; ordinary OSF UI remains usable.
-        CHECK(!client.AllowWebBrowsing());
-        CHECK(diagnostics.Has("settings.allowWebBrowsing"));
-    }
-    {
-        SettingsTest::Settings settings; SettingsTest::Diagnostics diagnostics;
-        settings.values.erase("allowWebBrowsing"); // An older/missing schema cannot grant consent.
-        Install(&settings,&diagnostics);
-        OSFSettingsClient client;
-        CHECK(client.Initialize() && !client.AllowWebBrowsing());
-        CHECK(diagnostics.Has("settings.allowWebBrowsing"));
-    }
-    {
-        const auto root=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
-        const auto consentSettings=[](const std::filesystem::path& path) {
-            std::ifstream file(path);
-            const auto schema=nlohmann::json::parse(file);
-            int found=0;
-            for (const auto& group : schema.at("groups")) for (const auto& setting : group)
-                if (setting.at("key") == "allowWebBrowsing") {
-                    ++found;
-                    CHECK(setting.at("type") == "bool" && setting.at("default").is_boolean() && setting.at("default") == false);
-                    CHECK(setting.at("requires") == "restart");
-                }
-            return found;
-        };
-        // No shipped schema offers browsing consent, so it always stays off.
-        CHECK(consentSettings(root / "data/SFSE/Plugins/OSF/Settings/schemas/osfui.json") == 0);
+        CHECK(client.Initialize()); // A failed startup read disables only that setting.
+        CHECK(!client.DeveloperMode());
+        CHECK(diagnostics.Has("settings.developerMode"));
     }
     {
         SettingsTest::Settings settings; SettingsTest::Diagnostics diagnostics;

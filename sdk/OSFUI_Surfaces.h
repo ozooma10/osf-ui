@@ -1,7 +1,6 @@
 // Optional extension services supplied by OSFUI.dll. No STL or ownership transfer across the ABI.
 #pragma once
 #include "OSFUI.h"
-#include "OSFUI_SurfaceAudio.h"
 
 struct ID3D12CommandQueue;
 struct ID3D12Resource;
@@ -52,13 +51,6 @@ namespace OSFUI::API::Surfaces
         // Context lives until the terminal callback.
         virtual Interaction BeginInteraction(Handle, const InteractionOptions&, InteractionCallback, void*) noexcept = 0;
         virtual bool EndInteraction(Interaction) noexcept = 0;
-        // Thread-safe snapshot from the extension's verified engine drain.
-        // Reserved browser view only. Refresh at least every second; missing or
-        // invalid scenes fail silent. An empty scene immediately removes all TVs.
-        virtual bool PublishAudioScene(const char* view, const AudioScene&) noexcept = 0;
-        // Number of logical screen bindings, including temporarily unloaded references.
-        // Independent of shared feed leases and distance-filtered audio emitters. Thread-safe.
-        virtual bool PublishScreenCount(const char* view, std::uint32_t count) noexcept = 0;
     protected:
         ~IService() = default;
     };
