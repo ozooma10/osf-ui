@@ -50,6 +50,25 @@ int main()
     CHECK(route(5,20,true,0,true) == BrowserPanel::Chrome);
     pointer.Reset(); // Focus/layout changes release capture.
     CHECK(route(5,60) == BrowserPanel::Content);
+
+    struct Layout { std::string chrome, content; unsigned chromeHeight{56}; bool fullscreen{true}, landing{}; };
+    std::optional<Layout> layout;
+    const auto whole=BrowserViewBounds(1920,1080,layout,kBrowserView);
+    CHECK(whole.x == 0 && whole.y == 0 && whole.width == 1920 && whole.height == 1080);
+    layout=Layout{std::string(kBrowserView),std::string(kBrowserContent)};
+    CHECK(BrowserViewBounds(1920,1080,layout,kBrowserView).height == 56);
+    CHECK(BrowserViewBounds(1920,1080,layout,kBrowserContent).y == 56);
+    CHECK(IsValidBrowserPair(kBrowserView,false,kBrowserContent,true));
+    CHECK(IsValidBrowserPair(kBrowserView,false,"",std::nullopt));
+    CHECK(!IsValidBrowserPair(kBrowserView,std::nullopt,"",std::nullopt));
+    CHECK(!IsValidBrowserPair(kBrowserView,true,"",std::nullopt));
+    CHECK(!IsValidBrowserPair(kBrowserView,false,kBrowserContent,false));
+    CHECK(!IsValidBrowserPair(kBrowserView,false,kBrowserContent,std::nullopt));
+    CHECK(!IsValidBrowserPair("acme/menu",false,"",std::nullopt));
+    CHECK(!IsValidBrowserPair(kBrowserView,false,"acme/remote",true));
+    CHECK(IsBrowserFocusShortcut(0x75,0) && IsBrowserFocusShortcut('L',2) && IsBrowserFocusShortcut('L',3));
+    CHECK(!IsBrowserFocusShortcut('L',0) && !IsBrowserFocusShortcut('K',2));
+    CHECK(kBrowserFocusAddressEvent == R"({"kind":"event","name":"browser.focusAddress","payload":{}})");
     std::cout << "browser_surface_tests: " << g_checks << " checks, " << g_failures << " failures\n";
     return g_failures;
 }

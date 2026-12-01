@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('src/Compat/V1/web/osfui.js', 'utf8');
-const shim = fs.readFileSync('tools/webview2_host/scripts/bridge-shim.js', 'utf8');
+const shim = fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8') +
+  fs.readFileSync('tools/webview2_host/scripts/bridge-shim.js', 'utf8');
 const transport = fs.readFileSync('src/Compat/V1/web-transport.js', 'utf8');
 
 function injectedBridge(legacy = true) {
@@ -162,4 +163,14 @@ test('legacy chart timeout is carried to the adapter; errors, late replies and m
   assert.equal(sent.at(-1).payload.__osfuiV1TimeoutMs, 15000);
   api.onMessage(JSON.stringify({ kind: 'error', id: sent.at(-1).id, payload: { code: 'papyrus-timeout' } }));
   await assert.rejects(request, error => error.code === 'papyrus-timeout');
+});
+
+test('WebView2 bridge buffers at most 64 messages before the SDK attaches, keeping the earliest', () => {
+  const { api, receive } = injectedBridge(false);
+  for (let i = 0; i < 70; ++i) receive(JSON.stringify({ index: i }));
+  const received = [];
+  api.onMessage = text => received.push(JSON.parse(text));
+  assert.equal(received.length, 64);
+  assert.equal(received[0].index, 0);
+  assert.equal(received.at(-1).index, 63);
 });

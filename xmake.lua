@@ -48,7 +48,8 @@ target("osfui-webview2-host")
     add_rules("utils.bin2c")
     add_files("tools/webview2_host/**.cpp", "tools/browser_shared/BrowserPipe.cpp")
     add_files("tools/webview2_host/scripts/**.js", { rule = "utils.bin2c" })
-    add_files("tools/browser_shared/performance-overlay.js", { rule = "utils.bin2c" })
+    add_files("tools/browser_shared/bridge-core.js", "tools/browser_shared/network-guard.js",
+        "tools/browser_shared/performance-overlay.js", { rule = "utils.bin2c" })
     add_files("tools/webview2_host/audio-extension/manifest.json",
         "tools/webview2_host/audio-extension/collector.html",
         "tools/webview2_host/audio-extension/collector.js", { rule = "utils.bin2c" })

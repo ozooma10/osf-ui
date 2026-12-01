@@ -155,21 +155,9 @@
 			{
 				if (auto* view = ResolveView(a_msg)) {
 					if (view->remoteContent) return;
-					constexpr std::size_t kMaxQueuedPostWeb = 64;
-					constexpr std::size_t kMaxQueuedPostWebBytes = 8u * 1024u * 1024u;
-					auto payload = msg::FromJson<msg::PostWeb>(a_msg).json;
-					if (payload.size() > kMaxQueuedPostWebBytes) return;
-					while (view->queuedPostWeb.size() >= kMaxQueuedPostWeb ||
-						view->queuedPostWebBytes + payload.size() > kMaxQueuedPostWebBytes) {
-						view->queuedPostWebBytes -= view->queuedPostWeb.front().size();
-						view->queuedPostWeb.pop_front();
-						if (!view->queuedPostWebOverflowWarned) {
-							view->queuedPostWebOverflowWarned = true;
-							log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest", view->id, kMaxQueuedPostWeb, kMaxQueuedPostWebBytes));
-						}
-					}
-					view->queuedPostWebBytes += payload.size();
-					view->queuedPostWeb.push_back(std::move(payload));
+					if (view->queuedPostWeb.Push(msg::FromJson<msg::PostWeb>(a_msg).json) == PendingMessages::PushResult::FirstDrop)
+						log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest",
+							view->id, PendingMessages::maxCount, PendingMessages::maxBytes));
 					DrainQueuedViewWork(*view);
 				}
 			}

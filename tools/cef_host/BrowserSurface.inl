@@ -1,16 +1,12 @@
         browser::PanelRect ViewBounds(const View& view) const
-        {
-            if (!browserLayout) return {0,0,static_cast<int>(viewportWidth),static_cast<int>(viewportHeight)};
-            return browser::BrowserPanelRect(viewportWidth,viewportHeight,browserLayout->chromeHeight,
-                browserLayout->fullscreen,browserLayout->landing,
-                view.id == browserLayout->chrome ? browser::BrowserPanel::Chrome : browser::BrowserPanel::Content);
-        }
+        { return browser::BrowserViewBounds(viewportWidth,viewportHeight,browserLayout,view.id); }
         void BrowserLayout(const msg::BrowserLayout& layout)
         {
-            const auto chrome=views.find(layout.chrome), content=views.find(layout.content);
-            if (layout.chrome != browser::kBrowserView || chrome == views.end() || chrome->second->remoteContent ||
-                (!layout.content.empty() && (layout.content != browser::kBrowserContent ||
-                    content == views.end() || !content->second->remoteContent))) {
+            const auto remote=[this](const std::string& id) -> std::optional<bool> {
+                const auto found=views.find(id);
+                return found == views.end() ? std::nullopt : std::optional<bool>(found->second->remoteContent);
+            };
+            if (!browser::IsValidBrowserPair(layout.chrome,remote(layout.chrome),layout.content,remote(layout.content))) {
                 Fatal("cef-browser-layout",E_ACCESSDENIED,"Invalid browser pair"); return;
             }
             browserPointer.Reset(); pointerTarget.clear();
@@ -25,12 +21,11 @@
         }
         bool BrowserFocusShortcut(const msg::Keyboard& key)
         {
-            if (!browserLayout || !focus || !windowActive ||
-                !(key.vk == VK_F6 || (key.vk == 'L' && (key.modifiers & 2)))) return false;
+            if (!browserLayout || !focus || !windowActive || !browser::IsBrowserFocusShortcut(key.vk,key.modifiers)) return false;
             const auto chrome=views.find(browserLayout->chrome);
             if (key.down && !key.repeat && chrome != views.end() && !chrome->second->hidden) {
                 inputTarget=chrome->first; ReconcileFocus();
-                chrome->second->Deliver(Json::Dump(json{{"kind","event"},{"name","browser.focusAddress"},{"payload",json::object()}}));
+                chrome->second->Deliver(std::string(browser::kBrowserFocusAddressEvent));
             }
             return true;
         }

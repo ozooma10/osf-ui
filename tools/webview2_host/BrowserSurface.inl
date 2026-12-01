@@ -1,10 +1,5 @@
 			PanelRect ViewBounds(const View& view) const
-			{
-				if (!browserLayout) return {0,0,static_cast<int>(viewportWidth),static_cast<int>(viewportHeight)};
-				return BrowserPanelRect(viewportWidth,viewportHeight,browserLayout->chromeHeight,
-					browserLayout->fullscreen,browserLayout->landing,
-					view.id == browserLayout->chrome ? BrowserPanel::Chrome : BrowserPanel::Content);
-			}
+			{ return BrowserViewBounds(viewportWidth,viewportHeight,browserLayout,view.id); }
 			void FocusBrowserView(View* view)
 			{
 				if (!view || view->hidden || inputTarget == view) return;
@@ -13,13 +8,11 @@
 			}
 			bool BrowserFocusShortcut(const msg::Keyboard& key)
 			{
-				if (!browserLayout || !focusGranted || !windowActive ||
-					!(key.vk == VK_F6 || (key.vk == 'L' && (key.modifiers & 2)))) return false;
+				if (!browserLayout || !focusGranted || !windowActive || !IsBrowserFocusShortcut(key.vk,key.modifiers)) return false;
 				if (key.down && !key.repeat) {
 					if (auto* chrome=FindView(browserLayout->chrome); chrome && !chrome->hidden) {
 						FocusBrowserView(chrome);
-						const auto event = Json::Dump(json{{"kind","event"},{"name","browser.focusAddress"},{"payload",json::object()}});
-						if (chrome->webView) chrome->webView->PostWebMessageAsString(ToWide(event).c_str());
+						if (chrome->webView) chrome->webView->PostWebMessageAsString(ToWide(kBrowserFocusAddressEvent).c_str());
 					}
 				}
 				return true;
@@ -29,8 +22,8 @@
 				auto layout=msg::FromJson<msg::BrowserLayout>(raw);
 				auto* chrome=FindView(layout.chrome);
 				auto* content=FindView(layout.content);
-				if (layout.chrome != kBrowserView || !chrome || chrome->remoteContent ||
-					(!layout.content.empty() && (layout.content != kBrowserContent || !content || !content->remoteContent))) {
+				const auto remote=[](const View* view) { return view ? std::optional<bool>(view->remoteContent) : std::nullopt; };
+				if (!IsValidBrowserPair(layout.chrome,remote(chrome),layout.content,remote(content))) {
 					FailHost("browser-layout",E_ACCESSDENIED,"Invalid browser pair"); return;
 				}
 				RecoverAllPressedMouseButtons("browser layout");

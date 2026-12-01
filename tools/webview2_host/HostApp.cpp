@@ -15,6 +15,7 @@
 #include "BrowserContentPolicy.h"
 #include "BrowserSurface.h"
 #include "BrowserMessages.h"
+#include "BrowserPageMessages.h"
 #include "Wv2CdpInput.h"
 #include "BrowserMouseButtons.h"
 #include "BrowserPipe.h"
@@ -202,10 +203,7 @@ namespace osfui::webview2
 				bool newWindowBlockedWarned{ false };
 				bool navigationBlockedWarned{ false };
 				bool frameNavigationBlockedWarned{ false };
-				std::uint64_t pageMessageWindowStarted{ 0 };
-				std::uint32_t pageMessagesThisWindow{ 0 };
-				bool pageMessageTooLargeWarned{ false };
-				bool pageMessageFloodWarned{ false };
+				PageMessageGate pageGate;
 				std::uint32_t logicalHeight{ kDefaultLogicalHeight };
 				bool legacy{};
 				bool remoteContent{}; // Set before controller creation; immutable.
@@ -225,9 +223,7 @@ namespace osfui::webview2
 				bool captureWarm{ false }; // first launcher capture since navigation has been published
 				std::wstring currentUrl;
 				std::optional<std::wstring> pendingNavigate;
-				std::deque<std::string> queuedPostWeb;
-				std::size_t queuedPostWebBytes{ 0 };
-				bool queuedPostWebOverflowWarned{ false };
+				PendingMessages queuedPostWeb;
 				SyntheticMouseButtons syntheticMouseButtons;
 				std::shared_ptr<CdpInputQueue> cdpInput;
 				CdpPressedKeys cdpKeys;
@@ -1061,6 +1057,11 @@ namespace osfui::webview2
 							ICoreWebView2WebMessageReceivedEventArgs* a_args) -> HRESULT {
 							if (view->remoteContent) return S_OK; // No parsing, logging, forwarding or FailHost.
 							constexpr std::size_t kMaxPageMessageChars = kMaxPageMessageBytes;
+							const auto admitted = [this, view](PageMessageGate::Admission a_admission) {
+								if (!a_admission.warning.empty())
+									log.Warn(std::format("view '{}': {}", view->id, a_admission.warning));
+								return a_admission.accepted;
+							};
 							if (!a_args) {
 								ReportSecurityFailure(*view, E_POINTER, "web-message arguments were unavailable");
 								return S_OK;
@@ -1082,45 +1083,18 @@ namespace osfui::webview2
 							LPWSTR value = nullptr;
 							if (FAILED(a_args->TryGetWebMessageAsString(&value)) || !value)
 								return S_OK;
+							// Bound the UTF-16 scan before converting; a UTF-16 unit is at least one UTF-8 byte.
 							std::size_t chars = 0;
 							while (chars <= kMaxPageMessageChars && value[chars] != L'\0') ++chars;
-							if (chars > kMaxPageMessageChars) {
+							if (!admitted(view->pageGate.AdmitSize(chars))) {
 								::CoTaskMemFree(value);
-								if (!view->pageMessageTooLargeWarned) {
-									view->pageMessageTooLargeWarned = true;
-									log.Warn(std::format(
-										"view '{}': dropped page message over the 64 KiB limit",
-										view->id));
-								}
 								return S_OK;
 							}
 							auto text = ToUtf8(value);
 							::CoTaskMemFree(value);
-							if (text.size() > kMaxPageMessageBytes) {
-								if (!view->pageMessageTooLargeWarned) {
-									view->pageMessageTooLargeWarned = true;
-									log.Warn(std::format(
-										"view '{}': dropped page message over the 64 KiB limit",
-										view->id));
-								}
-								return S_OK;
-							}
-							const auto now = ::GetTickCount64();
-							if (view->pageMessageWindowStarted == 0 ||
-								now - view->pageMessageWindowStarted >= 1000) {
-								view->pageMessageWindowStarted = now;
-								view->pageMessagesThisWindow = 0;
-							}
-							if (view->pageMessagesThisWindow >= kMaxPageMessagesPerSecond) {
-								if (!view->pageMessageFloodWarned) {
-									view->pageMessageFloodWarned = true;
-									log.Warn(std::format(
-										"view '{}': page-message rate exceeded 128/s; excess messages are dropped",
-										view->id));
-								}
-								return S_OK;
-							}
-							++view->pageMessagesThisWindow;
+							if (!admitted(view->pageGate.AdmitSize(text.size()))) return S_OK;
+							// Reveal sentinels count too; WebView2 reveals also have a deadline.
+							if (!admitted(view->pageGate.AdmitRate(::GetTickCount64()))) return S_OK;
 							if (text.starts_with(kRevealSentinelPrefix)) {
 								// Browser-host-internal paint handshake; not forwarded.
 								if (view->revealPending && text == view->revealToken) {
@@ -1441,12 +1415,10 @@ namespace osfui::webview2
 				}
 				if (!a_view.domSeen && !(a_view.documentNavigation.loading && a_view.documentNavigation.greeted)) return;
 				if (a_view.remoteContent) return;
-				for (auto& message : a_view.queuedPostWeb) {
+				for (const auto& message : a_view.queuedPostWeb.Take()) {
 					const auto wide = ToWide(message);
 					a_view.webView->PostWebMessageAsString(wide.c_str());
 				}
-				a_view.queuedPostWeb.clear();
-				a_view.queuedPostWebBytes = 0;
 			}
 
 			void ApplyScale(View& a_view)

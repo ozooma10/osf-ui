@@ -1,5 +1,6 @@
 #include "../../tools/browser_shared/BrowserContentPolicy.h"
 #include "check.h"
+#include <algorithm>
 
 int main()
 {
@@ -117,6 +118,16 @@ int main()
 	CHECK(online.find(L"--autoplay-policy=no-user-gesture-required") != online.npos);
 	CHECK(online.find(L"--disable-renderer-backgrounding") != online.npos);
 	CHECK(online.find(L"--disable-backgrounding-occluded-windows") != online.npos);
+	CHECK(offline.find(L"--proxy-bypass-list=\"<-loopback>\" ") != offline.npos);
+	CHECK(offline.find(L"--disable-component-update") == offline.npos);
+	const auto hasSwitch = [](const std::vector<ChromiumSwitch>& switches, std::string_view name) {
+		return std::ranges::any_of(switches, [name](const ChromiumSwitch& item) { return item.name == name; });
+	};
+	const auto cef = ChromiumSwitches(false, Backend::Cef), webview = ChromiumSwitches(false, Backend::WebView2);
+	CHECK(hasSwitch(cef, "disable-component-update") && hasSwitch(cef, "disable-background-networking"));
+	CHECK(!hasSwitch(webview, "disable-component-update") && !hasSwitch(webview, "disable-background-networking"));
+	CHECK(cef.size() == webview.size() + 2 && std::equal(webview.begin(), webview.end(), cef.begin(),
+		[](const ChromiumSwitch& a, const ChromiumSwitch& b) { return a.name == b.name && a.value == b.value; }));
 	std::printf("remote_uri_tests: %d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;
 }

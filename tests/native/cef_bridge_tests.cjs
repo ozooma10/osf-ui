@@ -3,7 +3,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const bridge = fs.readFileSync('tools/cef_host/bridge.js', 'utf8');
+const bridge = fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8') +
+  fs.readFileSync('tools/cef_host/bridge.js', 'utf8');
 const modern = fs.readFileSync('web/osfui.js', 'utf8');
 const legacy = fs.readFileSync('src/Compat/V1/web/osfui.js', 'utf8');
 const adapter = fs.readFileSync('src/Compat/V1/web-transport.js', 'utf8');

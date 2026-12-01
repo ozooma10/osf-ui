@@ -10,6 +10,9 @@ namespace osfui::webview2
 {
 	namespace
 	{
+		const unsigned char kBridgeCore[] = {
+#include "bridge-core.js.h"
+		};
 		const unsigned char kBridgeShim[] = {
 #include "bridge-shim.js.h"
 		};
@@ -45,7 +48,8 @@ namespace osfui::webview2
 	const std::wstring& GetEmbeddedScript(const EmbeddedScript a_script)
 	{
 		static const auto controls = LoadScript(kFormControls);
-		static const auto bridge = controls + LoadScript(kBridgeShim);
+		// The shared bridge core is a function expression; bridge-shim.js supplies its call arguments.
+		static const auto bridge = controls + LoadScript(kBridgeCore) + LoadScript(kBridgeShim);
 		static const auto legacyBridge = bridge + LoadScript(kLegacyTransport);
 		static const auto network = LoadScript(kNetworkGuard);
 		static const auto performance = LoadScript(kPerformanceOverlay);

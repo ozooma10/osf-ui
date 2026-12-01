@@ -27,7 +27,7 @@
 #include "FramePacer.h"
 #include "FrameTimer.h"
 #include "LocalAssets.h"
-#include "PendingMessages.h"
+#include "BrowserPageMessages.h"
 #include "AssetStream.h"
 #include "Scripts.h"
 #include "BrowserLocalUri.h"
@@ -51,6 +51,13 @@ namespace osfui::cefhost
     using win32::ToUtf8;
 
     std::string_view ViewName(std::string_view id) { return id.substr(id.find('/') + 1); }
+    bool IsTrustedDocument(const CefString& url, std::string_view id)
+    {
+        return browser::IsTrustedViewDocumentUri(url.ToWString(), browser::kViewHost,
+            ToWide(OSFUI::Ids::ModOf(id)), ToWide(ViewName(id)));
+    }
+    constexpr cef_mouse_button_type_t kMouseButtons[]{ MBT_LEFT, MBT_RIGHT, MBT_MIDDLE };
+    constexpr UINT kMouseButtonFlags[]{ EVENTFLAG_LEFT_MOUSE_BUTTON, EVENTFLAG_RIGHT_MOUSE_BUTTON, EVENTFLAG_MIDDLE_MOUSE_BUTTON };
 
     class Task final : public CefTask
     {
@@ -99,18 +106,11 @@ namespace osfui::cefhost
         void OnBeforeCommandLineProcessing(const CefString& processType, CefRefPtr<CefCommandLine> command) override
         {
             if (!processType.empty()) remoteMode = command->HasSwitch("osfui-remote-mode");
-            if (remoteMode) command->AppendSwitchWithValue("autoplay-policy", "no-user-gesture-required");
-            else {
-                command->AppendSwitchWithValue("proxy-server", "http://osfui-egress.invalid:9");
-                command->AppendSwitchWithValue("proxy-bypass-list", "<-loopback>");
-                command->AppendSwitchWithValue("host-resolver-rules", "MAP * ~NOTFOUND");
+            for (const auto& [name, value] : browser::ChromiumSwitches(remoteMode, browser::Backend::Cef)) {
+                if (value.empty()) command->AppendSwitch(std::string(name));
+                else command->AppendSwitchWithValue(std::string(name), std::string(value));
             }
-            command->AppendSwitchWithValue("force-webrtc-ip-handling-policy", "disable_non_proxied_udp");
-            command->AppendSwitch("disable-quic");
-            command->AppendSwitch("disable-background-networking");
-            command->AppendSwitch("disable-component-update");
-            command->AppendSwitch("disable-renderer-backgrounding");
-            command->AppendSwitch("disable-backgrounding-occluded-windows");
+            // CEF graphics only: shared-texture OSR on the game's adapter.
             command->AppendSwitchWithValue("use-angle", "d3d11");
             if (!adapterLuid.empty()) command->AppendSwitchWithValue("use-adapter-luid", adapterLuid);
         }
@@ -146,8 +146,7 @@ namespace osfui::cefhost
             context->Eval(std::string(kNetworkScript), frame->GetURL(), 0, networkResult, networkError);
             if (!frame->IsMain()) return;
             const auto& document = found->second;
-            if (!browser::IsTrustedViewDocumentUri(frame->GetURL().ToWString(), browser::kViewHost,
-                ToWide(OSFUI::Ids::ModOf(document.id)), ToWide(ViewName(document.id)))) return;
+            if (!IsTrustedDocument(frame->GetURL(), document.id)) return;
             auto handler = CefRefPtr<Binding>(new Binding);
             const auto attributes = static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE);
             for (const auto* name : { "__osfCefPost", "__osfCefReveal" })
@@ -168,9 +167,7 @@ namespace osfui::cefhost
             if (source != PID_BROWSER || !frame->IsMain() || message->GetName() != "osfui.receive") return false;
             const auto found = documents_.find(browser->GetIdentifier());
             if (found == documents_.end() || found->second.remoteContent) return true;
-            const auto& id = found->second.id;
-            if (!browser::IsTrustedViewDocumentUri(frame->GetURL().ToWString(), browser::kViewHost,
-                ToWide(OSFUI::Ids::ModOf(id)), ToWide(ViewName(id)))) return true;
+            if (!IsTrustedDocument(frame->GetURL(), found->second.id)) return true;
             auto context = frame->GetV8Context();
             if (!context || !context->Enter()) return true;
             auto receiver = context->GetGlobal()->GetValue("__osfCefReceive");
@@ -211,11 +208,9 @@ namespace osfui::cefhost
         CefMouseEvent mouse;
         UINT mouseButtons{};
         std::set<UINT> keys;
-        PendingMessages pendingWeb;
+        browser::PendingMessages pendingWeb;
         bool webMessagesReady{};
-        bool pendingOverflowWarned{}, pageSizeWarned{}, pageRateWarned{};
-        ULONGLONG pageWindow{};
-        UINT pageMessages{};
+        browser::PageMessageGate pageGate;
         int clickCount{}, clickButton{ -1 }, clickX{}, clickY{};
         ULONGLONG clickAt{};
         std::string title, lastBrowserState;
@@ -226,7 +221,10 @@ namespace osfui::cefhost
         bool AllowedDocument(const CefString& url, bool child = false) const;
         bool CurrentMainFrame(CefRefPtr<CefFrame> frame) const;
         void ReleaseInput();
+        void ClearSurfaces();
+        void ResetDocument(bool clearSurfaces);
         void Reveal();
+        void InvalidateForReveal();
         void Deliver(std::string payload);
         void EnableWebMessages();
         std::unique_ptr<SpatialAudio> audio;
@@ -510,9 +508,7 @@ namespace osfui::cefhost
             }
             if (found != views.end()) {
                 auto& view = *found->second;
-                view.ReleaseInput(); view.loaded = view.webMessagesReady = false; view.reveal.Reset();
-                view.surface.Clear(); view.popup.Clear(); view.popupShown = false;
-                MarkDirty();
+                view.ResetDocument(true);
                 view.browser->GetMainFrame()->LoadURL(url);
                 return;
             }
@@ -542,7 +538,7 @@ namespace osfui::cefhost
         {
             MarkDirty();
             for (auto& [id, view] : views) {
-                view->ReleaseInput(); view->surface.Clear(); view->popup.Clear(); view->popupShown = false;
+                view->ReleaseInput(); view->ClearSurfaces();
                 view->browser->GetHost()->NotifyScreenInfoChanged();
                 view->browser->GetHost()->WasResized();
                 if (!view->hidden) view->Reveal();
@@ -577,8 +573,8 @@ namespace osfui::cefhost
             view->mouse.y = static_cast<int>(std::floor((event.y - bounds.y) / view->Scale()));
             if (event.kind == "button") {
                 if (event.button < 0 || event.button > 2) return;
-                const UINT flags[]{ EVENTFLAG_LEFT_MOUSE_BUTTON, EVENTFLAG_RIGHT_MOUSE_BUTTON, EVENTFLAG_MIDDLE_MOUSE_BUTTON };
-                if (event.down) view->mouseButtons |= flags[event.button]; else view->mouseButtons &= ~flags[event.button];
+                if (event.down) view->mouseButtons |= kMouseButtonFlags[event.button];
+                else view->mouseButtons &= ~kMouseButtonFlags[event.button];
             }
             view->mouse.modifiers = view->mouseButtons |
                 ((event.modifiers & MK_SHIFT) ? EVENTFLAG_SHIFT_DOWN : 0) |
@@ -586,7 +582,6 @@ namespace osfui::cefhost
             if (event.kind == "move") browser->SendMouseMoveEvent(view->mouse, false);
             else if (event.kind == "wheel") browser->SendMouseWheelEvent(view->mouse, 0, event.wheel);
             else if (event.kind == "button") {
-                constexpr cef_mouse_button_type_t buttons[]{ MBT_LEFT, MBT_RIGHT, MBT_MIDDLE };
                 if (event.down) {
                     const auto now = GetTickCount64();
                     const bool consecutive = view->clickButton == event.button && now - view->clickAt <= GetDoubleClickTime() &&
@@ -595,7 +590,7 @@ namespace osfui::cefhost
                     view->clickCount = consecutive && view->clickCount < 3 ? view->clickCount + 1 : 1;
                     view->clickAt = now; view->clickButton = event.button; view->clickX = event.x; view->clickY = event.y;
                 }
-                browser->SendMouseClickEvent(view->mouse, buttons[event.button], !event.down, (std::max)(1, view->clickCount));
+                browser->SendMouseClickEvent(view->mouse, kMouseButtons[event.button], !event.down, (std::max)(1, view->clickCount));
             }
         }
         void Keyboard(const msg::Keyboard& key)
@@ -699,8 +694,7 @@ namespace osfui::cefhost
                 view->hidden = value.hidden;
                 if (view->hidden) {
                     view->ReleaseInput(); view->browser->GetHost()->WasHidden(true);
-                    view->surface.Clear(); view->popup.Clear(); view->popupShown = false;
-                    view->lastPaint = {}; view->reveal.Reset();
+                    view->ClearSurfaces(); view->lastPaint = {}; view->reveal.Reset();
                 }
                 else if (wasHidden) { view->browser->GetHost()->WasHidden(false); view->Reveal(); }
                 MarkDirty(); ReconcileFocus();
@@ -781,8 +775,7 @@ namespace osfui::cefhost
     }
     double View::Scale() const { return static_cast<double>(owner.viewportHeight) / logicalHeight; }
     bool View::Trusted(const CefString& url) const
-    { return !remoteContent && browser::IsTrustedViewDocumentUri(url.ToWString(), browser::kViewHost,
-        ToWide(OSFUI::Ids::ModOf(id)), ToWide(ViewName(id))); }
+    { return !remoteContent && IsTrustedDocument(url, id); }
     bool View::AllowedDocument(const CefString& url, bool child) const
     { return browser::IsAllowedContentDocument(remoteContent, url.ToWString(),
         ToWide(OSFUI::Ids::ModOf(id)), ToWide(ViewName(id)), child); }
@@ -850,11 +843,9 @@ namespace osfui::cefhost
     {
         if (!browser) return;
         auto host = browser->GetHost();
-        constexpr cef_mouse_button_type_t buttons[]{ MBT_LEFT, MBT_RIGHT, MBT_MIDDLE };
-        constexpr UINT flags[]{ EVENTFLAG_LEFT_MOUSE_BUTTON, EVENTFLAG_RIGHT_MOUSE_BUTTON, EVENTFLAG_MIDDLE_MOUSE_BUTTON };
-        for (int i = 0; i < 3; ++i) if (mouseButtons & flags[i]) {
-            mouseButtons &= ~flags[i]; mouse.modifiers = mouseButtons;
-            host->SendMouseClickEvent(mouse, buttons[i], true, 1);
+        for (int i = 0; i < 3; ++i) if (mouseButtons & kMouseButtonFlags[i]) {
+            mouseButtons &= ~kMouseButtonFlags[i]; mouse.modifiers = mouseButtons;
+            host->SendMouseClickEvent(mouse, kMouseButtons[i], true, 1);
         }
         for (const auto key : keys) {
             CefKeyEvent event; event.type = KEYEVENT_KEYUP; event.windows_key_code = static_cast<int>(key);
@@ -862,6 +853,15 @@ namespace osfui::cefhost
         }
         keys.clear(); clickCount = 0; clickButton = -1;
         host->ImeCancelComposition(); host->SendCaptureLostEvent();
+    }
+    void View::ClearSurfaces() { surface.Clear(); popup.Clear(); popupShown = false; }
+    // Forget the current document's input, load, bridge and reveal state. Painted
+    // pixels survive a commit or failure in place; a new navigation or lost renderer drops them.
+    void View::ResetDocument(bool clearSurfaces)
+    {
+        ReleaseInput(); loaded = webMessagesReady = false; reveal.Reset(); popupShown = false;
+        if (clearSurfaces) ClearSurfaces();
+        owner.MarkDirty();
     }
     void View::Reveal()
     {
@@ -871,24 +871,32 @@ namespace osfui::cefhost
             // Untrusted pages get no native reveal binding. Wait for a new
             // completed paint after this browser-owned invalidation instead.
             reveal.Sentinel();
-            browser->GetHost()->Invalidate(PET_VIEW);
-            const auto token = reveal.Token();
-            owner.Post([view = CefRefPtr<View>(this), token] {
-                if (view->browser && !view->closing && !view->hidden && view->loaded &&
-                    view->reveal.NeedsRefresh(token)) view->browser->GetHost()->Invalidate(PET_VIEW);
-            }, 34);
+            InvalidateForReveal();
             return;
         }
         browser->GetMainFrame()->ExecuteJavaScript(
             "requestAnimationFrame(()=>requestAnimationFrame(()=>window.__osfCefReveal?.('" + std::to_string(reveal.Token()) + "')))",
             browser->GetMainFrame()->GetURL(), 0);
     }
+    void View::InvalidateForReveal()
+    {
+        browser->GetHost()->Invalidate(PET_VIEW);
+        // A refresh immediately after the show paint can produce no further
+        // callback. A static page has no later paint to open the reveal gate.
+        // Retry once after two 60 Hz periods, without accepting pre-reveal
+        // pixels or polling an idle document.
+        const auto token = reveal.Token();
+        owner.Post([view = CefRefPtr<View>(this), token] {
+            if (view->browser && !view->closing && !view->hidden && view->loaded &&
+                view->reveal.NeedsRefresh(token)) view->browser->GetHost()->Invalidate(PET_VIEW);
+        }, 34);
+    }
     void View::Deliver(std::string payload)
     {
         if (remoteContent) return;
 
         if (!webMessagesReady || !browser) {
-            if (!pendingWeb.Push(std::move(payload)) && !std::exchange(pendingOverflowWarned, true))
+            if (pendingWeb.Push(std::move(payload)) == browser::PendingMessages::PushResult::FirstDrop)
                 owner.Log("view '" + id + "': pending web messages exceeded the 64-message/8-MiB cap; dropping oldest");
             return;
         }
@@ -899,7 +907,7 @@ namespace osfui::cefhost
     void View::EnableWebMessages()
     {
         if (std::exchange(webMessagesReady, true)) return;
-        auto messages = pendingWeb.Take(); pendingOverflowWarned = false;
+        auto messages = pendingWeb.Take();
         for (auto& message : messages) Deliver(std::move(message));
     }
     bool View::CurrentMainFrame(CefRefPtr<CefFrame> frame) const
@@ -911,7 +919,7 @@ namespace osfui::cefhost
     {
         if (!CurrentMainFrame(frame)) return;
         loadState.Start(frame->GetIdentifier().ToString());
-        ReleaseInput(); loaded = webMessagesReady = false; reveal.Reset(); popupShown = false; owner.MarkDirty(); PublishBrowserState();
+        ResetDocument(false); PublishBrowserState();
     }
     void View::OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status)
     {
@@ -939,9 +947,8 @@ namespace osfui::cefhost
         if (owner.init.devMode) owner.Log("CEF navigation error: " + std::to_string(code) +
             "; loading=" + std::to_string(browser && browser->IsLoading()) + "; text=" + text.ToString());
         loadState.Fail(frame->GetIdentifier().ToString());
-        ReleaseInput(); loaded = webMessagesReady = false; reveal.Reset();
+        ResetDocument(false);
         PublishBrowserState();
-        owner.MarkDirty();
         owner.Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = true, .url = url.ToString(),
             .description = DescribeLoadError(code, text.ToString()), .code = code }));
     }
@@ -1043,7 +1050,7 @@ namespace osfui::cefhost
     }
     void View::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus status, int code, const CefString& text)
     {
-        ReleaseInput(); loaded = webMessagesReady = false; reveal.Reset(); surface.Clear(); popup.Clear(); owner.MarkDirty();
+        ResetDocument(true);
         owner.Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = true,
             .description = "CEF renderer terminated (status " + std::to_string(status) + "): " + text.ToString(), .code = code }));
     }
@@ -1052,34 +1059,21 @@ namespace osfui::cefhost
     {
         if (source != PID_RENDERER || !CurrentMainFrame(frame) || !Trusted(frame->GetURL())) return false;
         const auto payload = message->GetArgumentList()->GetString(0).ToString();
-        if (payload.size() > browser::kMaxPageMessageBytes) {
-            if (!std::exchange(pageSizeWarned, true)) owner.Log("view '" + id + "': dropped page message over the 64 KiB limit");
-            return true;
-        }
+        const auto admitted = [this](browser::PageMessageGate::Admission admission) {
+            if (!admission.warning.empty()) owner.Log("view '" + id + "': " + std::string(admission.warning));
+            return admission.accepted;
+        };
+        if (!admitted(pageGate.AdmitSize(payload.size()))) return true;
         if (message->GetName() == "osfui.post") {
-            const auto now = GetTickCount64();
-            if (now - pageWindow >= 1000) { pageWindow = now; pageMessages = 0; }
-            if (++pageMessages > browser::kMaxPageMessagesPerSecond) {
-                if (!std::exchange(pageRateWarned, true)) owner.Log("view '" + id + "': page-message rate exceeded 128/s; excess messages are dropped");
-                return true;
-            }
+            // Reveal replies stay outside the rate window: CEF has no reveal
+            // timeout, so a chatty page must not starve its own reveal sentinel.
+            if (!admitted(pageGate.AdmitRate(GetTickCount64()))) return true;
             // A trusted document can greet and receive its replay before OnLoadEnd.
             if (!webMessagesReady && msg::IsPageGreeting(payload)) EnableWebMessages();
             owner.Send(msg::ToJson(msg::WebMessage{ .view = id, .json = payload }));
         } else if (message->GetName() == "osfui.reveal") {
-            if (!hidden && loaded && payload == std::to_string(reveal.Token()) && reveal.Sentinel()) {
-                browser->GetHost()->Invalidate(PET_VIEW);
-                // A refresh immediately after the show paint can produce no
-                // further callback. A static page has no later paint to open the
-                // reveal gate. Retry once after two 60 Hz periods, without
-                // accepting pre-reveal pixels or polling an idle document.
-                const auto token = reveal.Token();
-                owner.Post([view = CefRefPtr<View>(this), token] {
-                    if (view->browser && !view->closing && !view->hidden && view->loaded &&
-                        view->reveal.NeedsRefresh(token))
-                        view->browser->GetHost()->Invalidate(PET_VIEW);
-                }, 34);
-            }
+            if (!hidden && loaded && payload == std::to_string(reveal.Token()) && reveal.Sentinel())
+                InvalidateForReveal();
         } else if (message->GetName() == "osfui.bridge-error") owner.Fatal("cef-bridge", E_FAIL, payload);
         else return false;
         return true;

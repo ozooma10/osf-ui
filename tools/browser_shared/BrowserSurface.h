@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace osfui::browser
 {
@@ -72,6 +73,32 @@ namespace osfui::browser
         return panel == BrowserPanel::Chrome ? PanelRect{0, 0, width, chrome} :
             PanelRect{0, chrome, width, height - chrome};
     }
+    // A view's rectangle in the viewport: the whole viewport outside the browser
+    // surface, else the chrome band or the content area below it.
+    template <class Layout>
+    PanelRect BrowserViewBounds(unsigned width, unsigned height, const std::optional<Layout>& layout, std::string_view view)
+    {
+        if (!layout) return {0, 0, static_cast<int>(width), static_cast<int>(height)};
+        return BrowserPanelRect(width, height, layout->chromeHeight, layout->fullscreen, layout->landing,
+            view == layout->chrome ? BrowserPanel::Chrome : BrowserPanel::Content);
+    }
+    // nullopt = the view does not exist; otherwise whether it hosts remote content.
+    // The chrome must be OSF UI's trusted toolbar; content, when named, the remote browser view.
+    inline bool IsValidBrowserPair(std::string_view chrome, std::optional<bool> chromeRemote,
+        std::string_view content, std::optional<bool> contentRemote)
+    {
+        return chrome == kBrowserView && chromeRemote == false &&
+            (content.empty() || (content == kBrowserContent && contentRemote == true));
+    }
+    // F6 or Ctrl+L moves focus to the address bar. Modifier bit 2 is Ctrl.
+    constexpr bool IsBrowserFocusShortcut(unsigned vk, unsigned modifiers)
+    {
+        constexpr unsigned kF6 = 0x75; // VK_F6
+        return vk == kF6 || (vk == 'L' && (modifiers & 2));
+    }
+    inline constexpr std::string_view kBrowserFocusAddressEvent =
+        R"({"kind":"event","name":"browser.focusAddress","payload":{}})";
+
     class BrowserPointerRouter
     {
     public:

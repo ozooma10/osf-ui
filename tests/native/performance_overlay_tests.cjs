@@ -32,8 +32,9 @@ function fixture(backend = 'cef', { child = false, longTasks = true } = {}) {
     console: { info: line => logs.push(line) }, performance: { now: () => now }, PerformanceObserver: Observer,
     requestAnimationFrame: fn => { frames.set(++next, fn); return next; },
     cancelAnimationFrame: id => frames.delete(id) });
-  vm.runInContext(fs.readFileSync(backend === 'cef' ? 'tools/cef_host/bridge.js' :
-    'tools/webview2_host/scripts/bridge-shim.js', 'utf8'), context);
+  vm.runInContext(fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8') +
+    fs.readFileSync(backend === 'cef' ? 'tools/cef_host/bridge.js' :
+      'tools/webview2_host/scripts/bridge-shim.js', 'utf8'), context);
   if (backend === 'cef') receive = message => window.__osfCefReceive(JSON.stringify(message));
   vm.runInContext(script, context);
   return { api: window.osfui.performance, frames, document, listeners, logs, panels, context, posted,
