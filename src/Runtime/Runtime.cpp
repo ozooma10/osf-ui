@@ -11,6 +11,7 @@
 #include "Core/Paths.h"
 #include "Render/BrowserHostClient.h"
 #include "Render/SharedFrameConsumer.h"
+#include "BrowserRetryableFailure.h"
 #include "Composite/EngineD3D12.h"
 #include "Composite/D3D12Prologue.h"
 
@@ -675,7 +676,7 @@ namespace OSFUI
 	void Runtime::OnRendererFailure(const BrowserHostClient::FailureEvent& a_event)
 	{
 		FailPendingOpen("The interface renderer failed.");
-		const bool retryable = m_renderer && BrowserHostRecovery::IsRetryable(a_event.stage, a_event.errorCode);
+		const bool retryable = m_renderer && osfui::browser::IsRetryableFailure(a_event.stage, a_event.errorCode);
 		if (!m_browserHostRecovery.OnFailure(m_nowSeconds, retryable)) {
 			return;
 		}

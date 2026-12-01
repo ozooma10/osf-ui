@@ -7,7 +7,7 @@
 
 #include "Core/Ids.h"
 #include "Core/Json.h"
-#include "Render/BrowserHostRecovery.h"
+#include "BrowserRetryableFailure.h"
 #include "BrowserBoundedQueue.h"
 #include "BrowserLocalUri.h"
 #include "BrowserContentPolicy.h"
@@ -1260,7 +1260,7 @@ namespace osfui::webview2
 				} catch (const winrt::hresult_error& a_error) {
 					// Preserve 2.0's tolerance of an isolated callback error. Device loss
 					// needs immediate recovery; persistent unknown failures still surface.
-					if (!OSFUI::BrowserHostRecovery::IsRetryable("capture-frame", static_cast<std::uint32_t>(a_error.code().value)) &&
+					if (!osfui::browser::IsRetryableFailure("capture-frame", static_cast<std::uint32_t>(a_error.code().value)) &&
 						++captureCallbackFailures < 3) {
 						log.Warn(std::format("dropping capture frame after callback error ({}/3): {}", captureCallbackFailures, ToUtf8(a_error.message())));
 						return;

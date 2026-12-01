@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstdint>
-#include <string_view>
 
 namespace OSFUI
 {
@@ -22,24 +21,7 @@ namespace OSFUI
 		static constexpr std::uint32_t kMaxAttempts = 3;
 		static constexpr double        kResponseTimeoutSeconds = 30.0;
 
-		// Retry only known temporary helper failures. Raw HRESULTs avoid a COM dependency in tests.
-		[[nodiscard]] static constexpr bool IsRetryable(std::string_view a_stage, std::uint32_t a_code)
-		{
-			if (a_stage == "host-connection") return true;
-			if (a_stage != "capture-ring" && a_stage != "capture-frame" &&
-				a_stage != "capture-signal" && a_stage != "capture-recreate" &&
-				a_stage != "capture-resize" && a_stage != "capture-setup" &&
-				a_stage != "cef-graphics" && a_stage != "graphics-init") return false;
-			switch (a_code) {
-			case 0x8007000Eu: // E_OUTOFMEMORY
-			case 0x887A0005u: // DXGI_ERROR_DEVICE_REMOVED (helper device only)
-			case 0x887A0007u: // DXGI_ERROR_DEVICE_RESET
-			case 0x887A0020u: // DXGI_ERROR_DRIVER_INTERNAL_ERROR
-				return true;
-			default:
-				return false;
-			}
-		}
+		// Retryability is classified by osfui::browser::IsRetryableFailure (BrowserRetryableFailure.h).
 
 		void Reset()
 		{

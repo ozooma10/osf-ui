@@ -1,10 +1,12 @@
 
 #include "Render/BrowserHostRecovery.h"
+#include "BrowserRetryableFailure.h"
 
 #include "check.h"
 #include <iostream>
 
 using OSFUI::BrowserHostRecovery;
+using osfui::browser::IsRetryableFailure;
 
 int main()
 {
@@ -12,46 +14,46 @@ int main()
 	using namespace std::literals;
 
 	// Retry only explicit graphics failures that replacing either helper can repair.
-	CHECK(BrowserHostRecovery::IsRetryable("host-connection", 0));
+	CHECK(IsRetryableFailure("host-connection", 0));
 	for (const auto stage : { "capture-ring"sv, "capture-frame"sv, "capture-signal"sv,
 		"capture-recreate"sv, "capture-resize"sv, "capture-setup"sv,
 		"cef-graphics"sv, "graphics-init"sv }) {
 		for (const auto code : { 0x8007000Eu, 0x887A0005u, 0x887A0007u, 0x887A0020u }) {
-			CHECK(BrowserHostRecovery::IsRetryable(stage, code));
+			CHECK(IsRetryableFailure(stage, code));
 		}
 		for (const auto code : { 0u, 0x80004005u, 0x80070005u, 0x80070057u, 0x80004002u }) {
-			CHECK(!BrowserHostRecovery::IsRetryable(stage, code));
+			CHECK(!IsRetryableFailure(stage, code));
 		}
 	}
 	for (const auto stage : { "environment"sv, "composition-controller"sv, "browser-security"sv,
 		"game-device"sv, "host-handshake"sv, "cef-bridge"sv, "unknown"sv }) {
-		CHECK(!BrowserHostRecovery::IsRetryable(stage, 0x887A0005u));
+		CHECK(!IsRetryableFailure(stage, 0x887A0005u));
 	}
 
 	// Repeated capture faults and their disconnect notifications share one budget.
 	BrowserHostRecovery capture;
-	CHECK(capture.OnFailure(0.0, BrowserHostRecovery::IsRetryable("capture-frame", 0x887A0005u)));
+	CHECK(capture.OnFailure(0.0, IsRetryableFailure("capture-frame", 0x887A0005u)));
 	for (unsigned attempt = 1; attempt <= BrowserHostRecovery::kMaxAttempts; ++attempt) {
-		CHECK(!capture.OnFailure(attempt * 100.0, BrowserHostRecovery::IsRetryable("host-connection", 0)));
+		CHECK(!capture.OnFailure(attempt * 100.0, IsRetryableFailure("host-connection", 0)));
 		CHECK(capture.BeginDueAttempt(attempt * 100.0));
 		CHECK(capture.Attempts() == attempt);
 		capture.OnResponse(attempt * 100.0 + 1.0);
-		CHECK(capture.OnFailure(attempt * 100.0 + 2.0, BrowserHostRecovery::IsRetryable("capture-ring", 0x8007000Eu)));
+		CHECK(capture.OnFailure(attempt * 100.0 + 2.0, IsRetryableFailure("capture-ring", 0x8007000Eu)));
 	}
 	CHECK(capture.PhaseValue() == Phase::Exhausted);
 	CHECK(!capture.IsAvailable());
 
 	// A pipe-writer failure may arrive before the helper's permanent error.
 	BrowserHostRecovery permanent;
-	CHECK(permanent.OnFailure(0.0, BrowserHostRecovery::IsRetryable("host-connection", 0)));
-	CHECK(permanent.OnFailure(0.1, BrowserHostRecovery::IsRetryable("browser-security", 0x80070005u)));
+	CHECK(permanent.OnFailure(0.0, IsRetryableFailure("host-connection", 0)));
+	CHECK(permanent.OnFailure(0.1, IsRetryableFailure("browser-security", 0x80070005u)));
 	CHECK(permanent.PhaseValue() == Phase::Disabled);
 	CHECK(!permanent.OnFailure(0.2, true));
 	CHECK(!permanent.BeginDueAttempt(10.0));
 	CHECK(capture.RequestManualRetry(400.0));
 	CHECK(capture.BeginDueAttempt(400.0));
 	// The game device can fail while a restart is waiting; the attempt must stop.
-	CHECK(capture.OnFailure(400.0, BrowserHostRecovery::IsRetryable("game-device", 0x887A0005u)));
+	CHECK(capture.OnFailure(400.0, IsRetryableFailure("game-device", 0x887A0005u)));
 	CHECK(capture.PhaseValue() == Phase::Disabled);
 	CHECK(!capture.RequestManualRetry(401.0));
 	capture.OnResponse(402.0);

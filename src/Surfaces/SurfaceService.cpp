@@ -2,6 +2,7 @@
 #include "API/BridgeApi.h"
 #include "Core/Paths.h"
 #include "Core/Ids.h"
+#include "BrowserRetryableFailure.h"
 
 namespace OSFUI
 {
@@ -109,7 +110,7 @@ namespace OSFUI
         entry->host->SetFailureHandler([this, weak=std::weak_ptr(entry)](const BrowserHostClient::FailureEvent& event) {
             if (const auto e=weak.lock()) {
                 SetLoadStatus(*e, LoadStatus::Failed);
-                if (BrowserHostRecovery::IsRetryable(event.stage, event.errorCode)) (void)e->recovery.OnFailure(Now(), true);
+                if (osfui::browser::IsRetryableFailure(event.stage, event.errorCode)) (void)e->recovery.OnFailure(Now(), true);
                 else (void)e->recovery.OnFailure(Now(), false);
                 if (InputView() == e->manifest.id) CancelInteraction();
                 REX::ERROR("Surface '{}' failed at {}: {}", e->manifest.id, event.stage, event.description);
