@@ -49,7 +49,7 @@ namespace OSFUI
 		}
 
 		API::BridgeApi::Get().SetViewCatalog(discoveredViewIds);
-		SurfaceService::Get().Configure(m_views.All());
+		m_surfaces.Configure(m_views.All());
 	}
 
 	bool Runtime::InitializeRenderer()
@@ -102,7 +102,7 @@ namespace OSFUI
 	{
 		if (m_bridge) return;
 		auto bridge = std::make_unique<MessageBridge>([this](std::string_view a_viewId, std::string_view a_json) {
-			if (SurfaceService::Get().Send(a_viewId, a_json)) return;
+			if (m_surfaces.Send(a_viewId, a_json)) return;
 			if (m_renderer) {
 				m_renderer->SendMessageToWeb(a_viewId, a_json);
 			}
@@ -169,9 +169,9 @@ namespace OSFUI
 			m_osfSettings.ReportFailure("startup.renderer", "webview.renderer-init", "OSF UI browser renderer failed to initialize; check the installed edition and its complete browser payload");
 			return false;
 		}
-		SurfaceService::Get().Initialize(*m_bridge, m_developerMode, [this] { return m_osfSettings.Language(); },
+		m_surfaces.Initialize(*m_bridge, m_developerMode, [this] { return m_osfSettings.Language(); },
 			[this](std::string_view view) { m_viewInputGrants.ResetPage(view); });
-		SurfaceService::Get().SetCursorHandler([](std::uint32_t a_id) { HardwareCursor::SetSystemCursorId(a_id); });
+		m_surfaces.SetCursorHandler([](std::uint32_t a_id) { HardwareCursor::SetSystemCursorId(a_id); });
 		WireRendererLifecycleCallbacks();
 		InitializeCompositor();
 		m_renderer->SetWebMessageHandler([this](std::string_view a_viewId, std::string_view a_json) {
@@ -183,7 +183,7 @@ namespace OSFUI
 		if (m_developerMode && !m_devViewReload) {
 			m_devViewReload = std::make_unique<DevViewReloadWorker>(Paths::ViewsDir(), [this](std::string_view a_mod) {
 				const bool overlay = m_renderer && m_renderer->RefreshModFiles(a_mod);
-				const bool surfaces = SurfaceService::Get().RefreshModFiles(a_mod);
+				const bool surfaces = m_surfaces.RefreshModFiles(a_mod);
 				return overlay && surfaces;
 			});
 			UpdateDevViewReloadMods();
@@ -374,7 +374,7 @@ namespace OSFUI
 			return true;
 		}
 		// HUD updates and refused opens leave the surface's input owner intact.
-		SurfaceService::Get().FinishInteraction("overlay-opened");
+		m_surfaces.FinishInteraction("overlay-opened");
 		FailPendingOpen("Another interface was opened.");
 		m_viewOpens.QueueMenu(a_id, m_nowSeconds + 30.0, a_requestId);
 		REX::INFO("Runtime: menu open requested view='{}' request={}", a_id, a_requestId);
@@ -507,7 +507,7 @@ namespace OSFUI
 
 		// Block OSF hotkeys before publishing browser visibility or input capture.
 		ReconcileInputSuppression();
-		m_inputCapture.PublishCapture(m_presentation.DesiredCapture() || static_cast<bool>(SurfaceService::Get().InputRenderer()));
+		m_inputCapture.PublishCapture(m_presentation.DesiredCapture() || static_cast<bool>(m_surfaces.InputRenderer()));
 		if (!m_presentation.TakeChanged()) {
 			ReconcileFrameState();
 			return;
@@ -545,7 +545,7 @@ namespace OSFUI
 
 		const bool desiredCapture = m_presentation.DesiredCapture();
 		m_relativePointer.ReconcileOwner(desiredCapture && active ? *active : std::string_view{});
-		m_inputCapture.PublishCapture(desiredCapture || static_cast<bool>(SurfaceService::Get().InputRenderer()));
+		m_inputCapture.PublishCapture(desiredCapture || static_cast<bool>(m_surfaces.InputRenderer()));
 
 		const bool visible = m_presentation.DesiredVisible();
 		const bool wasVisible = m_visible.exchange(visible);
@@ -773,4 +773,12 @@ namespace OSFUI
 		OnRendererFailure({ .stage = "host-connection", .description = "overlay reveal timed out" });
 	}
 
+}
+
+extern "C" __declspec(dllexport) void* OSFUI_RequestSurfaces(std::uint32_t version, std::uint32_t* actual) noexcept
+{
+	if (actual) *actual = 0;
+	if (!OSFUI::API::Supports(OSFUI::API::Surfaces::kVersion, version)) return nullptr;
+	if (actual) *actual = OSFUI::API::Surfaces::kVersion;
+	return static_cast<OSFUI::API::Surfaces::IService*>(&OSFUI::Runtime::Get().Surfaces());
 }

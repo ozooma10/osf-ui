@@ -59,6 +59,9 @@ namespace OSFUI
 		// Transport threads enqueue; the runtime tick applies.
 		void EnqueueRelativePointerCapture(std::string a_viewId, bool a_active);
 
+		// World surfaces (OSFUI_RequestSurfaces); see SurfaceService for thread rules.
+		SurfaceService& Surfaces() { return m_surfaces; }
+
 		// Window-message thread.
 		bool OnGameWindowKeyboard(const osfui::browser::msg::Keyboard& a_key);
 		void OnGameWindowText(const osfui::browser::msg::TextInput& a_text);
@@ -152,6 +155,7 @@ namespace OSFUI
 
 		ViewManager m_views;
 		std::shared_ptr<BrowserHostClient> m_renderer;
+		SurfaceService m_surfaces;
 		std::unique_ptr<D3D12Compositor> m_compositor;
 		std::unique_ptr<MessageBridge> m_bridge;
 		OSFSettingsClient m_osfSettings;

@@ -108,7 +108,7 @@ namespace OSFUI
 	{
 		std::unordered_set<std::string> targets;
 		for (const auto& manifest : m_views.All()) {
-			if (!m_presentation.IsInstantiated(manifest.id) && !SurfaceService::Get().IsInstantiated(manifest.id)) {
+			if (!m_presentation.IsInstantiated(manifest.id) && !m_surfaces.IsInstantiated(manifest.id)) {
 				continue;
 			}
 			if (Ids::EqualsCaseInsensitiveAscii(Ids::ModOf(manifest.id), a_mod)) {
@@ -143,7 +143,7 @@ namespace OSFUI
 			m_bridge->PublishJsonState(a_view, "osfui", "views", m_lastViewsData);
 		};
 		if (!a_viewId.empty()) {
-			if (SurfaceService::Get().CatalogChanged()) {
+			if (m_surfaces.CatalogChanged()) {
 				// A load notification can precede hello in the same drain. Keep the last
 				// broadcast snapshot intact so existing subscribers also get this change.
 				m_bridge->PublishJsonState(std::string(a_viewId), "osfui", "views", Json::Dump(BuildViewsData()));
@@ -153,7 +153,7 @@ namespace OSFUI
 			return;
 		}
 		for (const auto& manifest : m_views.All()) {
-			if (m_presentation.IsInstantiated(manifest.id) || SurfaceService::Get().IsInstantiated(manifest.id)) {
+			if (m_presentation.IsInstantiated(manifest.id) || m_surfaces.IsInstantiated(manifest.id)) {
 				deliver(manifest.id);
 			}
 		}

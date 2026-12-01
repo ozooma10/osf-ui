@@ -7,7 +7,6 @@
 namespace OSFUI
 {
     namespace { double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); } }
-    SurfaceService& SurfaceService::Get() { static auto* instance = new SurfaceService; return *instance; }
     void SurfaceService::Configure(const std::vector<ViewManifest>& views)
     {
         std::scoped_lock lock(m_mutex);
@@ -311,17 +310,4 @@ namespace OSFUI
         m_bridge->Emit(e->manifest.id,"ui.interaction",nlohmann::json{{"active",true}});
         m_interaction->callback(m_interaction->token,API::Surfaces::Phase::Started,"requested",m_interaction->context);
     }
-}
-
-#if defined(_WIN32)
-#define OSFUI_SURFACE_EXPORT __declspec(dllexport)
-#else
-#define OSFUI_SURFACE_EXPORT
-#endif
-extern "C" OSFUI_SURFACE_EXPORT void* OSFUI_RequestSurfaces(std::uint32_t version, std::uint32_t* actual) noexcept
-{
-    if (actual) *actual=0;
-    if (!OSFUI::API::Supports(OSFUI::API::Surfaces::kVersion,version)) return nullptr;
-    if (actual) *actual=OSFUI::API::Surfaces::kVersion;
-    return static_cast<OSFUI::API::Surfaces::IService*>(&OSFUI::SurfaceService::Get());
 }

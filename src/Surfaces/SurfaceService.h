@@ -12,7 +12,6 @@ namespace OSFUI
     class SurfaceService final : public API::Surfaces::IService
     {
     public:
-        static SurfaceService& Get();
         void Configure(const std::vector<ViewManifest>&);
         void Initialize(MessageBridge&, bool developerMode, std::function<std::optional<std::string>()> language,
             std::function<void(std::string_view)> resetPage);

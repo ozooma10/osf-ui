@@ -2,7 +2,7 @@
 
 #include "API/PapyrusApi.h"
 #include "Core/Log.h"
-#include "Surfaces/SurfaceService.h"
+#include "Runtime/Runtime.h"
 #include "RE/C/ChargenMenu.h"
 
 namespace OSFUI
@@ -34,7 +34,7 @@ namespace OSFUI
 		RE::BSTEventSource<RE::MenuOpenCloseEvent>*)
 	{
 		const std::string_view name = a_event.menuName;
-		if (a_event.opening && name != "OSFUI_FocusMenu" && name != "HUDMenu") SurfaceService::Get().CancelInteraction();
+		if (a_event.opening && name != "OSFUI_FocusMenu" && name != "HUDMenu") Runtime::Get().Surfaces().CancelInteraction();
 		if (name == "Console") {
 			REX::INFO("MenuEventSink: console {}", a_event.opening ? "opened" : "closed");
 		}

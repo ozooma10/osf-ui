@@ -147,8 +147,8 @@ namespace OSFUI
 	void Runtime::DriveDevTools()
 	{
 		if (m_performanceRequested.exchange(false)) {
-			auto renderer = SurfaceService::Get().InputRenderer();
-			auto view = renderer ? SurfaceService::Get().InputView() : m_presentation.ActiveMenu();
+			auto renderer = m_surfaces.InputRenderer();
+			auto view = renderer ? m_surfaces.InputView() : m_presentation.ActiveMenu();
 			if (!renderer) renderer = m_renderer;
 			if (renderer && view) renderer->SendMessageToWeb(*view,
 				R"({"kind":"event","name":"osfui.debug.performance","payload":{}})");
@@ -156,8 +156,8 @@ namespace OSFUI
 		if (!m_devToolsRequested.exchange(false) || !m_renderer) {
 			return;
 		}
-		if (auto surface = SurfaceService::Get().InputRenderer()) {
-			if (const auto view = SurfaceService::Get().InputView()) surface->OpenDevTools(*view);
+		if (auto surface = m_surfaces.InputRenderer()) {
+			if (const auto view = m_surfaces.InputView()) surface->OpenDevTools(*view);
 			return;
 		}
 		const auto active = m_presentation.ActiveMenu();
@@ -175,7 +175,7 @@ namespace OSFUI
 
 		std::vector<std::string> mods;
 		for (const auto& manifest : m_views.All()) {
-			if (m_presentation.IsInstantiated(manifest.id) || SurfaceService::Get().IsInstantiated(manifest.id)) {
+			if (m_presentation.IsInstantiated(manifest.id) || m_surfaces.IsInstantiated(manifest.id)) {
 				mods.emplace_back(Ids::ModOf(manifest.id));
 			}
 		}
@@ -188,7 +188,7 @@ namespace OSFUI
 
 		bool anyReloaded = false;
 		for (const auto& mod : m_devViewReload->DrainCompleted()) {
-			anyReloaded = SurfaceService::Get().ReloadMod(mod) || anyReloaded;
+			anyReloaded = m_surfaces.ReloadMod(mod) || anyReloaded;
 			for (const auto& manifest : m_views.All()) {
 				if (!m_presentation.IsInstantiated(manifest.id) || Ids::ModOf(manifest.id) != mod) continue;
 				NavigateView(manifest);
@@ -225,7 +225,7 @@ namespace OSFUI
 				{ "interactive", m.kind == ViewKind::Menu },
 				{ "open", m_presentation.IsOpen(m.id) },
 				{ "focused", active.has_value() && *active == m.id },
-				{ "loadState", m.kind == ViewKind::Surface ? SurfaceService::Get().LoadState(m.id) : loadState },
+				{ "loadState", m.kind == ViewKind::Surface ? m_surfaces.LoadState(m.id) : loadState },
 				{ "openOnStart", m.openOnStart },
 				{ "debugOnly", m.debugOnly },
 			});

@@ -15,7 +15,7 @@ namespace OSFUI
 
 	bool Runtime::IsInputCaptured() const
 	{
-		return m_inputCapture.CaptureRequested() && (m_visible.load() || SurfaceService::Get().InputRenderer());
+		return m_inputCapture.CaptureRequested() && (m_visible.load() || m_surfaces.InputRenderer());
 	}
 
 	bool Runtime::OnGameWindowKeyboard(const osfui::browser::msg::Keyboard& a_key)
@@ -30,7 +30,7 @@ namespace OSFUI
 		}
 		if (IsInputCaptured() && a_key.vk == kVkEscape) {
 			if (a_key.down && !a_key.repeat) {
-                if (SurfaceService::Get().InputRenderer()) SurfaceService::Get().RequestBack();
+                if (m_surfaces.InputRenderer()) m_surfaces.RequestBack();
                 else EnqueuePresentationRequest(ViewPresentationRequest::Back);
             }
 			return true;
@@ -49,8 +49,8 @@ namespace OSFUI
 	void Runtime::OnGameWindowActivation(bool a_active)
 	{
 		if (m_renderer) m_renderer->SetWindowActive(a_active);
-		if (auto renderer=SurfaceService::Get().InputRenderer()) renderer->SetWindowActive(a_active);
-		if (!a_active) { m_relativePointer.RequestCancel(); SurfaceService::Get().CancelInteraction(); }
+		if (auto renderer=m_surfaces.InputRenderer()) renderer->SetWindowActive(a_active);
+		if (!a_active) { m_relativePointer.RequestCancel(); m_surfaces.CancelInteraction(); }
 	}
 
 	void Runtime::OnGameWindowRecreated()
@@ -61,11 +61,11 @@ namespace OSFUI
 	void Runtime::OnGameWindowMouseAbsolute(int a_clientX, int a_clientY, int a_clientW, int a_clientH)
 	{
 		if (!IsInputCaptured()) return;
-		if (SurfaceService::Get().FullscreenActive()) {
+		if (m_surfaces.FullscreenActive()) {
 			m_surfacePointer.UpdateAbsolute(a_clientX, a_clientY, a_clientW, a_clientH);
 			return;
 		}
-		if (SurfaceService::Get().InputRenderer() || !m_renderer) return;
+		if (m_surfaces.InputRenderer() || !m_renderer) return;
 		m_pointerInput.UpdateAbsolute(a_clientX, a_clientY, a_clientW, a_clientH);
 	}
 
@@ -77,16 +77,16 @@ namespace OSFUI
 	void Runtime::OnGameWindowMouseButton(int a_button, bool a_down)
 	{
 		if (!IsInputCaptured()) return;
-		if (SurfaceService::Get().FullscreenActive()) {
+		if (m_surfaces.FullscreenActive()) {
 			// Letterbox bars swallow presses; releases always reach the page.
-			auto surface = SurfaceService::Get().InputRenderer();
+			auto surface = m_surfaces.InputRenderer();
 			if (surface && (!a_down || m_surfacePointer.CanSendPointer())) {
 				const auto cursor = m_surfacePointer.CursorPosition();
 				surface->InjectMouseButton(cursor.x, cursor.y, a_button, a_down);
 			}
 			return;
 		}
-		if (SurfaceService::Get().InputRenderer() || !m_renderer) return;
+		if (m_surfaces.InputRenderer() || !m_renderer) return;
 		// Always forward releases, including while geometry is suspended.
 		if (!a_down || m_pointerInput.CanSendPointer()) {
 			const auto cursor = m_pointerInput.CursorPosition();
@@ -98,15 +98,15 @@ namespace OSFUI
 	void Runtime::OnGameWindowMouseWheel(int a_wheelDelta)
 	{
 		if (!IsInputCaptured()) return;
-		if (SurfaceService::Get().FullscreenActive()) {
-			auto surface = SurfaceService::Get().InputRenderer();
+		if (m_surfaces.FullscreenActive()) {
+			auto surface = m_surfaces.InputRenderer();
 			if (surface && m_surfacePointer.CanSendPointer()) {
 				const auto cursor = m_surfacePointer.CursorPosition();
 				surface->InjectPhysicalMouseWheel(cursor.x, cursor.y, a_wheelDelta);
 			}
 			return;
 		}
-		if (SurfaceService::Get().InputRenderer() || !m_renderer) return;
+		if (m_surfaces.InputRenderer() || !m_renderer) return;
 		if (m_relativePointer.AccumulateWheel(a_wheelDelta)) return;
 		if (!m_pointerInput.CanSendPointer()) return;
 		const auto cursor = m_pointerInput.CursorPosition();
@@ -115,8 +115,8 @@ namespace OSFUI
 
 	void Runtime::ReconcileInputSuppression()
 	{
-		if (m_inputCapture.ReconcileSuppression(m_presentation.DesiredCapture() || static_cast<bool>(SurfaceService::Get().InputRenderer()), m_osfSettings)) return;
-		SurfaceService::Get().FinishInteraction("input-unavailable");
+		if (m_inputCapture.ReconcileSuppression(m_presentation.DesiredCapture() || static_cast<bool>(m_surfaces.InputRenderer()), m_osfSettings)) return;
+		m_surfaces.FinishInteraction("input-unavailable");
 		FailPendingOpen("Input capture is unavailable.");
 		m_presentation.CloseActiveMenu();
 	}
@@ -133,7 +133,7 @@ namespace OSFUI
 			endSession();
 			return;
 		}
-		auto active = SurfaceService::Get().InputView();
+		auto active = m_surfaces.InputView();
 		if (!active) active = m_presentation.ActiveMenu();
 		if (!active) {
 			endSession();
@@ -152,7 +152,7 @@ namespace OSFUI
 			case GamepadSession::Action::kRight:    key = 0x27; break;  // VK_RIGHT
 			case GamepadSession::Action::kActivate: key = 0x0D; break;  // VK_RETURN
 			case GamepadSession::Action::kBack:
-				if (SurfaceService::Get().InputRenderer()) SurfaceService::Get().RequestBack();
+				if (m_surfaces.InputRenderer()) m_surfaces.RequestBack();
                 else EnqueuePresentationRequest(ViewPresentationRequest::Back);
 				return;
 			case GamepadSession::Action::kNone:
@@ -164,8 +164,8 @@ namespace OSFUI
 
 		for (std::size_t i = 0; i < frame.buttonEdgeCount; ++i) {
 			const auto& edge = frame.buttonEdges[i];
-            if (edge.down && SurfaceService::Get().InputRenderer() && edge.idCode == XInputButton::kBack) {
-                SurfaceService::Get().RequestBack();
+            if (edge.down && m_surfaces.InputRenderer() && edge.idCode == XInputButton::kBack) {
+                m_surfaces.RequestBack();
                 continue;
             }
 			if (m_bridge) {
@@ -179,12 +179,12 @@ namespace OSFUI
 		}
 
 		applyAction(frame.navigationAction);
-		if (frame.wheelDelta != 0 && SurfaceService::Get().FullscreenActive()) {
-			if (auto surface = SurfaceService::Get().InputRenderer()) {
+		if (frame.wheelDelta != 0 && m_surfaces.FullscreenActive()) {
+			if (auto surface = m_surfaces.InputRenderer()) {
 				const auto cursor = m_surfacePointer.CursorPosition();
 				surface->InjectMouseWheel(cursor.x, cursor.y, frame.wheelDelta);
 			}
-		} else if (frame.wheelDelta != 0 && !SurfaceService::Get().InputRenderer()) {
+		} else if (frame.wheelDelta != 0 && !m_surfaces.InputRenderer()) {
 			const auto cursor = m_pointerInput.CursorPosition();
 			m_renderer->InjectMouseWheel(cursor.x, cursor.y, frame.wheelDelta);
 		}
@@ -196,12 +196,12 @@ namespace OSFUI
 {
     std::shared_ptr<BrowserHostClient> Runtime::InputRenderer() const
     {
-        auto surface=SurfaceService::Get().InputRenderer(); return surface ? surface : m_renderer;
+        auto surface=m_surfaces.InputRenderer(); return surface ? surface : m_renderer;
     }
     void Runtime::UpdateSurfaceInteraction()
     {
-        if (!SurfaceService::Get().WantsInteraction()) return;
-        const auto before=SurfaceService::Get().InputRenderer();
+        if (!m_surfaces.WantsInteraction()) return;
+        const auto before=m_surfaces.InputRenderer();
         // Neutral input gates admission only. Keep active-session cancellation
         // checks below without rescanning every virtual key each frame.
         bool neutral=false;
@@ -211,10 +211,10 @@ namespace OSFUI
         }
         const bool allowed=m_inputCapture.IntegrationAvailable() && !MenuEventSink::SurfaceBlocked() &&
             !m_presentation.ActiveMenu() && !m_viewOpens.PendingMenu() && OverlayInputHook::IsGameWindowActive();
-        SurfaceService::Get().UpdateInteraction(allowed,neutral,static_cast<bool>(m_compositor),[this]{return m_osfSettings.AcquireInputSuppression();});
-        if (before != SurfaceService::Get().InputRenderer()) {
+        m_surfaces.UpdateInteraction(allowed,neutral,static_cast<bool>(m_compositor),[this]{return m_osfSettings.AcquireInputSuppression();});
+        if (before != m_surfaces.InputRenderer()) {
             (void)m_gamepadSession.End(); m_gamepadSource.Reset(); m_inputCapture.ResetBrowserFocus();
-            if (const auto size=SurfaceService::Get().FullscreenSize()) {
+            if (const auto size=m_surfaces.FullscreenSize()) {
                 const ViewSize surface{size->first,size->second};
                 m_surfacePointer.PublishGeometry(surface,surface);
             }
@@ -223,8 +223,8 @@ namespace OSFUI
     }
     void Runtime::DrainSurfacePointer()
     {
-        if (!SurfaceService::Get().FullscreenActive()) { m_surfacePointer.DiscardMouseMove(); return; }
+        if (!m_surfaces.FullscreenActive()) { m_surfacePointer.DiscardMouseMove(); return; }
         const auto move=m_surfacePointer.TakeMouseMove();
-        if (auto surface=SurfaceService::Get().InputRenderer(); move && surface) surface->InjectMouseMove(move->x,move->y);
+        if (auto surface=m_surfaces.InputRenderer(); move && surface) surface->InjectMouseMove(move->x,move->y);
     }
 }

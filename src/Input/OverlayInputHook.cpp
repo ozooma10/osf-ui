@@ -186,7 +186,7 @@ namespace OSFUI::OverlayInputHook
 
 			// Apply capture changes on the window thread.
 			const bool wantHwCursor = runtime.IsInputCaptured() &&
-				(!SurfaceService::Get().InputRenderer() || SurfaceService::Get().FullscreenActive()) && ::GetForegroundWindow() == a_hwnd;
+				(!runtime.Surfaces().InputRenderer() || runtime.Surfaces().FullscreenActive()) && ::GetForegroundWindow() == a_hwnd;
 			const bool keyboardCaptured = runtime.IsInputCaptured();
 			if (keyboardCaptured != g_keyboardCaptured) {
 				g_keyboardCaptured = keyboardCaptured;

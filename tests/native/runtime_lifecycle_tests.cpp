@@ -469,7 +469,7 @@ void SurfaceLifecycle()
 {
     FixtureFiles::Write("acme/screen", R"({"manifestVersion":1,"kind":"world","texture":"textures/osfui/feeds/test.dds","width":1280,"height":720})");
     PluginLoad(); PostLoad();
-    auto& service = SurfaceService::Get();
+    auto& service = runtime().Surfaces();
     const auto initial = env.rendererInitializations;
     CHECK(!service.IsInstantiated("acme/screen"));
     CHECK(service.Acquire("acme/menu") == 0);
@@ -566,7 +566,7 @@ void SurfaceReloadLifecycle()
     FixtureFiles::Write("acme/screen", R"({"manifestVersion":1,"kind":"world","texture":"textures/osfui/feeds/acme.dds"})");
     env.settings.values["developerMode"] = true;
     PluginLoad(); PostLoad(); DataReady(); LoadHud();
-    auto& service = SurfaceService::Get();
+    auto& service = runtime().Surfaces();
     const auto world = service.Acquire("worldonly/screen"), mixed = service.Acquire("acme/screen");
     runtime().Update();
     QueueLoad("worldonly/screen"); QueueHello("worldonly/screen");
@@ -680,7 +680,7 @@ void SurfaceInputLifecycle()
     FixtureFiles::Write("acme/screen", R"({"manifestVersion":1,"kind":"world"})");
     PluginLoad(); PostLoad(); DataReady(); LoadHud();
     const auto overlayFailure=env.failure;
-    auto& service = SurfaceService::Get();
+    auto& service = runtime().Surfaces();
     const auto catalogStatus = [](std::string_view viewer) -> std::string {
         if (const auto catalog = StateFor(viewer, "views")) {
             for (const auto& item : catalog->at("views"))
@@ -805,7 +805,7 @@ void SurfaceFullscreenLifecycle()
     FixtureFiles::Write("acme/tv", R"({"manifestVersion":1,"kind":"world","width":1280,"height":720,"fullscreen":true})");
     FixtureFiles::Write("acme/screen", R"({"manifestVersion":1,"kind":"world"})");
     PluginLoad(); PostLoad(); DataReady(); LoadHud();
-    auto& service = SurfaceService::Get();
+    auto& service = runtime().Surfaces();
     const auto screen=service.Acquire("acme/screen");
     runtime().Update();
     struct Seen { std::vector<API::Surfaces::Phase> phases; std::string reason; } seen;

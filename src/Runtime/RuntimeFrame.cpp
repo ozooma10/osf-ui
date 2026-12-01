@@ -28,7 +28,7 @@ namespace OSFUI
 		// Save state even before a view exists; replay it when the page connects.
 		if (a_papyrus.sessionReset) {
 			m_retainedState.ClearSessionScoped();
-			SurfaceService::Get().FinishInteraction("game-load");
+			m_surfaces.FinishInteraction("game-load");
 		}
 		for (const auto& state : a_papyrus.states) {
 			m_retainedState.Set(state.mod, state.key, state.value, true);
@@ -74,8 +74,8 @@ namespace OSFUI
 	{
 		// Open/Close only queue UI messages, so one menuArray scan holds for this whole pass.
 		const bool focusMenuInEngine = FocusMenu::IsOpenInEngine();
-		const bool surface = static_cast<bool>(SurfaceService::Get().InputRenderer());
-		const bool fullscreen = SurfaceService::Get().FullscreenActive();
+		const bool surface = static_cast<bool>(m_surfaces.InputRenderer());
+		const bool fullscreen = m_surfaces.FullscreenActive();
 		const bool capture = m_presentation.DesiredCapture() || surface;
 		m_inputCapture.ReconcileFocusMenu(capture, focusMenuInEngine, m_nowSeconds);
 		m_inputCapture.ReconcileBrowserFocus(InputRenderer().get(), m_visible.load() || surface, m_presentation.ActiveMenu().has_value() || surface, focusMenuInEngine);
@@ -83,7 +83,7 @@ namespace OSFUI
 		// A fullscreen surface behaves like a pausing menu.
 		SimPause::Apply(m_presentation.DesiredPause() || fullscreen);
 		FreeCursor::Apply(m_presentation.DesiredCapture() || fullscreen);
-		if (m_compositor) m_compositor->SetFullscreenSource(SurfaceService::Get().FullscreenFrames());
+		if (m_compositor) m_compositor->SetFullscreenSource(m_surfaces.FullscreenFrames());
 	}
 
 	void Runtime::CommitPresentation()
@@ -107,15 +107,15 @@ namespace OSFUI
 		// Install pending native endpoints before incoming pages can call them.
 		API::BridgeApi::Get().PumpRuntimeCallbacks();
 		if (m_renderer) m_renderer->DrainNotifications();
-		SurfaceService::Get().Update(m_dataLoaded);
-		if (SurfaceService::Get().TakeInstancesChanged()) UpdateDevViewReloadMods();
-		if (SurfaceService::Get().TakeCatalogChanged()) BroadcastViewsData();
+		m_surfaces.Update(m_dataLoaded);
+		if (m_surfaces.TakeInstancesChanged()) UpdateDevViewReloadMods();
+		if (m_surfaces.TakeCatalogChanged()) BroadcastViewsData();
 	}
 
 	void Runtime::UpdateBridgeAvailability()
 	{
 		const bool overlayAvailable = m_browserHostRecovery.IsAvailable() && m_presentation.HasInstantiatedViews();
-		API::BridgeApi::Get().SetBridgeAvailability(overlayAvailable || SurfaceService::Get().HasAvailableViews());
+		API::BridgeApi::Get().SetBridgeAvailability(overlayAvailable || m_surfaces.HasAvailableViews());
 	}
 
 	void Runtime::ProcessRendererFrame()
