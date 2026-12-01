@@ -1,5 +1,5 @@
 #include "../../tools/cef_host/LocalAssets.h"
-#include "../../tools/cef_host/PendingMessages.h"
+#include "BrowserPageMessages.h"
 #include "../../tools/cef_host/AssetStream.h"
 #include "../../tools/browser_shared/BrowserLocalUri.h"
 #include "check.h"
@@ -8,21 +8,39 @@
 #include <stdexcept>
 
 using namespace osfui::cefhost;
+using osfui::browser::PageMessageGate;
+using osfui::browser::PendingMessages;
 
 int main()
 {
+    using Push = PendingMessages::PushResult;
     PendingMessages pending;
-    for (int i = 0; i < 64; ++i) CHECK(pending.Push(std::to_string(i)));
-    CHECK(!pending.Push("newest"));
+    for (int i = 0; i < 64; ++i) CHECK(pending.Push(std::to_string(i)) == Push::Retained);
+    CHECK(pending.Push("newest") == Push::FirstDrop);
+    CHECK(pending.Push("newer") == Push::Dropped); // warn once per drain
     auto messages = pending.Take();
-    CHECK(messages.size() == 64 && messages.front() == "1" && messages.back() == "newest");
+    CHECK(messages.size() == 64 && messages.front() == "2" && messages.back() == "newer");
     CHECK(pending.Take().empty());
-    CHECK(pending.Push(std::string(PendingMessages::maxBytes, 'x')));
-    CHECK(!pending.Push("replacement"));
-    CHECK(!pending.Push(std::string(PendingMessages::maxBytes + 1, 'x')));
+    CHECK(pending.Push(std::string(PendingMessages::maxBytes, 'x')) == Push::Retained);
+    CHECK(pending.Push("replacement") == Push::FirstDrop);
+    CHECK(pending.Push(std::string(PendingMessages::maxBytes + 1, 'x')) == Push::Dropped);
     messages = pending.Take();
     CHECK(messages.size() == 1 && messages.front() == "replacement");
-    CHECK(pending.Push("after drain"));
+    CHECK(pending.Push(std::string(PendingMessages::maxBytes + 1, 'x')) == Push::FirstDrop);
+    CHECK(pending.Push("after drain") == Push::Retained);
+    CHECK(pending.Take().size() == 1);
+
+    PageMessageGate gate;
+    CHECK(gate.AdmitSize(osfui::browser::kMaxPageMessageBytes).accepted);
+    auto rejected = gate.AdmitSize(osfui::browser::kMaxPageMessageBytes + 1);
+    CHECK(!rejected.accepted && !rejected.warning.empty());
+    rejected = gate.AdmitSize(osfui::browser::kMaxPageMessageBytes + 1);
+    CHECK(!rejected.accepted && rejected.warning.empty());
+    for (std::uint32_t i = 0; i < osfui::browser::kMaxPageMessagesPerSecond; ++i) CHECK(gate.AdmitRate(5000 + i).accepted);
+    rejected = gate.AdmitRate(5999);
+    CHECK(!rejected.accepted && !rejected.warning.empty());
+    CHECK(gate.AdmitRate(5999).warning.empty());
+    CHECK(gate.AdmitRate(6000).accepted); // a new one-second window
     CHECK(SafeAssetPath(L"/acme/menu/index.html"));
     CHECK(SafeAssetPath(L"/shared/my image.png"));
     for (const auto* invalid : { L"", L"index.html", L"//server/file", L"/../outside.txt",
@@ -67,12 +85,8 @@ int main()
     CHECK(SelectAssetRange("bytes=-2", 0).status == 416);
     AssetStream head;
     CHECK(head.Open(root / "acme/menu/index.html", true, "bytes=1-2"));
-    CHECK(head.response.status == 200 && head.response.length == 7 && head.Remaining() == 0);
-    AssetStream skipping;
-    CHECK(skipping.Open(root / "acme/menu/index.html", false, ""));
-    CHECK(skipping.Skip(3) == 3);
-    char tail[16]{};
-    CHECK(skipping.Read(tail, sizeof(tail)) == 4 && std::string(tail, 4) == "ture");
+    char headBody[16]{};
+    CHECK(head.response.status == 200 && head.response.length == 7 && head.Read(headBody, sizeof(headBody)) == 0);
     CHECK(ResolveAsset(root, L"/acme/menu/index.html") == std::filesystem::canonical(root / "acme/menu/index.html"));
     CHECK(!ResolveAsset(root, L"/acme/menu"));
     CHECK(!ResolveAsset(root, L"/acme/menu/missing.html"));

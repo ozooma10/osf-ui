@@ -26,7 +26,8 @@ namespace osfui::webview2
         SpatialAudio(const SpatialAudio&) = delete;
         SpatialAudio& operator=(const SpatialAudio&) = delete;
         bool Guarded() const;
-        void Start(ICoreWebView2Environment* environment, HWND parent, bool composition = false);
+        // Hosts the collector the way the source views are hosted: a composition controller.
+        void Start(ICoreWebView2Environment* environment, HWND parent);
         void Update(const nlohmann::json& scene, std::uint64_t expires);
         void Tick();
         void Fail(const std::string& reason);

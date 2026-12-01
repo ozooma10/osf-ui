@@ -134,9 +134,9 @@ test('normalization caps coincident sources but distant sources do not reduce a 
   const f = fixture(); await f.start();
   const near = { id: 1, position: [0, 1, 0] }, far = { id: 2, position: [0, 40, 0] };
   f.api.setScene(f.scene({ emitters: [near, far] }));
-  assert.equal(f.api.snapshot().normalization, 1);
+  assert.equal(f.contexts[0].gains[2].gain.value, 1);
+  assert.equal(f.contexts[0].gains[3].gain.value, 1);
   f.api.setScene(f.scene({ emitters: [near, { ...near, id: 2 }] }));
-  assert.equal(f.api.snapshot().normalization, 2);
   assert.equal(f.contexts[0].gains[2].gain.value, 0.5);
   assert.equal(f.contexts[0].gains[3].gain.value, 0.5);
 });
@@ -146,9 +146,10 @@ test('user mute and empty emitter scenes stay silent while retaining capture', a
   for (const change of [{ muted: true }, { emitters: [] }, { gain: 0 }]) {
     f.api.setScene(f.scene(change));
     assert.equal(f.contexts[0].gains[1].gain.value, 0);
-    assert.equal(f.api.snapshot().captured, true);
+    assert.equal(f.sent.at(-1).captured, true);
     assert.equal(f.track.stopped, 0);
   }
+  assert.equal(f.captureRequests(), 1);
 });
 
 test('track failure silences and reports immediately, with teardown reserved for native stop', async () => {
@@ -175,5 +176,5 @@ test('capture completion after native stop cannot resurrect its audio graph', as
   assert.equal(await pending, false);
   assert.equal(f.contexts.length, 0);
   assert.equal(f.track.stopped, 1);
-  assert.equal(f.api.snapshot().captured, false);
+  assert.deepEqual([f.sent.at(-1).state, f.sent.at(-1).captured], ['stopped', false]);
 });

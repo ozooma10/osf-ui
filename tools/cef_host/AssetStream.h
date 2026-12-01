@@ -62,16 +62,6 @@ namespace osfui::cefhost
             remaining_ -= read;
             return static_cast<int>(read);
         }
-        std::int64_t Skip(std::int64_t count)
-        {
-            if (count < 0) return -2;
-            count = (std::min)(count, remaining_);
-            file_.seekg(count, std::ios::cur);
-            if (!file_) return -2;
-            remaining_ -= count;
-            return count;
-        }
-        std::int64_t Remaining() const { return remaining_; }
         std::int64_t size{};
         AssetRange response;
     private:

@@ -15,9 +15,7 @@
   let scene;
   let clockTimer;
   const emitters = new Map();
-  const state = { state: "ready", sourceUrl: "", targetTabId: null, captured: false,
-    enabled: false, muted: true, gain: 0, emitterCount: 0, deadlineUtcMs: 0,
-    normalization: 1, reason: "", error: "" };
+  const state = { state: "ready", captured: false, enabled: false, reason: "", error: "" };
 
   function silence() {
     state.enabled = false;
@@ -129,8 +127,6 @@
     }
     const normalization = Math.max(1, totalAttenuation);
     for (const nodes of emitters.values()) nodes.gain.gain.setValueAtTime(1 / normalization, time);
-    state.normalization = normalization;
-    state.emitterCount = scene.emitters.length;
     state.enabled = !scene.muted && scene.gain > 0 && totalAttenuation > 0;
     output.gain.cancelScheduledValues(time);
     output.gain.setValueAtTime(state.enabled ? scene.gain : 0, time);
@@ -156,7 +152,6 @@
     scene = { position: [...value.position], front: [...value.front], up: [...value.up],
       gain: value.gain, muted: value.muted, deadlineUtcMs: value.deadlineUtcMs,
       emitters: value.emitters.map(item => ({ id: item.id, position: [...item.position] })) };
-    state.gain = scene.gain; state.muted = scene.muted; state.deadlineUtcMs = scene.deadlineUtcMs;
     try { return context ? applyScene() : true; }
     catch (failure) { fail("audio-scene", failure); return false; }
   }
@@ -171,17 +166,16 @@
       const url = new URL(options.sourceUrl);
       if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
         throw new Error("Invalid audio source URL");
-      state.sourceUrl = options.sourceUrl;
       stage = "find-source";
       const tabs = await callbackApi(done => extension.tabs.query({}, done));
       if (current !== generation) return false;
       const candidates = tabs.filter(tab => tab.url === options.sourceUrl);
       if (candidates.length !== 1 || !Number.isInteger(candidates[0].id))
         throw new Error("Audio source must match exactly one browser tab");
-      state.targetTabId = candidates[0].id;
+      const targetTabId = candidates[0].id;
       stage = "capture-permission";
       const id = await callbackApi(done => extension.tabCapture.getMediaStreamId({
-        targetTabId: state.targetTabId,
+        targetTabId,
       }, done));
       if (current !== generation) return false;
       if (typeof id !== "string" || !id) throw new Error("Empty audio stream ID");
@@ -240,7 +234,7 @@
     const previousStream = stream, previousContext = context;
     stream = context = source = mono = output = undefined;
     emitters.clear();
-    state.captured = false; state.emitterCount = 0; state.deadlineUtcMs = 0;
+    state.captured = false;
     try {
       previousStream?.getTracks().forEach(track => track.stop());
       if (previousContext && previousContext.state !== "closed") await previousContext.close();
@@ -250,8 +244,7 @@
     } catch (failure) { fail("audio-stop", failure); return false; }
   }
 
-  window.osfAudio = Object.freeze({ configure, setScene, stop,
-    snapshot: () => ({ ...state, contextState: context?.state ?? "none", sampleRate: context?.sampleRate ?? 0 }) });
+  window.osfAudio = Object.freeze({ configure, setScene, stop });
   window.addEventListener("error", event => fail("collector-script", event.error ?? event.message));
   window.addEventListener("unhandledrejection", event => fail("collector-promise", event.reason));
   notify("ready");

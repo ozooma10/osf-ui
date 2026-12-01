@@ -248,7 +248,7 @@ namespace osfui::webview2
     }
     SpatialAudio::~SpatialAudio() { state->Close(); }
     bool SpatialAudio::Guarded() const { return state->guarded; }
-    void SpatialAudio::Start(ICoreWebView2Environment* environment, HWND parent, bool composition)
+    void SpatialAudio::Start(ICoreWebView2Environment* environment, HWND parent)
     {
         if (state->requested || state->failed || state->closed) return;
         if (!environment) { state->FailResult("Start environment is null", E_POINTER); return; }
@@ -257,40 +257,32 @@ namespace osfui::webview2
         state->phase = "starting";
         state->startupDeadline = audio::ClockMs() + 15000;
         const std::weak_ptr<State> weak = state;
-        const auto completed = [weak, composition](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
+        const auto completed = [weak](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
             const auto self = weak.lock();
             if (!self || self->closed || self->failed) { if (controller) controller->Close(); return S_OK; }
-            if (FAILED(result)) self->FailResult(composition ?
-                "CreateCoreWebView2CompositionController completion" : "CreateCoreWebView2Controller completion", result);
+            if (FAILED(result)) self->FailResult("CreateCoreWebView2CompositionController completion", result);
             else if (!controller) self->FailResult("controller creation returned null", E_POINTER);
             else self->SetupCollector(controller);
             return S_OK;
         };
-        HRESULT hr{};
-        if (composition) {
-            // Match the source controllers' hosting mode in this environment.
-            // The hidden collector needs no root visual or input forwarding.
-            ComPtr<ICoreWebView2Environment3> environment3;
-            hr = environment->QueryInterface(IID_PPV_ARGS(&environment3));
-            if (FAILED(hr)) { state->FailResult("query ICoreWebView2Environment3", hr); return; }
-            hr = environment3->CreateCoreWebView2CompositionController(parent,
-                Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
-                    [weak, completed](HRESULT result, ICoreWebView2CompositionController* value) -> HRESULT {
-                        if (FAILED(result) || !value) return completed(result, nullptr);
-                        ComPtr<ICoreWebView2Controller> controller;
-                        const auto queryHr = value->QueryInterface(IID_PPV_ARGS(&controller));
-                        if (FAILED(queryHr)) {
-                            if (const auto self = weak.lock()) self->FailResult("query collector ICoreWebView2Controller", queryHr);
-                            return S_OK;
-                        }
-                        return completed(result, controller.Get());
-                    }).Get());
-        } else {
-            hr = environment->CreateCoreWebView2Controller(parent,
-                Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(completed).Get());
-        }
-        if (FAILED(hr)) state->FailResult(composition ?
-            "CreateCoreWebView2CompositionController dispatch" : "CreateCoreWebView2Controller dispatch", hr);
+        // Match the source controllers' hosting mode in this environment.
+        // The hidden collector needs no root visual or input forwarding.
+        ComPtr<ICoreWebView2Environment3> environment3;
+        auto hr = environment->QueryInterface(IID_PPV_ARGS(&environment3));
+        if (FAILED(hr)) { state->FailResult("query ICoreWebView2Environment3", hr); return; }
+        hr = environment3->CreateCoreWebView2CompositionController(parent,
+            Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
+                [weak, completed](HRESULT result, ICoreWebView2CompositionController* value) -> HRESULT {
+                    if (FAILED(result) || !value) return completed(result, nullptr);
+                    ComPtr<ICoreWebView2Controller> controller;
+                    const auto queryHr = value->QueryInterface(IID_PPV_ARGS(&controller));
+                    if (FAILED(queryHr)) {
+                        if (const auto self = weak.lock()) self->FailResult("query collector ICoreWebView2Controller", queryHr);
+                        return S_OK;
+                    }
+                    return completed(result, controller.Get());
+                }).Get());
+        if (FAILED(hr)) state->FailResult("CreateCoreWebView2CompositionController dispatch", hr);
     }
     void SpatialAudio::Update(const json& scene, std::uint64_t expires)
     {

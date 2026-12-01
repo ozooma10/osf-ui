@@ -15,7 +15,7 @@
 					if (!view.audio->Guarded()) { ReportSecurityFailure(view, E_FAIL, "browser audio mute guard failed during recovery"); return; }
 					view.audio->Update(audioScene, audioSceneExpires);
 					view.audio->SetMuted(browserAudioMuted);
-					view.audio->Start(environment.Get(), bootstrapWindow, true);
+					view.audio->Start(environment.Get(), bootstrapWindow);
 				}
 				const auto status = view.audio->Status(devMode);
 				if (status != view.lastAudioState) {
@@ -35,7 +35,7 @@
 			void StartAudioCollectors()
 			{
 				if (!audioExtensionReady || quit.load()) return;
-				for (auto& view : views) if (view->audio) view->audio->Start(environment.Get(), bootstrapWindow, true);
+				for (auto& view : views) if (view->audio) view->audio->Start(environment.Get(), bootstrapWindow);
 			}
 			void InitializeAudio(View& view)
 			{
