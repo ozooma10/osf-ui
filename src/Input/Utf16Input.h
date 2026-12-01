@@ -3,8 +3,9 @@
 #include <string>
 #include <utility>
 
-namespace osfui::browser
+namespace OSFUI
 {
+	// Joins WM_CHAR UTF-16 surrogate halves; an unpaired half is dropped.
 	class Utf16Input
 	{
 	public:

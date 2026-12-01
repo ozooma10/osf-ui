@@ -2,12 +2,12 @@
 
 #include "Core/Log.h"
 #include "Input/HardwareCursor.h"
+#include "Input/Utf16Input.h"
 #include "Input/BrowserKeyboard.h"
 #include "Input/KeyOwnership.h"
 #include "Win32Util.h"
 #include "Runtime/Runtime.h"
 #include "BrowserMessages.h"
-#include "BrowserTextInput.h"
 
 // Keep <Windows.h> here with NOGDI to avoid wingdi's ERROR macro.
 #define WIN32_LEAN_AND_MEAN
@@ -34,7 +34,7 @@ namespace OSFUI::OverlayInputHook
 		KeyOwnership g_keyOwnership;
 		KeyOwnership g_rawKeyOwnership;
 		bool g_imeComposing{ false };
-		osfui::browser::Utf16Input g_textInput;
+		Utf16Input g_textInput;
 
 		std::wstring ImeString(HIMC a_context, DWORD a_kind)
 		{
