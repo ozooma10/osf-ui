@@ -40,6 +40,9 @@ namespace OSFUI::WorldTexture
 		// Set lock-free when an output loses its last engine owner; it then needs a retirement fence.
 		std::atomic<bool>        g_ownerReleased{ false };
 
+		// Total output textures; each 1080p view is about 8 MiB. Demand loss releases outputs.
+		constexpr std::uint64_t kOutputCapBytes = 256ull * 1024 * 1024;
+
 		struct MemoryAccounting
 		{
 			std::atomic<std::uint64_t> resident{ 0 };
@@ -113,7 +116,6 @@ namespace OSFUI::WorldTexture
 			std::shared_ptr<Output> output;
 			WorldAssets::Key        asset;
 			bool                    evictRequested{ false };
-			std::uint64_t           lastUse{ 0 };
 			API::Surfaces::Handle feed{};
             bool demanded{}; // bound and the engine holds the material
             std::chrono::steady_clock::time_point residentAt; // last tick with demand
@@ -140,9 +142,7 @@ namespace OSFUI::WorldTexture
 			std::mutex                                   queueMutex;
 			std::vector<Surface>                         surfaces;
 			MemoryAccounting                             memory;
-			std::uint64_t                                budgetBytes{ kDefaultBudgetBytes };
 			std::uint64_t                                nextOutput{ 1 };
-			std::uint64_t                                clock{ 0 };
 			std::size_t                                  count{ 0 };
 			std::size_t                                  nextSurface{ 0 };
 			EngineD3D12                                  engine;
@@ -249,7 +249,6 @@ namespace OSFUI::WorldTexture
 				replacement.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 				replacement.Texture2D.MipLevels = 1;
 				auto& surface = state.surfaces[lease->surface];
-				surface.lastUse = ++state.clock;
 				original(device, lease->output->texture, &replacement, handle);
 				RefreshWork(state);
 				REX::INFO("WorldTexture: '{}' asset '{}' bound to output {} (engine owners {})",
@@ -399,25 +398,10 @@ namespace OSFUI::WorldTexture
 			desc.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
 			desc.SampleDesc.Count = 1;
 			const auto allocation = device->GetResourceAllocationInfo(0, 1, &desc);
-			if (allocation.SizeInBytes == kFenceFailure || allocation.SizeInBytes > state.budgetBytes) {
-				REX::WARN("WorldTexture: '{}' output exceeds {} byte budget; material remains its placeholder", surface.view.id, state.budgetBytes);
+			if (allocation.SizeInBytes == kFenceFailure || state.memory.resident.load() + allocation.SizeInBytes > kOutputCapBytes) {
+				REX::WARN("WorldTexture: '{}' output of {} bytes would exceed the cap ({} / {} bytes resident); material remains its placeholder until asset reload",
+					surface.view.id, allocation.SizeInBytes, state.memory.resident.load(), kOutputCapBytes);
 				return {};
-			}
-			while (state.memory.resident.load() > state.budgetBytes - allocation.SizeInBytes) {
-				Surface* oldest = nullptr;
-				for (auto& candidate : state.surfaces) {
-					if ((candidate.feed && !state.service->IsIdle(candidate.feed)) || !SafeToRetire(candidate.output, state.completionFence->GetCompletedValue()))
-						continue;
-					if (!oldest || candidate.lastUse < oldest->lastUse)
-						oldest = &candidate;
-				}
-				if (!oldest) {
-					REX::WARN("WorldTexture: '{}' allocation deferred: {} / {} bytes resident, remaining outputs owned by engine/GPU; retry on asset reload",
-						surface.view.id, state.memory.resident.load(), state.budgetBytes);
-					return {};
-				}
-				REX::INFO("WorldTexture: '{}' output {} evicted under memory pressure", oldest->view.id, oldest->output->generation);
-				oldest->output.reset();
 			}
 			auto                  output = std::make_shared<Output>();
 			auto                  init = std::make_unique<Initialization>();
@@ -484,21 +468,20 @@ namespace OSFUI::WorldTexture
 			}
 			pending->completion = completion;
 			REX::INFO("WorldTexture: '{}' allocated output {} ({} bytes; {} / {} resident)",
-				surface.view.id, output->generation, output->bytes, state.memory.resident.load(), state.budgetBytes);
+				surface.view.id, output->generation, output->bytes, state.memory.resident.load(), kOutputCapBytes);
 			return output;
 		}
 
 	}
 
-	bool Configure(std::span<const SurfaceDesc> descriptions, std::uint64_t budgetBytes)
+	bool Configure(std::span<const SurfaceDesc> descriptions)
 	{
 		auto&            state = GetState();
 		std::scoped_lock lock(state.mutex);
-		if (state.hooksAttempted || budgetBytes == 0)
+		if (state.hooksAttempted)
 			return false;
 		state.surfaces.resize(descriptions.size());
 		state.count = descriptions.size();
-		state.budgetBytes = budgetBytes;
 		for (std::size_t i = 0; i < state.count; ++i) {
 			state.surfaces[i].view = descriptions[i];
 			state.surfaces[i].asset = WorldAssets::KeyForPath(descriptions[i].texture);

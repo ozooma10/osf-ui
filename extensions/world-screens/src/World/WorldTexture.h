@@ -11,11 +11,9 @@
 
 namespace OSFUI::WorldTexture
 {
-	inline constexpr std::uint64_t kDefaultBudgetBytes = 256ull * 1024 * 1024;
-
 	// Configure before Install with the accepted list from SelectSupportedSurfaces, which
 	// already rejects invalid and duplicate entries. Indices stay identical to the span.
-	bool Configure(std::span<const SurfaceDesc> a_surfaces, std::uint64_t budgetBytes = kDefaultBudgetBytes);
+	bool Configure(std::span<const SurfaceDesc> a_surfaces);
 	// Call once the renderer exists, before the placeholder material is loaded.
 	// Hooks last for the process; outputs have engine and GPU ownership leases.
 	bool               Install();

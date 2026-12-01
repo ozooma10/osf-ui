@@ -36,8 +36,9 @@ different view IDs use separate browsers/profiles and outputs. A view has demand
 binding exists and the engine has its screen material loaded; bindings in unloaded cells
 copy nothing. Browsers start on demand and retire once outstanding GPU reads finish after
 the final binding is released, or 10 seconds after the last loaded screen unloads.
-The 256 MiB output-texture budget excludes browser/helper memory and shared capture
-rings. Live engine resource owners prevent eviction; budget pressure defers new outputs.
+Output textures are capped at 256 MiB in total, excluding browser/helper memory and
+shared capture rings. An output that would exceed the cap is not allocated; its screen
+keeps the placeholder until the asset reloads.
 A retired browser keeps no page state: the next one loads the page afresh, so the page
 must restore anything it needs (such as playback position) itself.
 
