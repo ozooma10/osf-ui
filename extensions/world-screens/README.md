@@ -126,19 +126,12 @@ Admission additionally needs two ticks of neutral input and game focus that allo
 to open. Core maps the pointer through the letterbox and ignores clicks in the bars. Choose a manifest resolution
 that stays legible fullscreen; it is never resized.
 
-`tools/world_content.py` provides the shared BA2, NIF and plugin authoring helpers
-used by the migrated Starcade and SSSE builders. It preserves placement hierarchy
-and collision blocks while authoring the selected display quad. Decorative screen
-overlays are detached from their parent nodes; their hidden flag alone is insufficient
-to prevent them from covering the web image in Starfield.
-The helper escapes dots as `_2e` and underscores as `_5f` in external `.mesh`
-directory names: `x2357.ssse` becomes `geometries/osfui/screens/x2357_2essse/`.
-This keeps distinct owner IDs such as `example.mod` and `example_mod` from
-overwriting each other's meshes. The original dotted mesh path failed to draw
-in the verified game run. Qualified view IDs, texture identities and NIF/catalog
-paths keep their existing names. Regenerate and repackage content built with
-the earlier dot-to-underscore mapping: both its generated NIFs and external
-meshes must use the new paths together.
+Content mods author their own screen meshes and plugins. When authoring a display quad,
+detach decorative screen overlays from their parent nodes; their hidden flag alone does
+not stop them covering the web image in Starfield. External `.mesh` directory names escape
+dots as `_2e` and underscores as `_5f` (`x2357.ssse` becomes
+`geometries/osfui/screens/x2357_2essse/`), so owner IDs such as `example.mod` and
+`example_mod` cannot overwrite each other's meshes; dotted mesh paths fail to draw.
 
 ## Validation scope
 
@@ -152,8 +145,6 @@ Node tests cover generated texture identities and material profiles
 (`node --test extensions/world-screens/tests/*.mjs` from the repository root). Build and package
 checks are separate from actual GPU, input, and save/load acceptance in Starfield.
 The old monolithic prototype's runtime results do not validate these newly split DLLs.
-
-The migrated addon runner is documented in [tests/game](tests/game/README.md).
 
 Before release, exercise core alone and core plus extension with each browser edition:
 simultaneous/mirrored feeds, overlay switching, controller/keyboard exit, focus loss,
