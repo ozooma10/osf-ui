@@ -17,7 +17,6 @@ namespace OSFUI
 		std::uint32_t width{ kDefaultViewWidth };
 		std::uint32_t height{ kDefaultViewHeight };
 		bool          devMode{ false };
-		osfui::browser::Backend backend{ osfui::browser::Backend::WebView2 };
 		std::function<std::optional<std::string>()> resolveLanguage;
 		std::filesystem::path dataDir;
 		std::string instanceName; // Separate profile/log for an independently rendered surface.

@@ -1145,7 +1145,7 @@ namespace osfui::cefhost
         host.outbound.Start();
         host.game = OpenProcess(PROCESS_DUP_HANDLE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
         if (!host.game) { host.Fatal("cef-init", HRESULT_FROM_WIN32(GetLastError()), "Cannot open game process"); return 3; }
-        host.Send(msg::ToJson(msg::Hello{ .protocolVersion = browser::kBrowserHostProtocolVersion, .runtimeVersion = "CEF " CEF_VERSION, .backend = "cef", .capabilities = browser::kRequiredHostCapabilities }));
+        host.Send(msg::ToJson(msg::Hello{ .protocolVersion = browser::kBrowserHostProtocolVersion, .runtimeVersion = "CEF " CEF_VERSION, .backend = "cef" }));
         std::string initial;
         if (!host.pipe.ReadMessage(initial, 10000)) return 4;
         const auto parsed = Json::Parse(initial);

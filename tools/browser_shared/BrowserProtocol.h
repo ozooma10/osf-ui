@@ -10,13 +10,6 @@ namespace osfui::browser
 {
 	inline constexpr std::uint32_t kBrowserHostProtocolVersion = 8;
 
-	// Mandatory wire behavior shared by both implementations.
-    inline constexpr std::uint32_t kSharedTextureRing = 1u << 0;
-    inline constexpr std::uint32_t kFrameAcknowledgments = 1u << 1;
-    inline constexpr std::uint32_t kPresentationEpochs = 1u << 2;
-    inline constexpr std::uint32_t kRequiredHostCapabilities =
-        kSharedTextureRing | kFrameAcknowledgments | kPresentationEpochs;
-
     inline constexpr std::uint32_t kHelloTimeoutMs = 10000;
 	inline constexpr std::uint32_t kHeartbeatIntervalMs = 1000;
 	inline constexpr std::uint32_t kHeartbeatTimeoutMs = 10000;

@@ -10,7 +10,6 @@
 #include "Input/MenuEventSink.h"
 #include "Core/Paths.h"
 #include "Render/BrowserHostClient.h"
-#include "Render/BrowserBuild.h"
 #include "Render/SharedFrameConsumer.h"
 #include "Composite/EngineD3D12.h"
 #include "Composite/D3D12Prologue.h"
@@ -65,7 +64,6 @@ namespace OSFUI
 			.width = initialWidth,
 			.height = initialHeight,
 			.devMode = m_developerMode,
-			.backend = kCompiledBrowserBackend,
 			.resolveLanguage = [this] { return m_osfSettings.Language(); },
 			.dataDir = Paths::DataDir(),
 		};

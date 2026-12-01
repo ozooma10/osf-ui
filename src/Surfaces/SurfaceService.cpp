@@ -2,7 +2,6 @@
 #include "API/BridgeApi.h"
 #include "Core/Paths.h"
 #include "Core/Ids.h"
-#include "Render/BrowserBuild.h"
 #include "BrowserSurface.h"
 #include "BrowserAudio.h"
 #define NOGDI
@@ -204,7 +203,7 @@ namespace OSFUI
         auto profile = StringUtil::ToLowerAscii(entry->manifest.id); std::ranges::replace(profile, '/', '!');
         entry->browserEnabled = !entry->manifest.browserChrome.empty() && m_browserAllowed && m_browserAllowed();
         if (!host->Initialize({.width=entry->manifest.width, .height=entry->manifest.height, .devMode=m_developerMode,
-            .backend=kCompiledBrowserBackend, .resolveLanguage=m_language, .dataDir=Paths::DataDir(), .instanceName="surface-"+profile,
+            .resolveLanguage=m_language, .dataDir=Paths::DataDir(), .instanceName="surface-"+profile,
             .remoteMode=entry->browserEnabled})) {
             SetLoadStatus(*entry, LoadStatus::Failed); return;
         }

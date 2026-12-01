@@ -1,4 +1,5 @@
 #include "Render/BrowserHostClient.h"
+#include "Render/BrowserBuild.h"
 #include "Render/SharedFrameConsumer.h"
 #include "Render/BrowserHostRuntime.h"
 #include "Render/BrowserHostRetirement.h"
@@ -530,7 +531,7 @@ namespace OSFUI
 
         bool MirrorHostExe()
         {
-            const auto prepared = PrepareHostExecutable(config.backend, browserHostExeSource, LocalOsfuiDir());
+            const auto prepared = PrepareHostExecutable(kCompiledBrowserBackend, browserHostExeSource, LocalOsfuiDir());
             if (!prepared) return false;
             browserHostExeMirror = *prepared;
             const auto broker = PrepareBrowserBroker(config.dataDir, LocalOsfuiDir());
@@ -721,12 +722,12 @@ namespace OSFUI
 			hostProcess = browserHostProcess;
 
 			const auto runtimeVersion = greeting.runtimeVersion.empty() ? std::string("?") : greeting.runtimeVersion;
-            if (!msg::IsCompatibleHello(greeting, config.backend)) {
-                SignalDead("browser-host backend or capabilities do not match the selected edition; reinstall one complete OSF UI edition", "host-handshake");
+            if (!msg::IsCompatibleHello(greeting, kCompiledBrowserBackend)) {
+                SignalDead("browser-host backend does not match the selected edition; reinstall one complete OSF UI edition", "host-handshake");
                 return;
             }
             REX::INFO("OSF UI: verified {} browser-host pid {} up (runtime {})",
-                osfui::browser::BackendName(config.backend), *peerPid, runtimeVersion);
+                osfui::browser::BackendName(kCompiledBrowserBackend), *peerPid, runtimeVersion);
             if (!std::exchange(runtimeCopiesPruned, true)) {
                 // Deleting an old ~400 MiB runtime must not delay the first frame.
                 std::thread([root = LocalOsfuiDir(), host = browserHostExeMirror, broker = browserBrokerExe] {
@@ -1130,12 +1131,12 @@ namespace OSFUI
 	bool BrowserHostClient::Initialize(const BrowserHostConfig& a_config)
 	{
         m_impl->config = a_config;
-        const auto layout = HostLayout(a_config.backend, a_config.dataDir);
-        REX::INFO("Browser backend: {}; Starfield retains native focus", osfui::browser::BackendName(a_config.backend));
+        const auto layout = HostLayout(kCompiledBrowserBackend, a_config.dataDir);
+        REX::INFO("Browser backend: {}; Starfield retains native focus", osfui::browser::BackendName(kCompiledBrowserBackend));
         m_impl->viewsRoot = a_config.dataDir / "views";
         m_impl->legacyViewsRoot = a_config.dataDir.parent_path().parent_path() / "OSFUI" / "views";
         m_impl->userData = a_config.remoteMode ?
-            osfui::browser::RemoteProfilePath(LocalOsfuiDir(), a_config.backend) : LocalOsfuiDir() / layout.profile;
+            osfui::browser::RemoteProfilePath(LocalOsfuiDir(), kCompiledBrowserBackend) : LocalOsfuiDir() / layout.profile;
         m_impl->browserHostLog = SFSE::log::log_directory().value_or(LocalOsfuiDir()) / layout.log;
         if (!a_config.instanceName.empty()) {
             if (a_config.instanceName.size() > 256 || a_config.instanceName.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-~!") != std::string::npos) return false;
@@ -1148,7 +1149,7 @@ namespace OSFUI
 		m_impl->viewportWidth = m_impl->width;
 		m_impl->viewportHeight = m_impl->height;
         std::string error;
-        if (!ValidateHostPayload(a_config.backend, layout.executable, error)) {
+        if (!ValidateHostPayload(kCompiledBrowserBackend, layout.executable, error)) {
             REX::ERROR("{}", error);
             return false;
         }

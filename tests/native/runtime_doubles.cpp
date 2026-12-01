@@ -16,6 +16,7 @@
 #include "Input/OverlayInputHook.h"
 #include "Input/SimPause.h"
 #include "Input/XInputPoller.h"
+#include "Render/BrowserBuild.h"
 #include "Render/SharedFrameConsumer.h"
 #include "Views/Dev/DevViewReloadWorker.h"
 #include "BrowserMessages.h"
@@ -64,7 +65,7 @@ namespace OSFUI
         ++env.rendererInitializations;
         m_impl->name = config.instanceName;
         env.remoteMode[m_impl->name]=config.remoteMode;
-        env.rendererUsesCef = config.backend == osfui::browser::Backend::Cef;
+        env.rendererUsesCef = OSFUI::kCompiledBrowserBackend == osfui::browser::Backend::Cef;
         CHECK(env.settings.reads > 0); // Settings must be acquired before renderer setup.
         return env.rendererInitializes;
     }

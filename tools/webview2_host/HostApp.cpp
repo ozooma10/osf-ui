@@ -1879,7 +1879,6 @@ namespace osfui::webview2
 				.protocolVersion = kBrowserHostProtocolVersion,
 				.runtimeVersion = webView2RuntimeVersion,
                 .backend = "webview2",
-                .capabilities = kRequiredHostCapabilities,
 			}))) {
 			app.log.Error("hello could not be queued");
 			return 7;
