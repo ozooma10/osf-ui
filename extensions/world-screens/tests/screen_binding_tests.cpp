@@ -72,8 +72,10 @@ int main() {
     namespace I=OSFUI::ScreenInteraction;
     Check(I::Decide(false,false,S::Resolve(aToken),"mod/a",false)==I::Action::Forward,
         "ready selected binding forwards interaction to core");
-    Check(I::Decide(true,false,S::Resolve(aToken),"mod/a",true)==I::Action::Keep,
-        "forwarded interaction remains valid without an admission timeout");
+    Check(I::Decide(true,false,S::Resolve(aToken),"mod/a",false)==I::Action::Keep,
+        "forwarded or started interaction remains valid within its budget");
+    Check(I::Decide(true,false,S::Resolve(aToken),"mod/a",true)==I::Action::End,
+        "forwarded but unstarted interaction ends when the shared admission budget expires");
     a.scene=&unknown;
     S::OnSetup(&a,&unknown,nullptr);
     Check(S::Resolve(aToken) && !S::Resolve(aToken)->ready && S::Resolve(bToken)->ready,

@@ -6,7 +6,6 @@
 #include "Bridge/MessageBridge.h"
 #include <future>
 #include <mutex>
-#include <deque>
 
 namespace OSFUI
 {
@@ -21,7 +20,8 @@ namespace OSFUI
         bool WantsInteraction() const;
         // fullscreenAvailable: the overlay compositor can draw a fullscreen surface.
         void UpdateInteraction(bool allowed, bool neutral, bool fullscreenAvailable, const std::function<bool()>& admit);
-        void CancelInteraction() { ++m_cancelGeneration; }
+        // Thread-safe; cancels only the interaction pending or active at this call.
+        void CancelInteraction() { m_cancelRequested = m_interactionToken.load(); }
         void RequestBack(); // WndProc-safe; dispatched on the runtime tick.
         void FinishInteraction(const char* reason);
         std::shared_ptr<BrowserHostClient> InputRenderer() const { return m_input.load(); }
@@ -71,10 +71,8 @@ namespace OSFUI
             API::Surfaces::Handle lease{};
             API::Surfaces::InteractionCallback callback{};
             void* context{};
-            std::chrono::steady_clock::time_point requested;
             bool started{};
             std::string view;
-            std::uint64_t cancelGeneration{};
             API::Surfaces::Presentation presentation{};
         };
         std::shared_ptr<Entry> Find(API::Surfaces::Handle) const;
@@ -87,15 +85,14 @@ namespace OSFUI
         std::uint64_t m_next{1};
         API::Surfaces::Tick m_tick{};
         void* m_tickContext{};
-        std::deque<Request> m_requests;
-        std::optional<Request> m_interaction;
+        std::optional<Request> m_interaction; // the one pending or active request; runtime tick only
         std::atomic<std::uint64_t> m_interactionToken{};
         std::atomic<std::uint64_t> m_endRequested{}; // EndInteraction of the current token, applied on the tick
+        std::atomic<std::uint64_t> m_cancelRequested{}; // CancelInteraction of the current token, applied on the tick
         std::atomic<std::shared_ptr<BrowserHostClient>> m_input;
         std::atomic<std::uint64_t> m_fullscreenSize{}; // width << 32 | height while fullscreen
         std::shared_ptr<SurfaceFrames> m_fullscreenFrames; // m_mutex
         std::function<void(std::uint32_t)> m_cursor;
-        std::atomic<std::uint64_t> m_cancelGeneration{};
         std::atomic_bool m_backRequested{};
         unsigned m_neutral{};
         MessageBridge* m_bridge{};

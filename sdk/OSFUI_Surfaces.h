@@ -47,7 +47,10 @@ namespace OSFUI::API::Surfaces
         // its ExecuteCommandLists hook must bypass its own recursively submitted copies.
         virtual FrameStatus CopyFrame(Handle, ID3D12Resource*, std::uint64_t destinationGeneration, ID3D12CommandQueue*) noexcept = 0;
         virtual bool IsIdle(Handle) noexcept = 0;
-        // Queued and exclusive (see Presentation). Callback: Started then Ended, or Rejected.
+        // Exclusive (see Presentation), one at a time: Begin returns 0 while another interaction
+        // is pending or active, so callers own any queueing. Call Begin/End only from the
+        // registered Tick. A pending request never times out in core; the caller ends it with
+        // EndInteraction (Rejected). Callback: Started then Ended, or Rejected.
         // Context lives until the terminal callback.
         virtual Interaction BeginInteraction(Handle, const InteractionOptions&, InteractionCallback, void*) noexcept = 0;
         virtual bool EndInteraction(Interaction) noexcept = 0;

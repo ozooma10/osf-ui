@@ -490,6 +490,7 @@ void SurfaceLifecycle()
     };
     auto token=service.BeginInteraction(first,{},callback,&phases);
     CHECK(token);
+    CHECK(!service.BeginInteraction(second,{},callback,&phases)); // one pending/active request; callers queue
     surfaceGpuReady=false;
     service.UpdateInteraction(true,true,true,[]{return false;});
     CHECK(phases.empty() && !service.InputRenderer());
@@ -518,8 +519,10 @@ void SurfaceLifecycle()
     CHECK((phases == std::vector{API::Surfaces::Phase::Rejected}));
     phases.clear();
     CHECK(service.BeginInteraction(second,{},callback,&phases));
-    service.CancelInteraction(); // cancels the queued request, including before its drain
-    CHECK(service.BeginInteraction(second,{},callback,&phases)); // later requests survive
+    service.CancelInteraction(); // cancels the pending request before its first tick
+    CHECK(!service.BeginInteraction(second,{},callback,&phases)); // still occupied until the tick applies it
+    service.UpdateInteraction(true,true,true,admit);
+    CHECK(service.BeginInteraction(second,{},callback,&phases)); // later requests survive the cancel
     service.UpdateInteraction(true,true,true,admit); service.UpdateInteraction(true,true,true,admit);
     CHECK((phases == std::vector{API::Surfaces::Phase::Rejected,API::Surfaces::Phase::Started}));
     service.CancelInteraction(); service.UpdateInteraction(true,true,true,admit);
@@ -527,10 +530,13 @@ void SurfaceLifecycle()
     phases.clear();
     token=service.BeginInteraction(second,{},callback,&phases);
     service.UpdateInteraction(true,true,true,admit); service.UpdateInteraction(true,true,true,admit);
-    CHECK(service.BeginInteraction(second,{},callback,&phases)); // queued behind the active one
+    CHECK(!service.BeginInteraction(second,{},callback,&phases)); // busy: rejected, never queued in core
     CHECK(service.EndInteraction(token));
+    service.UpdateInteraction(true,true,true,admit);
+    CHECK(!service.EndInteraction(token)); // ended tokens are stale
+    CHECK(service.BeginInteraction(second,{},callback,&phases));
     service.UpdateInteraction(true,true,true,admit); service.UpdateInteraction(true,true,true,admit);
-    CHECK((phases == std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended,API::Surfaces::Phase::Started})); // ending one keeps the queue
+    CHECK((phases == std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended,API::Surfaces::Phase::Started}));
     // A transient input owner may outlive service detachment. Retirement must
     // explicitly stop the host before dropping its own strong reference.
     auto retainedHost=service.InputRenderer();
@@ -613,15 +619,18 @@ void SurfaceReloadLifecycle()
     CHECK(std::ranges::count(env.navigations,"acme/second") == 0);
     CHECK(std::ranges::count(env.navigations,"worldonly/screen") == 2);
 
-    // A reload rejects requests for the replaced document before admission,
-    // without cancelling a queued request belonging to another world view.
+    // A reload rejects a pending request for the replaced document before admission,
+    // without cancelling a pending request belonging to another world view.
     phases.clear();
     std::vector<API::Surfaces::Phase> otherPhases;
     CHECK(service.BeginInteraction(world,{},callback,&phases));
+    CHECK(!service.BeginInteraction(mixed,{},callback,&otherPhases)); // one pending request at a time
+    env.reloadCompleted={"worldonly"}; runtime().Update();
+    CHECK((phases == std::vector{API::Surfaces::Phase::Rejected}));
     const auto otherInteraction = service.BeginInteraction(mixed,{},callback,&otherPhases);
     CHECK(otherInteraction);
     env.reloadCompleted={"worldonly"}; runtime().Update();
-    CHECK((phases == std::vector{API::Surfaces::Phase::Rejected}));
+    CHECK(otherPhases.empty());
     QueueLoad("acme/screen"); QueueHello("acme/screen");
     runtime().Update(); runtime().Update();
     CHECK((otherPhases == std::vector{API::Surfaces::Phase::Started}));

@@ -19,7 +19,8 @@ namespace OSFUI::API::WorldScreens
         virtual Binding Bind(std::uint32_t reference, const char* view) noexcept = 0;
         virtual bool Unbind(Binding) noexcept = 0;
         virtual bool IsBound(Binding) noexcept = 0;
-        // Admission waits for this binding's material and a completed browser frame.
+        // Admission waits for this binding's material and a completed browser frame, up to 5 s
+        // from the request (then Rejected, reason "timeout"). One interaction runs at a time.
         // The content mod owns activation distance/combat policy and gameplay state.
         // Fullscreen also requires the view's manifest to set "fullscreen": true.
         virtual Interaction BeginInteraction(Binding, const InteractionOptions&, Callback, void*) noexcept = 0;

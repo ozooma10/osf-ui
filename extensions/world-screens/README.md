@@ -106,7 +106,9 @@ rebind after loading. Papyrus handles additionally carry a process UUID to rejec
 
 Native `BeginInteraction(binding, options, callback, context)` requests exclusive
 input. Admission waits for the selected material, a completed frame, neutral
-keys/buttons, and available core input integration. The callback reports `Started` then `Ended`, or `Rejected`.
+keys/buttons, and available core input integration, all within 5 seconds of the request
+(otherwise `Rejected` with reason `timeout`). One interaction runs at a time: a request
+that becomes ready while another is pending or active is `Rejected`. The callback reports `Started` then `Ended`, or `Rejected`.
 Keep its context alive until the terminal callback; callbacks run on the core runtime tick.
 The page receives `ui.interaction` with `active`, and the ordinary `ui.gamepad` events.
 Use `osfui.gamepadMode` for raw controller input. Escape, controller Back, menu opening,

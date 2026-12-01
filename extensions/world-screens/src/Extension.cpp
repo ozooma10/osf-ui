@@ -6,6 +6,7 @@
 #include "World/ScreenInteraction.h"
 #include "Core/NativeMainThreadQueue.h"
 #include "REX/FModule.h"
+#include <map>
 
 namespace OSFUI::Extension
 {
@@ -23,10 +24,13 @@ namespace OSFUI::Extension
             void* context{};
             API::Surfaces::InteractionOptions options;
             std::chrono::steady_clock::time_point requested;
-            bool cancelled{};
+            bool cancelled{}, started{}, timedOut{};
         };
+        // The only interaction queue: core holds one request at a time with no timeout,
+        // so this budget covers material, frame and neutral-input readiness together.
+        constexpr auto kAdmissionBudget=std::chrono::seconds(5);
         std::mutex interactionMutex;
-        std::unordered_map<std::uint64_t,std::shared_ptr<Interaction>> interactions;
+        std::map<std::uint64_t,std::shared_ptr<Interaction>> interactions; // FIFO by token
         std::uint64_t nextInteraction{1};
         void OnInteraction(std::uint64_t, API::Surfaces::Phase phase,const char* reason,void* context) noexcept
         {
@@ -34,7 +38,9 @@ namespace OSFUI::Extension
             std::shared_ptr<Interaction> entry;
             { std::scoped_lock lock(interactionMutex);
               auto it=interactions.find(token); if (it==interactions.end()) return;
-              entry=it->second; if (phase!=API::Surfaces::Phase::Started) interactions.erase(it); }
+              entry=it->second;
+              if (phase==API::Surfaces::Phase::Started) entry->started=true; else interactions.erase(it);
+              if (phase==API::Surfaces::Phase::Rejected && entry->timedOut) reason="timeout"; }
             entry->callback(token,phase,reason,entry->context);
         }
         void Tick(void*,bool dataLoaded) noexcept
@@ -64,10 +70,11 @@ namespace OSFUI::Extension
                 { std::scoped_lock lock(interactionMutex); for (const auto& [_,entry]:interactions) pending.push_back(entry); }
                 for (const auto& entry:pending) {
                     const auto selection=ScreenBindings::Resolve(entry->binding);
-                    bool cancelled;
-                    { std::scoped_lock lock(interactionMutex); cancelled=entry->cancelled; }
-                    const auto action=ScreenInteraction::Decide(entry->coreToken!=0,cancelled,selection,entry->view,
-                        std::chrono::steady_clock::now()-entry->requested>std::chrono::seconds(5));
+                    bool cancelled, expired;
+                    { std::scoped_lock lock(interactionMutex); cancelled=entry->cancelled;
+                      expired=!entry->started && std::chrono::steady_clock::now()-entry->requested>kAdmissionBudget;
+                      entry->timedOut=expired; }
+                    const auto action=ScreenInteraction::Decide(entry->coreToken!=0,cancelled,selection,entry->view,expired);
                     if (action==ScreenInteraction::Action::End) { core->EndInteraction(entry->coreToken); continue; }
                     if (action==ScreenInteraction::Action::Keep || action==ScreenInteraction::Action::Wait) continue;
                     if (action==ScreenInteraction::Action::Reject) {
@@ -77,6 +84,7 @@ namespace OSFUI::Extension
                     if (view==views.end()) continue;
                     const auto feed=WorldTexture::Feed(static_cast<std::size_t>(view-views.begin()));
                     if (!feed) continue;
+                    // Zero includes "another interaction is pending or active": reject, as before.
                     entry->coreToken=core->BeginInteraction(feed,entry->options,OnInteraction,entry.get());
                     if (!entry->coreToken) OnInteraction(0,API::Surfaces::Phase::Rejected,"core-unavailable",entry.get());
                 }

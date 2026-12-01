@@ -220,19 +220,8 @@ namespace OSFUI
         bool reloaded = false;
         for (const auto& e : m_entries) {
             if (!e->host || e->loadStatus == LoadStatus::Failed || Ids::ModOf(e->manifest.id) != mod) continue;
-            // Reload invalidates both admitted and queued requests for this
-            // document. Invoke callbacks outside m_mutex so they may reenter.
-            std::deque<Request> rejected;
-            { std::scoped_lock lock(m_mutex);
-              for (auto request = m_requests.begin(); request != m_requests.end();) {
-                  if (request->view == e->manifest.id) {
-                      rejected.push_back(*request);
-                      request = m_requests.erase(request);
-                  } else ++request;
-              } }
+            // Reload invalidates a pending or active request for this document.
             if (m_interaction && m_interaction->view == e->manifest.id) FinishInteraction("view-reloaded");
-            for (const auto& request : rejected)
-                request.callback(request.token,API::Surfaces::Phase::Rejected,"view-reloaded",request.context);
             Navigate(*e);
             reloaded = true;
         }
@@ -242,21 +231,21 @@ namespace OSFUI
     { for (const auto& e : m_entries) if (e->host && e->manifest.id == id) { e->host->SendMessageToWeb(id,json); return true; } return false; }
     API::Surfaces::Interaction SurfaceService::BeginInteraction(API::Surfaces::Handle lease, const API::Surfaces::InteractionOptions& options, API::Surfaces::InteractionCallback callback, void* context) noexcept
     {
-        std::scoped_lock lock(m_mutex);
-        if (!callback || !m_leases.contains(lease) || m_requests.size() >= 64 || m_next == UINT64_MAX) return 0;
+        // Runtime tick only (from the registered Tick). One request at a time: callers queue.
+        if (m_interaction || !callback) return 0;
         if (options.presentation != API::Surfaces::Presentation::InWorld && options.presentation != API::Surfaces::Presentation::Fullscreen) return 0;
+        std::scoped_lock lock(m_mutex);
+        const auto it=m_leases.find(lease);
+        if (it == m_leases.end() || m_next == UINT64_MAX) return 0;
         const auto token=m_next++;
-        m_requests.push_back({token,lease,callback,context,std::chrono::steady_clock::now(), false, m_leases.at(lease)->manifest.id,m_cancelGeneration.load(),options.presentation});
+        m_interaction=Request{token,lease,callback,context,false,it->second->manifest.id,options.presentation};
+        m_interactionToken=token; m_neutral=0;
         return token;
     }
     bool SurfaceService::EndInteraction(API::Surfaces::Interaction token) noexcept
     {
-        if (!token) return false;
-        // Ends only this interaction; CancelInteraction would also reject everyone else's queued requests.
-        if (m_interactionToken.load() == token) { m_endRequested=token; return true; }
-        std::scoped_lock lock(m_mutex);
-        for (auto& r : m_requests) if (r.token == token) { r.lease=0; return true; }
-        return false;
+        if (!token || m_interactionToken.load() != token) return false;
+        m_endRequested=token; return true;
     }
     std::optional<std::string> SurfaceService::InputView() const
     {
@@ -285,38 +274,28 @@ namespace OSFUI
         }
     }
     bool SurfaceService::WantsInteraction() const
-    {
-        if (m_interactionToken.load()) return true;
-        std::scoped_lock lock(m_mutex); return !m_requests.empty();
-    }
+    { return m_interactionToken.load() != 0; }
     void SurfaceService::UpdateInteraction(bool allowed, bool neutral, bool fullscreenAvailable, const std::function<bool()>& admit)
     {
-        if (m_backRequested.exchange(false) && m_interaction && m_interaction->started) CancelInteraction();
-        // Cancellation applies only to requests that existed at that event.
-        // Loading/focus changes while idle cannot poison a later activation.
-        const auto cancelled=[this](const Request& r) { return r.cancelGeneration != m_cancelGeneration.load(); };
-        if (const auto ended=m_endRequested.exchange(0); ended && m_interaction && m_interaction->token == ended) FinishInteraction("ended");
-        if (!allowed || (m_interaction && cancelled(*m_interaction))) FinishInteraction("focus-or-menu");
-        std::deque<Request> requests;
-        { std::scoped_lock lock(m_mutex); requests.swap(m_requests); }
-        for (const auto& r : requests) {
-            const auto e=Find(r.lease);
-            const bool fullscreen=r.presentation == API::Surfaces::Presentation::Fullscreen;
-            if (cancelled(r) || !allowed || m_interaction || !r.lease || !e) r.callback(r.token,API::Surfaces::Phase::Rejected,"unavailable",r.context);
-            else if (fullscreen && !e->manifest.fullscreen) r.callback(r.token,API::Surfaces::Phase::Rejected,"fullscreen-unsupported",r.context);
-            else if (fullscreen && !fullscreenAvailable) r.callback(r.token,API::Surfaces::Phase::Rejected,"fullscreen-unavailable",r.context);
-            else { m_interaction=r; m_interactionToken=r.token; m_neutral=0; }
-        }
         if (!m_interaction) return;
+        // End/cancel name the token current at that event, so a stale one is
+        // discarded here and idle focus changes cannot poison a later request.
+        const auto token=m_interaction->token;
+        const bool ended=m_endRequested.exchange(0) == token;
+        const bool cancelled=m_cancelRequested.exchange(0) == token;
+        const bool back=m_backRequested.exchange(false) && m_interaction->started;
+        if (ended) { FinishInteraction("ended"); return; }
+        if (!allowed || cancelled || back) { FinishInteraction("focus-or-menu"); return; }
         const auto e=Find(m_interaction->lease);
-        if (!e || e->loadStatus == LoadStatus::Failed || (!m_interaction->started && std::chrono::steady_clock::now()-m_interaction->requested > std::chrono::seconds(5))) {
-            FinishInteraction("surface-unavailable"); return;
-        }
+        if (!e || e->loadStatus == LoadStatus::Failed) { FinishInteraction("surface-unavailable"); return; }
         if (m_interaction->started) {
             if (e->loadStatus != LoadStatus::Loaded || !e->gpu || !e->gpu->Ready())
                 FinishInteraction("surface-unavailable");
             return;
         }
+        const bool fullscreen=m_interaction->presentation == API::Surfaces::Presentation::Fullscreen;
+        if (fullscreen && !e->manifest.fullscreen) { FinishInteraction("fullscreen-unsupported"); return; }
+        if (fullscreen && !fullscreenAvailable) { FinishInteraction("fullscreen-unavailable"); return; }
         if (e->loadStatus != LoadStatus::Loaded || !e->host || !e->gpu || !e->gpu->Ready()) return;
         if (!neutral) { m_neutral=0; return; }
         if (++m_neutral < 2) return;
