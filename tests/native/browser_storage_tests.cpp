@@ -53,6 +53,12 @@ int main()
     for (const auto* dir : { "webview2-runtime/gen-old", "cef-runtime/gen-other", "browser-broker/gen-keep", "browser-broker/gen-old", "bin/1.1.0" })
         fs::create_directories(local / dir);
     { std::ofstream out(local / "bin" / "osfui_webview2_host.exe"); out << "legacy"; }
+    // Shutdown's stop request skips cleanup that has not started yet.
+    std::stop_source shutdown;
+    shutdown.request_stop();
+    OSFUI::PruneBrowserRuntimeCopies(local, staged->generation / "osfui_webview2_host.exe",
+        local / "browser-broker" / "gen-keep" / "osfui_browser_broker.exe", shutdown.get_token());
+    assert(fs::exists(local / "cef-runtime" / "gen-other") && fs::exists(local / "bin"));
     OSFUI::PruneBrowserRuntimeCopies(local, staged->generation / "osfui_webview2_host.exe",
         local / "browser-broker" / "gen-keep" / "osfui_browser_broker.exe");
     assert(fs::is_regular_file(staged->generation / "osfui_webview2_host.exe"));

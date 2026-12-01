@@ -230,7 +230,8 @@ namespace OSFUI
 		std::shared_future<bool> viewFilesPreparation;  // Started by Runtime; consumed by the transport worker.
 		std::filesystem::path browserHostExeSource, browserHostExe;
 		std::filesystem::path browserBrokerExe;
-		bool                  runtimeCopiesPruned{ false };  // worker-only; once per session
+		// The first verified worker starts it; Shutdown stops and joins it after the worker.
+		std::jthread          runtimeCopiesPrune;
 		std::filesystem::path browserHostLog;  // set in Initialize; read by worker + notify drain
 		std::uint32_t adapterLuidLow{ 0 }, adapterLuidHigh{ 0 };
 		bool          adapterLuidKnown{ false };
@@ -711,11 +712,12 @@ namespace OSFUI
             }
             REX::INFO("OSF UI: verified {} browser-host pid {} up (runtime {})",
                 osfui::browser::BackendName(kCompiledBrowserBackend), *peerPid, runtimeVersion);
-            if (!std::exchange(runtimeCopiesPruned, true)) {
+            if (!runtimeCopiesPrune.joinable()) {
                 // Deleting an old ~400 MiB runtime must not delay the first frame.
-                std::thread([root = LocalOsfuiDir(), host = browserHostExe, broker = browserBrokerExe] {
-                    PruneBrowserRuntimeCopies(root, host, broker);
-                }).detach();
+                runtimeCopiesPrune = std::jthread([root = LocalOsfuiDir(), host = browserHostExe,
+                    broker = browserBrokerExe](std::stop_token stop) {
+                    PruneBrowserRuntimeCopies(root, host, broker, stop);
+                });
             }
 
 			using OutItem = osfui::browser::BoundedQueue<std::string>::Item;
@@ -1081,6 +1083,11 @@ namespace OSFUI
 			m_impl->Stop();
 			// Preparation may be the only active job if no view was ever opened.
 			if (m_impl->viewFilesPreparation.valid()) m_impl->viewFilesPreparation.wait();
+			// Stop() joined the worker that started cleanup; at most one copy removal remains.
+			if (m_impl->runtimeCopiesPrune.joinable()) {
+				m_impl->runtimeCopiesPrune.request_stop();
+				m_impl->runtimeCopiesPrune.join();
+			}
 		}
 	}
 

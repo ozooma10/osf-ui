@@ -203,12 +203,19 @@ namespace OSFUI
     }
 
     void PruneBrowserRuntimeCopies(const std::filesystem::path& localRoot,
-        const std::filesystem::path& hostExe, const std::filesystem::path& brokerExe)
+        const std::filesystem::path& hostExe, const std::filesystem::path& brokerExe, std::stop_token stop)
     {
         // Keeps only the copies this launch uses; switching editions or leaving MO2 removes them all.
-        PruneCopies(localRoot / "cef-runtime", hostExe.parent_path(), "CEF runtime");
-        PruneCopies(localRoot / "webview2-runtime", hostExe.parent_path(), "WebView2 helper");
-        PruneCopies(localRoot / "browser-broker", brokerExe.parent_path(), "browser broker");
+        const struct { const char* folder; std::filesystem::path keep; std::string_view label; } roots[] = {
+            { "cef-runtime", hostExe.parent_path(), "CEF runtime" },
+            { "webview2-runtime", hostExe.parent_path(), "WebView2 helper" },
+            { "browser-broker", brokerExe.parent_path(), "browser broker" },
+        };
+        for (const auto& root : roots) {
+            if (stop.stop_requested()) return;
+            PruneCopies(localRoot / root.folder, root.keep, root.label);
+        }
+        if (stop.stop_requested()) return;
         // Earlier releases mirrored the WebView2 helper (and older versioned copies) into bin.
         std::error_code ec;
         const auto removed = std::filesystem::remove_all(localRoot / "bin", ec);

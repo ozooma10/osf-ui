@@ -2,6 +2,8 @@
 
 #include "BrowserBackend.h"
 #include <filesystem>
+#include <optional>
+#include <stop_token>
 #include <string>
 
 namespace OSFUI
@@ -31,6 +33,8 @@ namespace OSFUI
     std::optional<std::filesystem::path> PrepareBrowserBroker(const std::filesystem::path& dataDir,
         const std::filesystem::path& localRoot);
     // Call only after the helper launched from hostExe has connected; older copies are no longer needed.
+    // A stop request skips the remaining copy roots; an interrupted root is retried next launch.
     void PruneBrowserRuntimeCopies(const std::filesystem::path& localRoot,
-        const std::filesystem::path& hostExe, const std::filesystem::path& brokerExe);
+        const std::filesystem::path& hostExe, const std::filesystem::path& brokerExe,
+        std::stop_token stop = {});
 }
