@@ -297,7 +297,7 @@ namespace OSFUI
 
 		static constexpr std::size_t kMaxOutbound = 512;
 		osfui::browser::BoundedQueue<std::string> outbound{ kMaxOutbound };
-		BrowserHostRetirement retirement{ kMaxOutbound }; // Runtime-owned; joins before Impl destruction.
+		BrowserHostRetirement retirement{ kMaxOutbound }; // Runtime-owned; joins before Impl destruction. Replay: stateMutex.
 
 		bool IsRunning() const { return lifecycle.load(std::memory_order_acquire) == Lifecycle::Running; }
 		bool IsStarting() const { return lifecycle.load(std::memory_order_acquire) == Lifecycle::Starting; }
@@ -335,9 +335,9 @@ namespace OSFUI
 		{
 			// Rehydration starts as soon as retirement is requested. Preserve its
 			// messages separately so the old writer can never consume the replay.
+			// SendOrQueue callers hold stateMutex, which serializes the replay.
 			if (a_queueBeforeConnect && lifecycle.load(std::memory_order_acquire) == Lifecycle::Stopping) {
-				return retirement.Push(Json::Dump(a_msg), CoalesceKey(a_msg)) !=
-					BrowserHostRetirement::Queue::PushResult::Full;
+				return retirement.Push(Json::Dump(a_msg), CoalesceKey(a_msg));
 			}
 			if (!a_queueBeforeConnect && !IsRunning()) {
 				return false;
@@ -353,7 +353,7 @@ namespace OSFUI
 
 		void Send(const json& a_msg) { Enqueue(a_msg, false); }
 
-		// Queue the connection snapshot before any events.
+		// Queue the connection snapshot before any events. Requires stateMutex.
 		void SendOrQueue(const json& a_msg) { Enqueue(a_msg, true); }
 
 		bool PublishConnected(std::vector<osfui::browser::BoundedQueue<std::string>::Item> a_bootstrap)

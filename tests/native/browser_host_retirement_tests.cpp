@@ -8,7 +8,6 @@
 int main()
 {
 	using OSFUI::BrowserHostRetirement;
-	using Result = BrowserHostRetirement::Queue::PushResult;
 	using namespace std::chrono_literals;
 	BrowserHostRetirement retirement(3);
 	std::promise<void> entered, release;
@@ -19,11 +18,10 @@ int main()
 	CHECK(retirement.Pending());
 	CHECK(!retirement.TakeReady()); // Runtime polling never waits on the old host.
 	CHECK(!retirement.Start([] { throw std::runtime_error("overlapping retirement"); }));
-	CHECK(retirement.Push("state-one", "state") == Result::Queued);
-	CHECK(retirement.Push("state-two", "state") == Result::Coalesced);
-	CHECK(retirement.Push("command", {}) == Result::Queued);
-	CHECK(retirement.Push("state-three", "state") == Result::Queued);
-	CHECK(retirement.Push("excess", {}) == Result::Full);
+	CHECK(retirement.Push("first", {}));
+	CHECK(retirement.Push("second", "key")); // Keys travel with the replay; nothing coalesces here.
+	CHECK(retirement.Push("third", "key"));
+	CHECK(!retirement.Push("excess", {})); // Past capacity: dropped, and the completion overflows.
 	CHECK(!retirement.TakeReady()); // Replay must not reach the retiring writer.
 	release.set_value();
 	retirement.Wait();
@@ -31,11 +29,12 @@ int main()
 	CHECK(completed && completed->overflow && !completed->error);
 	CHECK(finished.load() && !retirement.Pending());
 	CHECK(completed->replay.size() == 3);
-	CHECK(completed->replay[0].value == "state-two");
-	CHECK(completed->replay[1].value == "command");
-	CHECK(completed->replay[2].value == "state-three");
+	CHECK(completed->replay[0].value == "first");
+	CHECK(completed->replay[1].value == "second" && completed->replay[1].coalesceKey == "key");
+	CHECK(completed->replay[2].value == "third");
 	CHECK(!retirement.TakeReady()); // Completion is consumed exactly once.
 
+	CHECK(retirement.Push("stale", {})); // Start discards anything pushed between retirements.
 	CHECK(retirement.Start([] {}));
 	retirement.Wait();
 	const auto next = retirement.TakeReady();
