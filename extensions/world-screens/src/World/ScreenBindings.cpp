@@ -1,7 +1,6 @@
 #include "World/ScreenBindings.h"
 #include "World/ScreenMaterial.h"
 #include "World/WorldAssets.h"
-#include "Core/NativeMainThreadQueue.h"
 #include "RE/N/NiNode.h"
 #include "REX/FModule.h"
 #include <unordered_set>
@@ -25,14 +24,24 @@ namespace OSFUI::ScreenBindings
         bool enabled{};
         bool replacingSession{};
         std::unordered_set<std::uint32_t> bases;
-        bool vanillaFixture{};
 
         bool Admitted(RE::TESObjectREFR* ref)
         {
             if (!ref || ref->IsDeleted() || !ref->data.objectReference) return false;
             const auto base=ref->data.objectReference->GetFormID();
-            return (vanillaFixture && base == 0xC499F && ref->GetFormID() < 0xFF000000) ||
-                (bases.contains(base) && ref->data.objectReference->Is(RE::FormType::kACTI));
+            return bases.contains(base) && ref->data.objectReference->Is(RE::FormType::kACTI);
+        }
+
+        // Run with mutex held. Retires every token; keeps only bindings whose original material must be restored.
+        void RetireTokens()
+        {
+            for (auto it=bindings.begin();it!=bindings.end();) {
+                if (!it->second.applied) { it=bindings.erase(it); continue; }
+                auto& binding=it++->second;
+                binding.token=0;
+                binding.view.clear();
+                binding.refresh=true;
+            }
         }
 
         bool Nodes(RE::NiAVObject* object, std::vector<std::uintptr_t>& nodes, unsigned depth = 0)
@@ -54,14 +63,6 @@ namespace OSFUI::ScreenBindings
         views = {a_views.begin(),a_views.end()};
         enabled = ScreenMaterial::Supported();
         bases = {a_bases.begin(), a_bases.end()};
-        vanillaFixture = false;
-    }
-
-    void Enable(std::vector<std::string> a_views, std::uint32_t a_dynamicBase)
-    {
-        Enable(std::move(a_views), std::vector<std::uint32_t>{a_dynamicBase});
-        std::lock_guard lock(mutex);
-        vanillaFixture = true;
     }
 
     std::uint32_t Bind(std::uint32_t a_ref, std::string_view a_view)
@@ -97,13 +98,7 @@ namespace OSFUI::ScreenBindings
     void Reset()
     {
         std::lock_guard lock(mutex);
-        for (auto it=bindings.begin();it!=bindings.end();) {
-            if (!it->second.applied) { it=bindings.erase(it); continue; }
-            auto& binding=it++->second;
-            binding.token=0;
-            binding.view.clear();
-            binding.refresh=true;
-        }
+        RetireTokens();
         // Never reuse tokens, including across save replacement.
     }
 
@@ -121,13 +116,7 @@ namespace OSFUI::ScreenBindings
         // The caller receives SaveLoadEvent BEGIN before world teardown.
         std::lock_guard lock(mutex);
         replacingSession=true;
-        for (auto it=bindings.begin();it!=bindings.end();) {
-            if (!it->second.applied) { it=bindings.erase(it); continue; }
-            auto& binding=it++->second;
-            binding.token=0;
-            binding.view.clear();
-            binding.refresh=true;
-        }
+        RetireTokens();
         // Retain only scalar restoration metadata for a scene the loader reuses.
         // A new model-load callback discards it before capturing its original.
     }
@@ -137,13 +126,6 @@ namespace OSFUI::ScreenBindings
         std::lock_guard lock(mutex);
         replacingSession=false;
         for (auto& [id,binding]:bindings) binding.refresh=true;
-    }
-
-    std::uint32_t Token(std::uint32_t a_ref)
-    {
-        std::lock_guard lock(mutex);
-        const auto it=bindings.find(a_ref);
-        return it==bindings.end() ? 0 : it->second.token;
     }
 
     std::unordered_map<std::string,std::uint32_t> CountBindings()
@@ -240,9 +222,9 @@ namespace OSFUI::ScreenBindings
         }
     }
 
+    // Only from the NativeMainThreadQueue task, so always on the engine main thread.
     void Tick()
     {
-        if (!NativeMainThreadQueue::SnapshotState().insideDrain) return;
         auto* ui=RE::UI::GetSingleton();
         if (!ui) return;
         static bool wasMainMenu{};

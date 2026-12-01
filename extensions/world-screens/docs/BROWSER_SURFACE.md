@@ -14,11 +14,11 @@ with a 64-pixel chrome band. Other world views can opt into fullscreen with
 `"fullscreen": true`. Only the reserved view can declare a `browser` object.
 [Shipped manifest](../data/SFSE/Plugins/OSF/UI/views/osfui.browser/tv/manifest.json)
 
-World Screens acquires core's Surfaces ABI 1.3. This includes fullscreen
-interaction (1.1), audio scenes (1.2) and the logical screen count (1.3).
-Consumers use the extension's World Screens ABI 1.1 or the Papyrus API.
-`BeginInteraction` requests in-world keyboard/controller interaction.
-`BeginInteractionWith` selects the presentation explicitly. In Papyrus,
+World Screens acquires core's Surfaces ABI 1.0, which includes fullscreen
+interaction, audio scenes and the logical screen count. Consumers use the
+extension's World Screens ABI 1.0 or the Papyrus API. `BeginInteraction`
+takes `InteractionOptions`: the default requests in-world keyboard/controller
+interaction; `Presentation::Fullscreen` requests fullscreen. In Papyrus,
 `OpenFullscreen(handle)` returning true means the request was queued. Admission
 requires a ready binding and frame, two ticks of neutral input, and game focus
 that allows the menu to open. [Core ABI](../../../sdk/OSFUI_Surfaces.h) ·
@@ -126,12 +126,10 @@ scenes silence output. These rules apply during Watch as well as in the world.
 ## Verification
 
 The fullscreen fixture checks page identity, pointer mapping, pause and input
-release. The game-validation report records world rendering and host recovery
-for both editions. [Fullscreen fixture](../tests/manual/README.md) ·
-[World Screens game validation](../../../docs/reviews/world-screens-game-validation-2026-10-21.md)
+release. [Fullscreen fixture](../tests/manual/README.md)
 
 The audio records cover camera-relative playback, multiple TVs, Watch/close
 continuity, save/load and retirement on cell detach. Physical-controller
 coverage, endpoint changes, suspend/resume and audio/video synchronization
-have separate acceptance requirements. [WebView2 validation](../../../tools/profiling/webview2-game-audio/VALIDATION.md) ·
+have separate acceptance requirements.
 [CEF production audio acceptance, October 20](https://github.com/ozooma10/osf-ui/blob/9d6d0c251a19b4f258823734936a27d6ab2a66a1/extensions/world-screens/docs/BROWSER_SURFACE.md#cef-production-audio-acceptance--2026-10-20)

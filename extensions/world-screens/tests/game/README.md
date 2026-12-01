@@ -76,5 +76,3 @@ re-entry. Configure SSSE through its real company menus, dismiss the quote dialo
 then save/load and require a new document ID with fresh selected-company data.
 Physical controller, all-game and outpost coverage require separate acceptance.
 The historical Starcade `tests/cabinet` prototype is not this integration runner.
-See [the recorded addon validation](../../ADDON_VALIDATION.md) for the successful
-2026-10-19 run and its exact evidence.

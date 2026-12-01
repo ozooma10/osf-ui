@@ -12,8 +12,6 @@ namespace OSFUI::ScreenBindings
     // Tokens are process-unique and session-scoped. Every admitted base has
     // passed the supported-model check before its ID reaches this registry.
     void Enable(std::vector<std::string> a_views, std::vector<std::uint32_t> a_bases);
-    // Private fixture entry point, including vanilla DisplayScreen5 references.
-    void Enable(std::vector<std::string> a_views, std::uint32_t a_dynamicBase = 0);
     std::uint32_t Bind(std::uint32_t a_ref, std::string_view a_view);
     bool Unbind(std::uint32_t a_token);
     void Reset();
@@ -22,7 +20,6 @@ namespace OSFUI::ScreenBindings
     void Invalidate(std::uint32_t a_ref);
     void BeginSessionReplacement();
     void EndSessionReplacement();
-    std::uint32_t Token(std::uint32_t a_ref);
     struct Selection
     {
         std::uint32_t reference{};

@@ -4,7 +4,6 @@
 
 #include "Composite/D3D12Prologue.h"
 #include "Composite/EngineD3D12.h"
-#include "Core/Ids.h"
 #include "Core/Log.h"
 #include "REL/Utility.h"
 #include "Win32Util.h"
@@ -44,7 +43,6 @@ namespace OSFUI::WorldTexture
 		struct MemoryAccounting
 		{
 			std::atomic<std::uint64_t> resident{ 0 };
-			std::atomic<std::uint64_t> retired{ 0 };
 		};
 
 		struct Output
@@ -58,10 +56,8 @@ namespace OSFUI::WorldTexture
 			~Output()
 			{
 				SafeRelease(texture);
-				if (accounting) {
+				if (accounting)
 					accounting->resident.fetch_sub(bytes);
-					accounting->retired.fetch_add(1);
-				}
 			}
 		};
 
@@ -112,7 +108,7 @@ namespace OSFUI::WorldTexture
 
 		struct Surface
 		{
-			SurfaceStats            stats;
+			SurfaceDesc             view;
 			std::uint64_t           lastCompletion{ 0 };
 			std::shared_ptr<Output> output;
 			WorldAssets::Key        asset;
@@ -146,7 +142,6 @@ namespace OSFUI::WorldTexture
 			MemoryAccounting                             memory;
 			std::uint64_t                                budgetBytes{ kDefaultBudgetBytes };
 			std::uint64_t                                nextOutput{ 1 };
-			std::uint64_t                                allocationDeferrals{ 0 };
 			std::uint64_t                                clock{ 0 };
 			std::size_t                                  count{ 0 };
 			std::size_t                                  nextSurface{ 0 };
@@ -256,10 +251,9 @@ namespace OSFUI::WorldTexture
 				auto& surface = state.surfaces[lease->surface];
 				surface.lastUse = ++state.clock;
 				original(device, lease->output->texture, &replacement, handle);
-				++surface.stats.boundDescriptors;
 				RefreshWork(state);
 				REX::INFO("WorldTexture: '{}' asset '{}' bound to output {} (engine owners {})",
-					surface.stats.id, surface.stats.texture, lease->output->generation, lease->output->engineOwners.load());
+					surface.view.id, surface.view.texture, lease->output->generation, lease->output->engineOwners.load());
 				lease->Release();
 				return;
 			}
@@ -289,7 +283,7 @@ namespace OSFUI::WorldTexture
 
 		// Run only with queueMutex and mutex held. After the final engine owner
 		// disappears, order a fence after prior DIRECT submissions as well as
-		// our copies. Snapshot alone must never make an output GPU-retireable.
+		// our copies.
 		bool QueueRetirements(State& state)
 		{
 			if (state.gpuFailed)
@@ -305,7 +299,7 @@ namespace OSFUI::WorldTexture
 					return false;
 				}
 				output->retirementFence = completion;
-				REX::INFO("WorldTexture: '{}' output {} queued retirement fence {} after final engine owner", surface.stats.id, output->generation, completion);
+				REX::INFO("WorldTexture: '{}' output {} queued retirement fence {} after final engine owner", surface.view.id, output->generation, completion);
 			}
 			return true;
 		}
@@ -329,10 +323,9 @@ namespace OSFUI::WorldTexture
 			std::erase_if(a_state.initializations, [&](const auto& init) { return init->completion <= completed; });
 			for (auto& surface : a_state.surfaces) {
 				if (surface.evictRequested && (!surface.feed || a_state.service->IsIdle(surface.feed)) && SafeToRetire(surface.output, completed)) {
-					REX::INFO("WorldTexture: '{}' evicted output {} after engine and GPU retirement", surface.stats.id, surface.output->generation);
+					REX::INFO("WorldTexture: '{}' evicted output {} after engine and GPU retirement", surface.view.id, surface.output->generation);
 					surface.output.reset();
 					surface.evictRequested = false;
-					surface.stats.lastCompletedFrame = 0;
 				}
 			}
 			return true;
@@ -342,7 +335,7 @@ namespace OSFUI::WorldTexture
 		// Stable textures are shader-readable before and after every submission;
 		// the engine never sees our temporary COPY_DEST state.
 
-        void CopyPending(State& state, ExecuteFn)
+        void CopyPending(State& state)
         {
             std::scoped_lock lock(state.mutex);
             if (!state.installed || state.gpuFailed || !state.service) return;
@@ -352,11 +345,7 @@ namespace OSFUI::WorldTexture
             for (auto& surface : state.surfaces) {
                 // An unloaded cell's material has no engine owner: nothing samples the output.
                 if (!surface.feed || !surface.demanded || !surface.output || !surface.output->engineOwners.load()) continue;
-                const auto frame=state.service->CopyFrame(surface.feed,surface.output->texture,surface.output->generation,state.engine.directQueue);
-                surface.stats.submittedFrames=frame.submitted;
-                surface.stats.completedFrames=frame.completed;
-                surface.stats.lastCompletedFrame=frame.ready ? frame.completed : 0;
-                surface.stats.gpuFailed=frame.failed;
+                state.service->CopyFrame(surface.feed,surface.output->texture,surface.output->generation,state.engine.directQueue);
             }
             RefreshWork(state);
         }
@@ -375,7 +364,7 @@ namespace OSFUI::WorldTexture
 			}
 			std::scoped_lock queueLock(state.queueMutex);
             struct Guard { Guard(){insideSubmit=true;} ~Guard(){insideSubmit=false;} } guard;
-			CopyPending(state, original);
+			CopyPending(state);
 			original(a_queue, a_count, a_lists);
 		}
 
@@ -403,17 +392,15 @@ namespace OSFUI::WorldTexture
 				return {};
 			D3D12_RESOURCE_DESC desc{};
 			desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-			desc.Width = surface.stats.width;
-			desc.Height = surface.stats.height;
+			desc.Width = surface.view.width;
+			desc.Height = surface.view.height;
 			desc.DepthOrArraySize = 1;
 			desc.MipLevels = 1;
 			desc.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
 			desc.SampleDesc.Count = 1;
 			const auto allocation = device->GetResourceAllocationInfo(0, 1, &desc);
 			if (allocation.SizeInBytes == kFenceFailure || allocation.SizeInBytes > state.budgetBytes) {
-				++state.allocationDeferrals;
-				++surface.stats.allocationDeferrals;
-				REX::WARN("WorldTexture: '{}' output exceeds {} byte budget; material remains its placeholder", surface.stats.id, state.budgetBytes);
+				REX::WARN("WorldTexture: '{}' output exceeds {} byte budget; material remains its placeholder", surface.view.id, state.budgetBytes);
 				return {};
 			}
 			while (state.memory.resident.load() > state.budgetBytes - allocation.SizeInBytes) {
@@ -425,15 +412,12 @@ namespace OSFUI::WorldTexture
 						oldest = &candidate;
 				}
 				if (!oldest) {
-					++state.allocationDeferrals;
-					++surface.stats.allocationDeferrals;
 					REX::WARN("WorldTexture: '{}' allocation deferred: {} / {} bytes resident, remaining outputs owned by engine/GPU; retry on asset reload",
-						surface.stats.id, state.memory.resident.load(), state.budgetBytes);
+						surface.view.id, state.memory.resident.load(), state.budgetBytes);
 					return {};
 				}
-				REX::INFO("WorldTexture: '{}' output {} evicted under memory pressure", oldest->stats.id, oldest->output->generation);
+				REX::INFO("WorldTexture: '{}' output {} evicted under memory pressure", oldest->view.id, oldest->output->generation);
 				oldest->output.reset();
-				oldest->stats.lastCompletedFrame = 0;
 			}
 			auto                  output = std::make_shared<Output>();
 			auto                  init = std::make_unique<Initialization>();
@@ -470,9 +454,9 @@ namespace OSFUI::WorldTexture
 			if (FAILED(init->upload->Map(0, &noRead, &mapped)))
 				return {};
 			std::memset(mapped, 0, static_cast<std::size_t>(uploadBytes));
-			for (std::uint32_t row = 0; row < surface.stats.height; ++row) {
+			for (std::uint32_t row = 0; row < surface.view.height; ++row) {
 				auto* pixels = reinterpret_cast<std::uint32_t*>(static_cast<std::byte*>(mapped) + footprint.Offset + row * footprint.Footprint.RowPitch);
-				std::fill_n(pixels, surface.stats.width, 0xff000000u);
+				std::fill_n(pixels, surface.view.width, 0xff000000u);
 			}
 			init->upload->Unmap(0, nullptr);
 			D3D12_TEXTURE_COPY_LOCATION source{};
@@ -500,7 +484,7 @@ namespace OSFUI::WorldTexture
 			}
 			pending->completion = completion;
 			REX::INFO("WorldTexture: '{}' allocated output {} ({} bytes; {} / {} resident)",
-				surface.stats.id, output->generation, output->bytes, state.memory.resident.load(), state.budgetBytes);
+				surface.view.id, output->generation, output->bytes, state.memory.resident.load(), state.budgetBytes);
 			return output;
 		}
 
@@ -512,45 +496,15 @@ namespace OSFUI::WorldTexture
 		std::scoped_lock lock(state.mutex);
 		if (state.hooksAttempted || budgetBytes == 0)
 			return false;
-		for (std::size_t i = 0; i < descriptions.size(); ++i) {
-			const auto& desc = descriptions[i];
-			if (desc.id.empty() || !WorldAssets::IsGeneratedPath(desc.texture) || desc.texture != WorldAssets::TexturePath(desc.id) ||
-				desc.width == 0 || desc.height == 0 || desc.width > 4096 || desc.height > 4096) {
-				REX::ERROR("WorldTexture: '{}' has an invalid or foreign generated texture binding", desc.id);
-				return false;
-			}
-			for (std::size_t j = 0; j < i; ++j) {
-				if (Ids::EqualsCaseInsensitiveAscii(descriptions[j].id, desc.id) || WorldAssets::KeyForPath(descriptions[j].texture) == WorldAssets::KeyForPath(desc.texture)) {
-					REX::ERROR("WorldTexture: duplicate feed or asset claim: '{}' / '{}'", desc.id, descriptions[j].id);
-					return false;
-				}
-			}
-		}
 		state.surfaces.resize(descriptions.size());
 		state.count = descriptions.size();
 		state.budgetBytes = budgetBytes;
 		for (std::size_t i = 0; i < state.count; ++i) {
-			const auto& desc = descriptions[i];
-			state.surfaces[i].stats = { .id = desc.id, .texture = desc.texture, .width = desc.width, .height = desc.height };
-			state.surfaces[i].asset = WorldAssets::KeyForPath(desc.texture);
+			state.surfaces[i].view = descriptions[i];
+			state.surfaces[i].asset = WorldAssets::KeyForPath(descriptions[i].texture);
 		}
 		state.enabled.store(state.count != 0, std::memory_order_release);
 		return true;
-	}
-
-	void RequestEviction(std::size_t index)
-	{
-		auto&            state = GetState();
-		std::scoped_lock lock(state.mutex);
-		if (index < state.count)
-			state.surfaces[index].evictRequested = true;
-	}
-
-	CacheStats SnapshotCache()
-	{
-		auto&            state = GetState();
-		std::scoped_lock lock(state.mutex);
-		return { state.budgetBytes, state.memory.resident.load(), state.memory.retired.load(), state.allocationDeferrals };
 	}
 
 	bool Install()
@@ -619,10 +573,9 @@ namespace OSFUI::WorldTexture
             if (surface.demanded) surface.residentAt=now;
             surface.evictRequested=!surface.demanded;
             if (surface.demanded) {
-                if (!surface.feed) surface.feed=state.service->Acquire(surface.stats.id.c_str());
+                if (!surface.feed) surface.feed=state.service->Acquire(surface.view.id.c_str());
             } else if (surface.feed && (!bound || now-surface.residentAt >= kFeedGrace) && state.service->IsIdle(surface.feed)) {
                 state.service->Release(surface.feed); surface.feed=0;
-                surface.stats.lastCompletedFrame=0;
             }
         }
         RefreshWork(state);
@@ -632,24 +585,4 @@ namespace OSFUI::WorldTexture
         auto& state=GetState(); std::scoped_lock lock(state.mutex);
         return index<state.count ? state.surfaces[index].feed : 0;
     }
-
-	std::vector<SurfaceStats> Snapshot()
-	{
-		auto&            state = GetState();
-		std::scoped_lock lock(state.mutex);
-		(void)RetireCopies(state);
-		std::vector<SurfaceStats> result;
-		result.reserve(state.count);
-		for (std::size_t i = 0; i < state.count; ++i) {
-			result.push_back(state.surfaces[i].stats);
-			if (const auto& output = state.surfaces[i].output) {
-				result.back().outputGeneration = output->generation;
-				result.back().residentBytes = output->bytes;
-				result.back().engineOwners = output->engineOwners.load();
-			}
-			result.back().evictionPending = state.surfaces[i].evictRequested;
-			result.back().gpuFailed = result.back().gpuFailed || state.gpuFailed;
-		}
-		return result;
-	}
 }

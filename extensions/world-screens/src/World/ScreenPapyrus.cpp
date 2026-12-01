@@ -52,7 +52,7 @@ namespace OSFUI::ScreenPapyrus
 		bool OpenFullscreen(PapVM&, std::uint32_t, std::monostate, RE::BSFixedString handle)
 		{
 			const auto token=ParseHandle(handle);
-			return token && Extension::Screens().BeginInteractionWith(token,{.presentation=API::Surfaces::Presentation::Fullscreen},OnFullscreenInteraction,nullptr)!=0;
+			return token && Extension::Screens().BeginInteraction(token,{.presentation=API::Surfaces::Presentation::Fullscreen},OnFullscreenInteraction,nullptr)!=0;
 		}
 
     }

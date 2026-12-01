@@ -6,7 +6,7 @@ fullscreen, choose a website, then close it to keep playing on the TV.
 This content mod contains Papyrus scripts and game records. Install matching
 builds of **OSF UI** and **OSF UI - World Screens**, along with their SFSE, Address
 Library and OSF Settings dependencies. World Screens requires the core's
-surfaces ABI 1.3.
+surfaces ABI 1.0.
 
 ## Install and use
 

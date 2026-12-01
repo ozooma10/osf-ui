@@ -3,7 +3,7 @@
 
 namespace OSFUI::API::Surfaces
 {
-    // ABI 1.2. Copied by value; no engine pointers cross the DLL/host boundary.
+    // Copied by value; no engine pointers cross the DLL/host boundary.
     inline constexpr std::uint32_t kMaxAudioEmitters = 32;
     struct AudioVector { float x{}, y{}, z{}; };
     struct AudioEmitter { std::uint32_t id{}; AudioVector position; };

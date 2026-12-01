@@ -5,7 +5,7 @@ Optional extension for material-backed web displays in Starfield. Development ve
 
 Install one OSF UI backend edition, then this extension and a content mod that provides
 screens. **Use OSF UI from the same source revision as World Screens.** The extension
-requests the `OSFUI_RequestSurfaces` ABI 1.3 at startup and disables itself when
+requests the `OSFUI_RequestSurfaces` ABI 1.0 at startup and disables itself when
 the interface is missing or incompatible.
 
 This extension has one backend-independent DLL, `SFSE/Plugins/OSFUIWorldScreens.dll`.
@@ -33,7 +33,6 @@ browser stays muted so startup or capture failure cannot fall back to ordinary o
 The WebView2 route depends on a Chromium extension allowlist switch. The October
 20 game run on runtime 155.0.4283.62 verified positional tones, public video
 playback and recovery after the audio collector crashed.
-[WebView2 game-audio results and limits](../../tools/profiling/webview2-game-audio/VALIDATION.md)
 
 ## Ownership and supported screens
 
@@ -125,34 +124,22 @@ For native consumers include `sdk/OSFUI_WorldScreens.h` (plus `OSFUI_Surfaces.h`
 a session-local token. Do not serialize native tokens; save the chosen view ID and
 rebind after loading. Papyrus handles additionally carry a process UUID to reject old saves.
 
-Native `BeginInteraction(binding, callback, context)` requests exclusive input. Admission
-waits for the selected material, a completed frame, neutral keys/buttons, and available
-core input integration. The callback reports `Started` then `Ended`, or `Rejected`.
+Native `BeginInteraction(binding, options, callback, context)` requests exclusive
+input. Admission waits for the selected material, a completed frame, neutral
+keys/buttons, and available core input integration. The callback reports `Started` then `Ended`, or `Rejected`.
 Keep its context alive until the terminal callback; callbacks run on the core runtime tick.
 The page receives `ui.interaction` with `active`, and the ordinary `ui.gamepad` events.
 Use `osfui.gamepadMode` for raw controller input. Escape, controller Back, menu opening,
 focus loss, invalidation, and browser failure end capture. In-world interaction does not
 pause gameplay or provide mouse pointing. Content owns proximity/combat/activation policy.
 
-ABI 1.1 adds `BeginInteractionWith(binding, options, callback, context)` (the `Client`
-overload taking `InteractionOptions`). `Presentation::Fullscreen` behaves like a pausing
-menu: the cursor is shown, the screen's page is drawn letterboxed over the game at its
-manifest resolution, and the mouse is routed to it. The page keeps running on the world
+`InteractionOptions{}` selects `Presentation::InWorld`. `Presentation::Fullscreen`
+behaves like a pausing menu: the cursor is shown, the screen's page is drawn
+letterboxed over the game at its manifest resolution, and the mouse is routed to it. The page keeps running on the world
 screen when the interaction ends. Only views whose manifest sets `"fullscreen": true` are
 admitted; others end `Rejected` with reason `fullscreen-unsupported`. Papyrus uses
 `OSFUIWorldScreens.OpenFullscreen(handle)`. Choose a manifest resolution that stays legible
 fullscreen; it is never resized.
-
-## Migrate prototype consumers
-
-- Replace `OSFUI_Screens.h` and its prototype namespace with `OSFUI_WorldScreens.h`
-  and `OSFUI::API::WorldScreens`. Rebuild native consumers; the old export is not aliased.
-- Replace `OSFUI.BindScreen` / `OSFUI.UnbindScreen` with `OSFUIWorldScreens.*` and
-  recompile Papyrus. Keep ordinary OSF UI message/state calls in `OSFUI`.
-- Move catalogs from `OSF/UI/screens` to `OSF/WorldScreens/screens`. Keep view folders
-  in `OSF/UI/views`, and keep existing generated texture/material paths.
-- Replace the monolithic prototype OSFUI DLL with the matching current core plus this
-  extension. Do not install two core editions or copy the old core over the new one.
 
 `tools/world_content.py` provides the shared BA2, NIF and plugin authoring helpers
 used by the migrated Starcade and SSSE builders. It preserves placement hierarchy
@@ -182,9 +169,6 @@ checks are separate from actual GPU, input, and save/load acceptance in Starfiel
 The old monolithic prototype's runtime results do not validate these newly split DLLs.
 
 The migrated addon runner is documented in [tests/game](tests/game/README.md).
-The [2026-10-19 addon validation](ADDON_VALIDATION.md) records fresh Starcade and
-SSSE WebView2 and CEF game results, keyboard/focus checks, ship workshop placement,
-deployment hashes and the remaining acceptance gaps.
 
 Before release, exercise core alone and core plus extension with each browser edition:
 simultaneous/mirrored feeds, overlay switching, controller/keyboard exit, focus loss,

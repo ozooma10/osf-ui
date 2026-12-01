@@ -1,6 +1,5 @@
 #include "World/ScreenAudio.h"
 #include "World/ScreenBindings.h"
-#include "Core/NativeMainThreadQueue.h"
 #include "RE/N/NiCamera.h"
 #include "RE/S/SceneGraph.h"
 #include "RE/I/INIPrefSettingCollection.h"
@@ -13,7 +12,6 @@ namespace OSFUI::ScreenAudio
     {
         using namespace osfui::browser::audio;
         AudioScene scene;
-        if (!NativeMainThreadQueue::SnapshotState().insideDrain) return scene;
         auto* ui=RE::UI::GetSingleton();
         if (!ui || ui->IsMenuOpen(RE::BSFixedString("MainMenu")) ||
             ui->IsMenuOpen(RE::BSFixedString("LoadingMenu"))) return scene;

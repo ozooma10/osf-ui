@@ -8,7 +8,7 @@ struct ID3D12Resource;
 
 namespace OSFUI::API::Surfaces
 {
-    inline constexpr std::uint32_t kVersion = 0x00010003;
+    inline constexpr std::uint32_t kVersion = 0x00010000;
     using Handle = std::uint64_t;
     using Interaction = std::uint64_t;
     struct View { const char* id; const char* texture; std::uint32_t width, height; };
@@ -17,14 +17,13 @@ namespace OSFUI::API::Surfaces
     using Tick = void (*)(void*, bool dataLoaded) noexcept;
     enum class Phase : std::uint32_t { Started, Ended, Rejected };
     using InteractionCallback = void (*)(Interaction, Phase, const char* reason, void*) noexcept;
-    // 1.1. InWorld: exclusive keyboard/controller, no pointer, pause, or overlay.
+    // InWorld: exclusive keyboard/controller, no pointer, pause, or overlay.
     // Fullscreen: menu mode (pause + cursor), the surface drawn letterboxed over the game,
     // mouse routed to it. Only views whose manifest sets "fullscreen": true are admitted;
     // others end Rejected with reason "fullscreen-unsupported".
     enum class Presentation : std::uint32_t { InWorld, Fullscreen };
     struct InteractionOptions
     {
-        std::uint32_t size{ sizeof(InteractionOptions) };
         Presentation presentation{ Presentation::InWorld };
     };
     struct FrameStatus
@@ -51,15 +50,13 @@ namespace OSFUI::API::Surfaces
         virtual bool IsIdle(Handle) noexcept = 0;
         // Queued and exclusive (see Presentation). Callback: Started then Ended, or Rejected.
         // Context lives until the terminal callback.
-        virtual Interaction BeginInteraction(Handle, InteractionCallback, void*) noexcept = 0;
+        virtual Interaction BeginInteraction(Handle, const InteractionOptions&, InteractionCallback, void*) noexcept = 0;
         virtual bool EndInteraction(Interaction) noexcept = 0;
-        // 1.1. BeginInteraction with options; BeginInteraction equals InWorld presentation.
-        virtual Interaction BeginInteractionWith(Handle, const InteractionOptions&, InteractionCallback, void*) noexcept = 0;
-        // 1.2. Thread-safe snapshot from the extension's verified engine drain.
+        // Thread-safe snapshot from the extension's verified engine drain.
         // Reserved browser view only. Refresh at least every second; missing or
         // invalid scenes fail silent. An empty scene immediately removes all TVs.
         virtual bool PublishAudioScene(const char* view, const AudioScene&) noexcept = 0;
-        // 1.3. Number of logical screen bindings, including temporarily unloaded references.
+        // Number of logical screen bindings, including temporarily unloaded references.
         // Independent of shared feed leases and distance-filtered audio emitters. Thread-safe.
         virtual bool PublishScreenCount(const char* view, std::uint32_t count) noexcept = 0;
     protected:

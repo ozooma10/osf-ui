@@ -4,7 +4,7 @@
 
 namespace OSFUI::API::WorldScreens
 {
-    inline constexpr std::uint32_t kVersion = 0x00010001;
+    inline constexpr std::uint32_t kVersion = 0x00010000;
     using Binding = std::uint32_t;
     using Interaction = Surfaces::Interaction;
     using Phase = Surfaces::Phase;
@@ -21,10 +21,9 @@ namespace OSFUI::API::WorldScreens
         virtual bool IsBound(Binding) noexcept = 0;
         // Admission waits for this binding's material and a completed browser frame.
         // The content mod owns activation distance/combat policy and gameplay state.
-        virtual Interaction BeginInteraction(Binding, Callback, void*) noexcept = 0;
+        // Fullscreen also requires the view's manifest to set "fullscreen": true.
+        virtual Interaction BeginInteraction(Binding, const InteractionOptions&, Callback, void*) noexcept = 0;
         virtual bool EndInteraction(Interaction) noexcept = 0;
-        // 1.1. Fullscreen also requires the view's manifest to set "fullscreen": true.
-        virtual Interaction BeginInteractionWith(Binding, const InteractionOptions&, Callback, void*) noexcept = 0;
     protected:
         ~IScreens() = default;
     };
@@ -44,8 +43,7 @@ namespace OSFUI::API::WorldScreens
         Binding Bind(std::uint32_t ref,const char* view) const noexcept { return api ? api->Bind(ref,view) : 0; }
         bool Unbind(Binding token) const noexcept { return api && api->Unbind(token); }
         bool IsBound(Binding token) const noexcept { return api && api->IsBound(token); }
-        Interaction BeginInteraction(Binding token,Callback fn,void* context) const noexcept { return api ? api->BeginInteraction(token,fn,context) : 0; }
-        Interaction BeginInteraction(Binding token,const InteractionOptions& options,Callback fn,void* context) const noexcept { return api ? api->BeginInteractionWith(token,options,fn,context) : 0; }
+        Interaction BeginInteraction(Binding token,const InteractionOptions& options,Callback fn,void* context) const noexcept { return api ? api->BeginInteraction(token,options,fn,context) : 0; }
         bool EndInteraction(Interaction token) const noexcept { return api && api->EndInteraction(token); }
     private:
         IScreens* api{};

@@ -44,7 +44,7 @@ namespace OSFUI::Extension
                                 if (!WorldTexture::IsInstalled() && !WorldTexture::Install()) return;
                 if (!dataLoaded) return;
                 if (!refreshPending.exchange(true)) {
-                    const auto result=NativeMainThreadQueue::Post([] {
+                    const bool posted=NativeMainThreadQueue::Post([] {
                         struct ResetPending { ~ResetPending(){ refreshPending=false; } } resetPending;
                         static bool dataInitialized{};
                         if (!dataInitialized) { ScreenBindingRuntime::OnDataLoaded(); dataInitialized=true; }
@@ -57,7 +57,7 @@ namespace OSFUI::Extension
                         }
                     },
                         "world-screen material refresh",[]{refreshPending=false;});
-                    if (result==NativeMainThreadQueue::PostResult::Unavailable) refreshPending=false;
+                    if (!posted) refreshPending=false;
                 }
                 const auto counts=ScreenBindings::CountBindings();
                 std::vector<std::uint32_t> demand;
@@ -86,7 +86,7 @@ namespace OSFUI::Extension
                     if (view==views.end()) continue;
                     const auto feed=WorldTexture::Feed(static_cast<std::size_t>(view-views.begin()));
                     if (!feed) continue;
-                    entry->coreToken=core->BeginInteractionWith(feed,entry->options,OnInteraction,entry.get());
+                    entry->coreToken=core->BeginInteraction(feed,entry->options,OnInteraction,entry.get());
                     if (!entry->coreToken) OnInteraction(0,API::Surfaces::Phase::Rejected,"core-unavailable",entry.get());
                 }
             } catch (const std::exception& error) { REX::ERROR("World Screens tick failed: {}",error.what()); }
@@ -97,12 +97,10 @@ namespace OSFUI::Extension
             std::uint32_t Bind(std::uint32_t ref,const char* view) noexcept override { return IsReady() && view ? ScreenBindings::Bind(ref,view) : 0; }
             bool Unbind(std::uint32_t token) noexcept override { return ScreenBindings::Unbind(token); }
             bool IsBound(std::uint32_t token) noexcept override { return ScreenBindings::Resolve(token).has_value(); }
-            std::uint64_t BeginInteraction(std::uint32_t binding,API::WorldScreens::Callback callback,void* context) noexcept override
-            { return BeginInteractionWith(binding,{},callback,context); }
-            std::uint64_t BeginInteractionWith(std::uint32_t binding,const API::WorldScreens::InteractionOptions& options,API::WorldScreens::Callback callback,void* context) noexcept override
+            std::uint64_t BeginInteraction(std::uint32_t binding,const API::WorldScreens::InteractionOptions& options,API::WorldScreens::Callback callback,void* context) noexcept override
             {
                 const auto selection=ScreenBindings::Resolve(binding);
-                if (!IsReady() || !callback || !selection || options.size<sizeof(API::WorldScreens::InteractionOptions)) return 0;
+                if (!IsReady() || !callback || !selection) return 0;
                 std::scoped_lock lock(interactionMutex);
                 if (interactions.size()>=64 || nextInteraction==UINT64_MAX) return 0;
                 const auto token=nextInteraction++;
@@ -128,7 +126,7 @@ namespace OSFUI::Extension
     bool Connect()
     {
         core=API::Surfaces::RequestInterface();
-        if (!core) { REX::ERROR("World Screens requires OSF UI with surface service ABI 1.3; extension disabled"); return false; }
+        if (!core) { REX::ERROR("World Screens requires OSF UI with surface service ABI 1.0; extension disabled"); return false; }
         std::vector<WorldTexture::SurfaceDesc> discovered;
         core->VisitViews([](const API::Surfaces::View& view,void* context) noexcept {
             static_cast<std::vector<WorldTexture::SurfaceDesc>*>(context)->push_back({view.id,view.texture,view.width,view.height});

@@ -5,9 +5,6 @@
 #include <cstdio>
 #include <cstdlib>
 
-namespace OSFUI::NativeMainThreadQueue {
-    QueueState SnapshotState() { QueueState state; state.insideDrain=BindingTest::insideDrain; return state; }
-}
 namespace OSFUI::WorldAssets {
     std::string ScreenMaterialPath(std::string_view view, bool) { return std::string(view); }
 }
@@ -23,6 +20,13 @@ void BindingTest::Enqueue(RE::TESObjectREFR** ref) {
     if ((*ref)->scene) OSFUI::ScreenBindings::OnSetup(*ref,(*ref)->scene,nullptr);
 }
 
+// The registry is compiled into this TU, so the test reads a reference's token directly.
+std::uint32_t Token(std::uint32_t ref) {
+    std::lock_guard lock(OSFUI::ScreenBindings::mutex);
+    const auto it=OSFUI::ScreenBindings::bindings.find(ref);
+    return it==OSFUI::ScreenBindings::bindings.end() ? 0 : it->second.token;
+}
+
 unsigned checks{};
 void Check(bool condition, const char* name) {
     ++checks;
@@ -36,7 +40,7 @@ int main() {
     a.id=0xFF001001; a.data.objectReference=&base; a.scene=&aRoot;
     b.id=0xFF001002; b.data.objectReference=&base; b.scene=&bRoot;
     RE::TESForm::forms={{a.id,&a},{b.id,&b}};
-    S::Enable({"mod/a","mod/b"},base.id);
+    S::Enable({"mod/a","mod/b"},std::vector<std::uint32_t>{base.id});
     Check(!S::Bind(a.id,"mod/a"),"unobserved references are refused");
     S::OnSetup(&a,&aRoot,&aRoot);
     Check(!S::Bind(a.id,"mod/a"),"shared cached graph is refused");
@@ -110,14 +114,14 @@ int main() {
     RE::TESForm::forms.erase(a.id);
     const auto queued=BindingTest::enqueued;
     S::Tick();
-    Check(S::Token(a.id)==nextToken && BindingTest::enqueued==queued,"unloaded reference retains selection without enqueue");
+    Check(Token(a.id)==nextToken && BindingTest::enqueued==queued,"unloaded reference retains selection without enqueue");
     Check(S::CountBindings()==std::unordered_map<std::string,std::uint32_t>{{"mod/a",1},{"mod/b",1}},
         "logical counts retain unloaded references on their selected view");
     aReplacement.id=a.id; aReplacement.data.objectReference=&base; aReplacement.scene=&rebuilt;
     RE::TESForm::forms[a.id]=&aReplacement;
     rebuilt.material=0;
     S::OnSetup(&aReplacement,&rebuilt,&source);
-    Check(S::Token(a.id)==nextToken && rebuilt.material==0,"reconstruction retains token but waits for material");
+    Check(Token(a.id)==nextToken && rebuilt.material==0,"reconstruction retains token but waits for material");
     rebuilt.material=491362;
     S::OnSetup(&aReplacement,&rebuilt,nullptr);
     Check(rebuilt.material==31,"new reference object reapplies its selected view");
@@ -128,17 +132,17 @@ int main() {
     Check(unknown.material==31,"new graph can bind after isolation proof");
     // Logical deletion precedes an unrelated object's reuse of the same ID.
     S::Invalidate(a.id);
-    Check(!S::Token(a.id) && !S::Unbind(nextToken),"deletion invalidates stale token");
+    Check(!Token(a.id) && !S::Unbind(nextToken),"deletion invalidates stale token");
     aReuse.id=a.id; aReuse.data.objectReference=&base; aReuse.scene=&reused;
     RE::TESForm::forms[a.id]=&aReuse;
     S::OnSetup(&aReuse,&reused,&source);
-    Check(!S::Token(a.id) && reused.material==491362,"reused ID inherits no selection");
-    Check(S::Token(b.id)==bToken && bRoot.material==28,"deleting one reference preserves another mirror");
+    Check(!Token(a.id) && reused.material==491362,"reused ID inherits no selection");
+    Check(Token(b.id)==bToken && bRoot.material==28,"deleting one reference preserves another mirror");
     const auto reuseToken=S::Bind(a.id,"mod/b");
     Check(reuseToken>nextToken,"reused ID obtains a fresh token");
     S::Tick();
     S::BeginSessionReplacement();
-    Check(!S::Token(a.id) && !S::Token(b.id),"load begin clears old token authority");
+    Check(!Token(a.id) && !Token(b.id),"load begin clears old token authority");
     Check(!S::Unbind(reuseToken) && !S::Unbind(bToken),"old tokens are rejected during load");
     Check(!S::Bind(a.id,"mod/a"),"binding is suspended during load");
     Check(S::CountBindings().empty(),"session replacement clears logical screen counts");
@@ -152,9 +156,7 @@ int main() {
     Check(bRoot.material==491362,"completion restores a retained scene with no loader callback");
     const auto fresh=S::Bind(a.id,"mod/a");
     Check(fresh>reuseToken,"new session cannot reuse a stale token");
-    BindingTest::insideDrain=false; const auto before=BindingTest::enqueued;
-    S::Tick(); Check(BindingTest::enqueued==before,"wrong execution context cannot enqueue");
-    BindingTest::insideDrain=true; S::Tick();
+    S::Tick();
     S::Reset(); S::Tick();
     Check(!S::Unbind(fresh) && reused.material==491362,"reset retires tokens and restores appearance");
     const auto first=S::Bind(a.id,"mod/a"); S::Tick();

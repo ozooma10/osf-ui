@@ -477,8 +477,7 @@ void SurfaceLifecycle()
     CHECK(OSFUI_RequestSurfaces(0x00020000,&actual) == nullptr && actual == 0);
     CHECK(OSFUI_RequestSurfaces(API::Surfaces::kVersion,&actual) == &service && actual == API::Surfaces::kVersion);
     CHECK(OSFUI_RequestSurfaces(0x00010000,&actual) == &service);
-    CHECK(OSFUI_RequestSurfaces(0x00010001,&actual) == &service);
-    CHECK(OSFUI_RequestSurfaces(0x00010002,&actual) == &service);
+    CHECK(OSFUI_RequestSurfaces(0x00010001,&actual) == nullptr && actual == 0); // newer minor than core
     const auto first=service.Acquire("acme/screen"), second=service.Acquire("ACME/SCREEN");
     CHECK(first && second && first!=second);
     service.Update(true);
@@ -489,7 +488,7 @@ void SurfaceLifecycle()
     const auto callback=+[](std::uint64_t,API::Surfaces::Phase phase,const char*,void* context) noexcept {
         static_cast<std::vector<API::Surfaces::Phase>*>(context)->push_back(phase);
     };
-    auto token=service.BeginInteraction(first,callback,&phases);
+    auto token=service.BeginInteraction(first,{},callback,&phases);
     CHECK(token);
     surfaceGpuReady=false;
     service.UpdateInteraction(true,true,true,[]{return false;});
@@ -501,7 +500,7 @@ void SurfaceLifecycle()
     service.UpdateInteraction(true,true,true,[]{return false;});
     CHECK((phases == std::vector{API::Surfaces::Phase::Rejected}));
     phases.clear();
-    token=service.BeginInteraction(first,callback,&phases);
+    token=service.BeginInteraction(first,{},callback,&phases);
     auto admit=[] { env.settings.blocks.insert(777); return true; };
     service.UpdateInteraction(true,true,true,admit); service.UpdateInteraction(true,true,true,admit);
     CHECK((phases == std::vector{API::Surfaces::Phase::Started}));
@@ -513,22 +512,22 @@ void SurfaceLifecycle()
     CHECK(service.IsInstantiated("acme/screen")); // second lease keeps its browser
     CHECK(env.rendererInitializations == initial+1);
     phases.clear();
-    token=service.BeginInteraction(second,callback,&phases);
+    token=service.BeginInteraction(second,{},callback,&phases);
     CHECK(service.EndInteraction(token));
     service.UpdateInteraction(true,true,true,admit);
     CHECK((phases == std::vector{API::Surfaces::Phase::Rejected}));
     phases.clear();
-    CHECK(service.BeginInteraction(second,callback,&phases));
+    CHECK(service.BeginInteraction(second,{},callback,&phases));
     service.CancelInteraction(); // cancels the queued request, including before its drain
-    CHECK(service.BeginInteraction(second,callback,&phases)); // later requests survive
+    CHECK(service.BeginInteraction(second,{},callback,&phases)); // later requests survive
     service.UpdateInteraction(true,true,true,admit); service.UpdateInteraction(true,true,true,admit);
     CHECK((phases == std::vector{API::Surfaces::Phase::Rejected,API::Surfaces::Phase::Started}));
     service.CancelInteraction(); service.UpdateInteraction(true,true,true,admit);
     CHECK(phases.back() == API::Surfaces::Phase::Ended);
     phases.clear();
-    token=service.BeginInteraction(second,callback,&phases);
+    token=service.BeginInteraction(second,{},callback,&phases);
     service.UpdateInteraction(true,true,true,admit); service.UpdateInteraction(true,true,true,admit);
-    CHECK(service.BeginInteraction(second,callback,&phases)); // queued behind the active one
+    CHECK(service.BeginInteraction(second,{},callback,&phases)); // queued behind the active one
     CHECK(service.EndInteraction(token));
     service.UpdateInteraction(true,true,true,admit); service.UpdateInteraction(true,true,true,admit);
     CHECK((phases == std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended,API::Surfaces::Phase::Started})); // ending one keeps the queue
@@ -581,7 +580,7 @@ void SurfaceReloadLifecycle()
     const auto callback=+[](std::uint64_t,API::Surfaces::Phase phase,const char*,void* context) noexcept {
         static_cast<std::vector<API::Surfaces::Phase>*>(context)->push_back(phase);
     };
-    CHECK(service.BeginInteraction(world,callback,&phases));
+    CHECK(service.BeginInteraction(world,{},callback,&phases));
     runtime().Update(); runtime().Update();
     CHECK(runtime().IsInputCaptured());
     CHECK(runtime().OnGameWindowKeyboard({ .vk = 0x7A, .down = true }));
@@ -599,7 +598,7 @@ void SurfaceReloadLifecycle()
     CHECK(env.viewHosts.at("worldonly/screen") == "surface-worldonly!screen");
     CHECK(service.LoadState("worldonly/screen") == std::string_view("loading"));
     QueueLoad("worldonly/screen"); QueueHello("worldonly/screen"); runtime().Update();
-    phases.clear(); CHECK(service.BeginInteraction(world,callback,&phases));
+    phases.clear(); CHECK(service.BeginInteraction(world,{},callback,&phases));
     runtime().Update(); runtime().Update();
     // Reload discards document-specific raw input grants.
     env.gamepad.buttons=XInputButton::kB; runtime().Update(); runtime().Update();
@@ -618,8 +617,8 @@ void SurfaceReloadLifecycle()
     // without cancelling a queued request belonging to another world view.
     phases.clear();
     std::vector<API::Surfaces::Phase> otherPhases;
-    CHECK(service.BeginInteraction(world,callback,&phases));
-    const auto otherInteraction = service.BeginInteraction(mixed,callback,&otherPhases);
+    CHECK(service.BeginInteraction(world,{},callback,&phases));
+    const auto otherInteraction = service.BeginInteraction(mixed,{},callback,&otherPhases);
     CHECK(otherInteraction);
     env.reloadCompleted={"worldonly"}; runtime().Update();
     CHECK((phases == std::vector{API::Surfaces::Phase::Rejected}));
@@ -628,7 +627,7 @@ void SurfaceReloadLifecycle()
     CHECK((otherPhases == std::vector{API::Surfaces::Phase::Started}));
     CHECK(service.EndInteraction(otherInteraction)); runtime().Update(); CheckReleased();
     QueueLoad("worldonly/screen"); QueueHello("worldonly/screen"); runtime().Update();
-    phases.clear(); CHECK(service.BeginInteraction(world,callback,&phases));
+    phases.clear(); CHECK(service.BeginInteraction(world,{},callback,&phases));
     runtime().Update(); // Accepted request is still waiting for its second neutral tick.
     CHECK(service.WantsInteraction()); CHECK(!runtime().IsInputCaptured());
     env.reloadCompleted={"worldonly"}; runtime().Update();
@@ -695,7 +694,7 @@ void SurfaceInputLifecycle()
     };
     const auto begin=[&] {
         const auto beforeAdmission=env.keyNeutralChecks;
-        CHECK(service.BeginInteraction(lease,callback,&phases));
+        CHECK(service.BeginInteraction(lease,{},callback,&phases));
         env.keysNeutral=false; runtime().Update(); runtime().Update();
         CHECK(!runtime().IsInputCaptured());
         CHECK(env.keyNeutralChecks >= beforeAdmission+2);
@@ -805,10 +804,10 @@ void SurfaceFullscreenLifecycle()
         auto& s=*static_cast<Seen*>(context); s.phases.push_back(phase); s.reason=reason ? reason : "";
     };
     const API::Surfaces::InteractionOptions fullscreen{.presentation=API::Surfaces::Presentation::Fullscreen};
-    CHECK(!service.BeginInteractionWith(screen,{.size=4,.presentation=API::Surfaces::Presentation::Fullscreen},callback,&seen));
+    CHECK(!service.BeginInteraction(screen,{.presentation=static_cast<API::Surfaces::Presentation>(7)},callback,&seen));
 
     // Views must opt in to fullscreen.
-    CHECK(service.BeginInteractionWith(screen,fullscreen,callback,&seen));
+    CHECK(service.BeginInteraction(screen,fullscreen,callback,&seen));
     runtime().Update();
     CHECK((seen.phases==std::vector{API::Surfaces::Phase::Rejected}) && seen.reason=="fullscreen-unsupported");
     seen={};
@@ -819,7 +818,7 @@ void SurfaceFullscreenLifecycle()
     runtime().Update(); QueueLoad("acme/tv"); QueueHello("acme/tv"); runtime().Update();
     CHECK(service.LoadState("acme/tv") == std::string_view("loaded"));
 
-    CHECK(service.BeginInteractionWith(tv,fullscreen,callback,&seen));
+    CHECK(service.BeginInteraction(tv,fullscreen,callback,&seen));
     runtime().Update(); runtime().Update(); env.engineFocus=true; runtime().Update();
     CHECK((seen.phases==std::vector{API::Surfaces::Phase::Started}));
     CHECK(runtime().IsInputCaptured() && service.FullscreenActive() && env.inputTarget=="acme/tv");
@@ -844,7 +843,7 @@ void SurfaceFullscreenLifecycle()
 
     // In-world interactions on the same view stay pointerless and unpaused.
     seen={};
-    CHECK(service.BeginInteraction(tv,callback,&seen));
+    CHECK(service.BeginInteraction(tv,{},callback,&seen));
     runtime().Update(); runtime().Update();
     CHECK((seen.phases==std::vector{API::Surfaces::Phase::Started}));
     CHECK(!service.FullscreenActive() && !env.paused && !env.cursorFree && !env.pointerInput && !env.compositorFullscreen);
@@ -910,7 +909,7 @@ void BrowserSurfaceLifecycle(bool enabled)
     CHECK(env.sent.size() == afterCountChange); // Unchanged counts do not flood chrome.
     CHECK(service.PublishScreenCount(view,1)); runtime().Update();
     request("acme/menu","forbidden","navigate",{{"input","example.com"}});
-    CHECK(reply("forbidden")["payload"]["code"] == "browser-forbidden");
+    CHECK(reply("forbidden")["payload"]["code"] == "unknown-endpoint"); // Only the chrome's owner-qualified names exist.
     request(view,"nav","navigate",{{"input","space music"}});
     if (!enabled) {
         CHECK(reply("nav")["payload"]["code"] == "browsing-disabled");
@@ -949,7 +948,7 @@ void BrowserSurfaceLifecycle(bool enabled)
         static_cast<std::vector<API::Surfaces::Phase>*>(context)->push_back(phase);
     };
     const auto navigationCount=env.navigations.size();
-    CHECK(service.BeginInteractionWith(lease,{.presentation=API::Surfaces::Presentation::Fullscreen},callback,&phases));
+    CHECK(service.BeginInteraction(lease,{.presentation=API::Surfaces::Presentation::Fullscreen},callback,&phases));
     runtime().Update(); runtime().Update(); env.engineFocus=true; runtime().Update();
     CHECK(service.FullscreenActive() && env.browserLayouts.back().fullscreen);
     surfaceGpuReady=false; runtime().Update();
@@ -962,7 +961,7 @@ void BrowserSurfaceLifecycle(bool enabled)
     CHECK((phases == std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended}));
     CHECK(env.navigations.size() == navigationCount); // Reflow does not recreate either document.
     CHECK(service.IsInstantiated(view));
-    CHECK(service.BeginInteractionWith(lease,{.presentation=API::Surfaces::Presentation::Fullscreen},callback,&phases));
+    CHECK(service.BeginInteraction(lease,{.presentation=API::Surfaces::Presentation::Fullscreen},callback,&phases));
     runtime().Update(); runtime().Update(); env.engineFocus=true; runtime().Update();
     request(view,"guide-bad","guide",{{"open","yes"}});
     CHECK(reply("guide-bad")["payload"]["code"] == "invalid-payload");

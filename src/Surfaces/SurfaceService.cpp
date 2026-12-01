@@ -28,9 +28,8 @@ namespace OSFUI
         for (const auto* action : {"navigate","back","forward","reload","stop","home","mute","clearData","close","getState","guide"}) {
             const auto name = std::string("browser.") + action;
             const auto handler = [this, action](const nlohmann::json& payload, MessageBridge& b) { BrowserRequest(action, payload, b); };
-            // TV chrome resolves its owner-qualified name first. Native consumers can still use the global name.
+            // Only the trusted TV chrome may call these (BrowserRequest checks the source), so register only its owner-qualified name.
             bridge.RegisterRequest(std::format("{}.{}", Ids::ModOf(osfui::browser::kBrowserView), name), handler);
-            bridge.RegisterRequest(name, handler);
         }
     }
     nlohmann::json SurfaceService::BrowserState(const Entry& e) const
@@ -400,12 +399,10 @@ namespace OSFUI
     }
     bool SurfaceService::Send(std::string_view id, std::string_view json)
     { for (const auto& e : m_entries) if (e->host && e->manifest.id == id) { e->host->SendMessageToWeb(id,json); return true; } return false; }
-    API::Surfaces::Interaction SurfaceService::BeginInteraction(API::Surfaces::Handle lease, API::Surfaces::InteractionCallback callback, void* context) noexcept
-    { return BeginInteractionWith(lease, {}, callback, context); }
-    API::Surfaces::Interaction SurfaceService::BeginInteractionWith(API::Surfaces::Handle lease, const API::Surfaces::InteractionOptions& options, API::Surfaces::InteractionCallback callback, void* context) noexcept
+    API::Surfaces::Interaction SurfaceService::BeginInteraction(API::Surfaces::Handle lease, const API::Surfaces::InteractionOptions& options, API::Surfaces::InteractionCallback callback, void* context) noexcept
     {
         std::scoped_lock lock(m_mutex);
-        if (!callback || options.size < sizeof(API::Surfaces::InteractionOptions) || !m_leases.contains(lease) || m_requests.size() >= 64 || m_next == UINT64_MAX) return 0;
+        if (!callback || !m_leases.contains(lease) || m_requests.size() >= 64 || m_next == UINT64_MAX) return 0;
         if (options.presentation != API::Surfaces::Presentation::InWorld && options.presentation != API::Surfaces::Presentation::Fullscreen) return 0;
         const auto token=m_next++;
         m_requests.push_back({token,lease,callback,context,std::chrono::steady_clock::now(), false, m_leases.at(lease)->manifest.id,m_cancelGeneration.load(),options.presentation});

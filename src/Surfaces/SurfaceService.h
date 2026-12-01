@@ -50,9 +50,8 @@ namespace OSFUI
         void Release(API::Surfaces::Handle) noexcept override;
         API::Surfaces::FrameStatus CopyFrame(API::Surfaces::Handle, ID3D12Resource*, std::uint64_t destinationGeneration, ID3D12CommandQueue*) noexcept override;
         bool IsIdle(API::Surfaces::Handle) noexcept override;
-        API::Surfaces::Interaction BeginInteraction(API::Surfaces::Handle, API::Surfaces::InteractionCallback, void*) noexcept override;
+        API::Surfaces::Interaction BeginInteraction(API::Surfaces::Handle, const API::Surfaces::InteractionOptions&, API::Surfaces::InteractionCallback, void*) noexcept override;
         bool EndInteraction(API::Surfaces::Interaction) noexcept override;
-        API::Surfaces::Interaction BeginInteractionWith(API::Surfaces::Handle, const API::Surfaces::InteractionOptions&, API::Surfaces::InteractionCallback, void*) noexcept override;
         bool PublishAudioScene(const char*, const API::Surfaces::AudioScene&) noexcept override;
         bool PublishScreenCount(const char*, std::uint32_t) noexcept override;
     private:

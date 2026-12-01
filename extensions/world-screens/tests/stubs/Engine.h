@@ -56,7 +56,6 @@ namespace RE {
     };
 }
 namespace BindingTest {
-    inline bool insideDrain{true};
     inline unsigned enqueued{}, applied{};
     void Enqueue(RE::TESObjectREFR**);
 }
