@@ -35,6 +35,8 @@
 #include "BrowserSurface.h"
 #include "RemoteContent.h"
 #include "BrowserPipe.h"
+#include "BrowserBoundedQueue.h"
+#include "BrowserPipeWriter.h"
 #include "Win32Util.h"
 #include "LanguageTag.h"
 #include "include/cef_audio_handler.h"
@@ -334,17 +336,32 @@ namespace osfui::cefhost
         std::atomic_bool disconnected{};
         std::atomic_bool queueOverflow{};
         std::thread reader;
-        std::mutex queueMutex;
-        std::deque<std::string> queue;
-        std::size_t queueBytes{};
         std::atomic_bool messageTaskQueued{};
         std::shared_ptr<std::atomic_bool> tasksAlive = std::make_shared<std::atomic_bool>(true);
+        static constexpr std::size_t kMaxGameMessages = 512, kGameMessagesPerDrain = 128;
+        static constexpr std::chrono::milliseconds kTransportDrain{ 250 };
+        // Repeated state (mouse.move, resize, focus, ...) coalesces at the tail;
+        // only non-coalescable overflow is fatal.
+        browser::BoundedQueue<json> gameMessages{ kMaxGameMessages };
+        // One FIFO for every outbound message (Textures precede the Frames that use
+        // them); the UI thread never performs pipe I/O. The failure callback runs on
+        // any thread, possibly before CefInitialize, so it only flags the condition
+        // that DrainMessages/Maintenance act on.
+        browser::PipeWriter outbound{ pipe, [this] { disconnected.store(true); } };
         FrameSchedule output;
         FrameTimer frameTimer;
         ULONGLONG closeDeadline{};
         int exitCode{};
 
-        ~Host() { tasksAlive->store(false); frameTimer.Stop(); pipe.Close(); if (reader.joinable()) reader.join(); if (game) CloseHandle(game); }
+        ~Host() { tasksAlive->store(false); frameTimer.Stop(); StopTransport(); if (game) CloseHandle(game); }
+        // Owner thread only. Gives queued Log/Fatal messages a bounded flush, then
+        // cancels pipe I/O and joins the reader. The game handle must outlive this.
+        void StopTransport(std::chrono::milliseconds drain = kTransportDrain)
+        {
+            gameMessages.Close();
+            outbound.Stop(drain);
+            if (reader.joinable()) reader.join();
+        }
         void Post(std::function<void()> work, std::int64_t delay = 0)
         {
             auto alive = tasksAlive;
@@ -380,9 +397,9 @@ namespace osfui::cefhost
             else Compose();
         }
         void MarkDirty() { output.Invalidate(); ScheduleFrame(); }
-        bool Send(const json& value)
+        bool Send(const json& value, std::unique_ptr<browser::PipeWriter::HandleBatch> handles = {})
         {
-            const bool ok = pipe.WriteMessage(Json::Dump(value)) == browser::Pipe::WriteResult::Written;
+            const bool ok = outbound.Enqueue(Json::Dump(value), std::move(handles)) == browser::PipeWriter::Result::Queued;
             if (!ok) disconnected.store(true);
             return ok;
         }
@@ -403,7 +420,7 @@ namespace osfui::cefhost
         {
             Fatal("cef-graphics", error.code, error.what());
             // Do not return a borrowed CEF texture to its pool with an unproven in-flight read.
-            if (error.borrowedCopyPending) TerminateProcess(GetCurrentProcess(), 11);
+            if (error.borrowedCopyPending) { StopTransport(); TerminateProcess(GetCurrentProcess(), 11); }
         }
         View* Input()
         {
@@ -444,14 +461,13 @@ namespace osfui::cefhost
         {
             std::string payload;
             while (pipe.ReadMessage(payload)) {
-                {
-                    std::scoped_lock lock(queueMutex);
-                    if (queue.size() >= 512 || queueBytes + payload.size() > 16u * 1024u * 1024u) {
-                        queueOverflow.store(true);
-                        break;
-                    }
-                    queueBytes += payload.size(); queue.push_back(std::move(payload));
-                }
+                auto value = Json::Parse(payload);
+                if (!value) continue; // unparseable messages were always ignored
+                const auto key = browser::GameMessageCoalesceKey(Json::Get(*value, "type", ""),
+                    Json::Get(*value, "kind", ""), Json::Get(*value, "view", ""));
+                const auto result = gameMessages.Push(std::move(*value), key);
+                if (result == decltype(gameMessages)::PushResult::Full) { queueOverflow.store(true); break; }
+                if (result == decltype(gameMessages)::PushResult::Closed) break;
                 QueueMessages();
             }
             disconnected.store(true);
@@ -713,25 +729,20 @@ namespace osfui::cefhost
         void CheckConnection()
         {
             if (queueOverflow.exchange(false))
-                Fatal("host-connection", E_OUTOFMEMORY, "CEF incoming pipe queue exceeded 512 messages or 16 MiB; restarting helper");
+                Fatal("host-connection", E_OUTOFMEMORY, "CEF incoming pipe queue exceeded " +
+                    std::to_string(kMaxGameMessages) + " messages; restarting helper");
             if (disconnected.load()) Stop();
         }
         void DrainMessages()
         {
             CheckConnection();
-            for (int count = 0; !stopping && count < 128; ++count) {
-                std::string payload;
-                { std::scoped_lock lock(queueMutex);
-                  if (queue.empty()) break;
-                  payload = std::move(queue.front()); queue.pop_front(); queueBytes -= payload.size(); }
-                if (auto value = Json::Parse(payload)) Handle(*value);
-            }
+            decltype(gameMessages)::Item item;
+            for (std::size_t count = 0; !stopping && count < kGameMessagesPerDrain && gameMessages.TryPop(item); ++count)
+                Handle(item.value);
             // Clear before checking the tail: arrivals on either side of this
             // boundary must schedule a task, including batches larger than 128.
             messageTaskQueued.store(false);
-            bool more;
-            { std::scoped_lock lock(queueMutex); more = !queue.empty(); }
-            if (!stopping && (more || disconnected.load())) QueueMessages();
+            if (!stopping && (gameMessages.Size() != 0 || disconnected.load())) QueueMessages();
             ScheduleFrame();
         }
         void CheckShutdown(bool deadlineTask = false)
@@ -1131,6 +1142,7 @@ namespace osfui::cefhost
         host.log.open(std::filesystem::path(logPath), std::ios::trunc);
         host.pipe.PrepareForOpen();
         if (!host.pipe.Connect(pipeName, 15000) || host.pipe.ServerProcessId() != pid) return 2;
+        host.outbound.Start();
         host.game = OpenProcess(PROCESS_DUP_HANDLE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
         if (!host.game) { host.Fatal("cef-init", HRESULT_FROM_WIN32(GetLastError()), "Cannot open game process"); return 3; }
         host.Send(msg::ToJson(msg::Hello{ .protocolVersion = browser::kBrowserHostProtocolVersion, .runtimeVersion = "CEF " CEF_VERSION, .backend = "cef", .capabilities = browser::kRequiredHostCapabilities }));
@@ -1161,7 +1173,9 @@ namespace osfui::cefhost
         }
         try {
             host.graphics.Initialize({ host.init.adapterLuidLow, static_cast<LONG>(host.init.adapterLuidHigh) }, host.game,
-                [&host](const json& message) { return host.Send(message); });
+                [&host](const json& message, std::unique_ptr<browser::PipeWriter::HandleBatch> handles) {
+                    return host.Send(message, std::move(handles));
+                });
         } catch (const GraphicsError& error) { host.GraphicsFailure(error); return 8; }
         CefSettings settings;
         settings.windowless_rendering_enabled = true;
@@ -1185,8 +1199,7 @@ namespace osfui::cefhost
         CefRunMessageLoop();
         host.tasksAlive->store(false);
         host.frameTimer.Stop();
-        host.pipe.Close();
-        if (host.reader.joinable()) host.reader.join();
+        host.StopTransport(); // bounded flush of a final Fatal/Log before CefShutdown
         host.views.clear(); host.retiring.clear(); host.remoteContext = nullptr;
         CefShutdown();
         app->host = nullptr;

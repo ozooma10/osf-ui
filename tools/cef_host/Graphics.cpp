@@ -143,9 +143,10 @@ namespace osfui::cefhost
         if (!width || !height || width > 16384 || height > 16384)
             throw GraphicsError(E_INVALIDARG, "Invalid output dimensions");
         ReleaseRing();
-        std::vector<HANDLE> remote;
         HANDLE localFence{};
         try {
+            // Owns the game-side duplicates until the writer delivers the announcement.
+            auto remote = std::make_unique<browser::PipeWriter::HandleBatch>(game_, slots_.size() + 1);
             browser::msg::Textures message{ .width = width, .height = height,
                 .adapterLuidLow = adapter_.LowPart, .adapterLuidHigh = static_cast<UINT>(adapter_.HighPart) };
             D3D11_TEXTURE2D_DESC desc{};
@@ -163,23 +164,19 @@ namespace osfui::cefhost
                 Check(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
                     nullptr, &slot.handle), "Create ring handle");
                 const auto duplicated = Duplicate(slot.handle);
-                remote.push_back(duplicated);
+                remote->Add(duplicated);
                 message.slots.push_back(reinterpret_cast<UINT64>(duplicated));
             }
             Check(produceFence_->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &localFence), "Share produce fence");
             const auto duplicated = Duplicate(localFence);
             CloseHandle(localFence); localFence = nullptr;
-            remote.push_back(duplicated);
+            remote->Add(duplicated);
             message.produceFence = reinterpret_cast<UINT64>(duplicated);
-            if (!send_(browser::msg::ToJson(message))) throw GraphicsError(E_FAIL, "Send CEF texture ring");
-            remote.clear(); // ownership transferred to the game
+            // Queued ahead of every Frame that references this ring.
+            if (!send_(browser::msg::ToJson(message), std::move(remote))) throw GraphicsError(E_FAIL, "Send CEF texture ring");
             width_ = width; height_ = height;
         } catch (...) {
             if (localFence) CloseHandle(localFence);
-            for (HANDLE handle : remote) {
-                HANDLE local{};
-                if (DuplicateHandle(game_, handle, GetCurrentProcess(), &local, 0, FALSE, DUPLICATE_CLOSE_SOURCE)) CloseHandle(local);
-            }
             ReleaseRing();
             throw;
         }
@@ -221,7 +218,7 @@ namespace osfui::cefhost
         slot.serial = serial;
         nextSlot_ = (index + 1) % static_cast<UINT>(slots_.size());
         if (!send_(browser::msg::ToJson(browser::msg::Frame{ .slot = index, .serial = serial,
-            .width = width, .height = height, .presentationEpoch = epoch, .complete = complete })))
+            .width = width, .height = height, .presentationEpoch = epoch, .complete = complete }), nullptr))
             throw GraphicsError(E_FAIL, "Send CEF frame");
         return true;
     }

@@ -4,9 +4,11 @@
 #include <wrl/client.h>
 #include <array>
 #include <functional>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include "BrowserMessages.h"
+#include "BrowserPipeWriter.h"
 #include "PaintDamage.h"
 
 namespace osfui::cefhost
@@ -36,7 +38,8 @@ namespace osfui::cefhost
     class Graphics
     {
     public:
-        using Send = std::function<bool(const nlohmann::json&)>;
+        // Queues without pipe I/O. The batch closes duplicated game handles unless written.
+        using Send = std::function<bool(const nlohmann::json&, std::unique_ptr<browser::PipeWriter::HandleBatch>)>;
         Graphics() = default;
         ~Graphics();
         void Initialize(LUID adapter, HANDLE game, Send send);
