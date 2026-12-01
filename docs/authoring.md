@@ -521,3 +521,6 @@ path, not in your archive.
 For `kind: "world"` views, screen catalogs, generated materials, and binding APIs, see
 [the optional World Screens extension](../extensions/world-screens/README.md). Menu and
 HUD mods require only OSF UI; world-screen content additionally requires the extension.
+A world view's manifest needs only `"kind": "world"` and its size (at most 4096 per axis);
+the extension derives the texture identity from the view ID. The `texture` field written
+by older generators is deprecated and ignored.

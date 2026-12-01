@@ -128,7 +128,7 @@ namespace OSFUI::Extension
         if (!core) { REX::ERROR("World Screens requires OSF UI with surface service ABI 1.0; extension disabled"); return false; }
         std::vector<WorldTexture::SurfaceDesc> discovered;
         core->VisitViews([](const API::Surfaces::View& view,void* context) noexcept {
-            static_cast<std::vector<WorldTexture::SurfaceDesc>*>(context)->push_back({view.id,view.texture,view.width,view.height});
+            static_cast<std::vector<WorldTexture::SurfaceDesc>*>(context)->push_back({.id=view.id,.width=view.width,.height=view.height});
         },&discovered);
         auto catalog=WorldTexture::SelectSupportedSurfaces(discovered);
         for (const auto& rejected:catalog.rejected)

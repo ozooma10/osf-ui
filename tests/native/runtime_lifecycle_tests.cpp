@@ -677,7 +677,7 @@ void SurfaceReloadLifecycle()
 
 void SurfaceInputLifecycle()
 {
-    FixtureFiles::Write("acme/screen", R"({"manifestVersion":1,"kind":"world","texture":"textures/osfui/feeds/test.dds"})");
+    FixtureFiles::Write("acme/screen", R"({"manifestVersion":1,"kind":"world"})");
     PluginLoad(); PostLoad(); DataReady(); LoadHud();
     const auto overlayFailure=env.failure;
     auto& service = SurfaceService::Get();
@@ -802,8 +802,8 @@ void SurfaceInputLifecycle()
 
 void SurfaceFullscreenLifecycle()
 {
-    FixtureFiles::Write("acme/tv", R"({"manifestVersion":1,"kind":"world","texture":"textures/osfui/feeds/tv.dds","width":1280,"height":720,"fullscreen":true})");
-    FixtureFiles::Write("acme/screen", R"({"manifestVersion":1,"kind":"world","texture":"textures/osfui/feeds/test.dds"})");
+    FixtureFiles::Write("acme/tv", R"({"manifestVersion":1,"kind":"world","width":1280,"height":720,"fullscreen":true})");
+    FixtureFiles::Write("acme/screen", R"({"manifestVersion":1,"kind":"world"})");
     PluginLoad(); PostLoad(); DataReady(); LoadHud();
     auto& service = SurfaceService::Get();
     const auto screen=service.Acquire("acme/screen");

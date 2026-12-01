@@ -33,7 +33,7 @@
     "height": { "type": "integer", "minimum": 1, "maximum": 16384, "default": 900 },
     "transparent": { "type": "boolean", "default": true },
     "kind": { "type": "string", "enum": ["menu", "hud", "world"], "default": "menu" },
-    "texture": { "type": "string", "minLength": 1, "description": "World view only: generated named placeholder texture from the World Screens extension tools." },
+    "texture": { "type": "string", "deprecated": true, "description": "Deprecated and ignored. World Screens derives a world view's texture identity from its view ID; older generated manifests that still contain this field keep loading." },
     "fullscreen": { "type": "boolean", "default": false, "description": "World view only: allows Fullscreen interactions (cursor + pause, the page drawn letterboxed over the game, mouse input)." },
     "capturesInput": {
       "type": "boolean",
@@ -70,7 +70,6 @@
   }, {
     "if": { "required": ["kind"], "properties": { "kind": { "const": "world" } } },
     "then": {
-      "required": ["texture"],
       "properties": {
         "width": { "maximum": 4096 }, "height": { "maximum": 4096 },
         "capturesInput": { "const": false }, "pausesGame": { "const": false }

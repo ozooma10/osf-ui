@@ -28,7 +28,7 @@ namespace OSFUI
         if (!visit) return;
         std::vector<ViewManifest> views;
         { std::scoped_lock lock(m_mutex); for (const auto& e : m_entries) views.push_back(e->manifest); }
-        for (const auto& v : views) visit({v.id.c_str(), v.texture.c_str(), v.width, v.height}, context);
+        for (const auto& v : views) visit({v.id.c_str(), v.width, v.height}, context);
     }
     bool SurfaceService::RegisterTick(API::Surfaces::Tick tick, void* context) noexcept
     {

@@ -13,7 +13,7 @@ const texture = worldTexturePath(id);
 const files = screenAssets(id, profile);
 files.set(texture, worldPlaceholder());
 files.set(`SFSE/Plugins/OSF/UI/views/${id}/manifest.json`, Buffer.from(JSON.stringify({
-  manifestVersion: 1, kind: 'world', width: 1280, height: 720, texture,
+  manifestVersion: 1, kind: 'world', width: 1280, height: 720,
   capturesInput: false, pausesGame: false, entry: 'index.html'
 }, null, 2) + '\n'));
 const root = resolve(output);

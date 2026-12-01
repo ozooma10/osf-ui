@@ -43,14 +43,15 @@ int main()
 	const auto root = MakeRoot();
 	const auto path = root / "demo.mod" / "terminal" / "manifest.json";
 
-	auto world = OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"texture","textures/osfui/feeds/test.dds"}});
+	auto world = OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"}});
     CHECK(world && world->kind == OSFUI::ViewKind::Surface && !world->capturesInput && !world->pausesGame && !world->fullscreen);
+    // Deprecated "texture" from older generators is accepted and ignored, whatever its value.
+    CHECK(OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"texture","textures/osfui/feeds/test.dds"}}));
     auto fullscreen = OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"texture","x"},{"fullscreen",true}});
     CHECK(fullscreen && fullscreen->fullscreen);
     CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"fullscreen",true}}));
-    CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"}}));
-    CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"texture","x"},{"width",4097}}));
-    CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"texture","x"},{"launcher",true}}));
+    CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"width",4097}}));
+    CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"launcher",true}}));
 
     // No "id" field: identity comes from the folder path alone.
 	Write(path, R"({

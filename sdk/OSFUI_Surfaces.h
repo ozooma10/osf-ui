@@ -10,7 +10,7 @@ namespace OSFUI::API::Surfaces
     inline constexpr std::uint32_t kVersion = 0x00010000;
     using Handle = std::uint64_t;
     using Interaction = std::uint64_t;
-    struct View { const char* id; const char* texture; std::uint32_t width, height; };
+    struct View { const char* id; std::uint32_t width, height; };
     using Visitor = void (*)(const View&, void*) noexcept;
     // Called on OSF UI's serialized runtime tick; never from an SFSE/engine event callback.
     using Tick = void (*)(void*, bool dataLoaded) noexcept;

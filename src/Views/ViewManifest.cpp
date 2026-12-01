@@ -40,7 +40,8 @@ namespace OSFUI
 		if (Log::DebugEnabled()) {
 			Json::ReportUnknownKeys(*json,
 				{ "manifestVersion", "mod", "title", "description", "debugOnly", "entry", "launcher",
-					"width", "height", "transparent", "kind", "texture", "fullscreen",
+					"width", "height", "transparent", "kind", "fullscreen",
+					"texture", // deprecated: World Screens derives it from the view ID; ignored
 					"capturesInput", "pausesGame", "openOnStart", "order" },
 				"ViewManifest: [content] " + Utf8Path(a_path), /*a_warn=*/false);
 		}
@@ -67,9 +68,8 @@ namespace OSFUI
 			return std::nullopt;
 		}
 		manifest.kind = kindStr == "world" ? ViewKind::Surface : (kindStr == "hud" ? ViewKind::Hud : ViewKind::Menu);
-		manifest.texture = Json::Get(*json, "texture", "");
-		if (manifest.kind == ViewKind::Surface && (manifest.texture.empty() || manifest.width > 4096 || manifest.height > 4096)) {
-            REX::ERROR("ViewManifest: '{}' world views require a texture and dimensions at most 4096", manifest.id);
+		if (manifest.kind == ViewKind::Surface && (manifest.width > 4096 || manifest.height > 4096)) {
+            REX::ERROR("ViewManifest: [content] '{}' world views require dimensions at most 4096", manifest.id);
             return std::nullopt;
         }
 		manifest.fullscreen = Json::Get(*json, "fullscreen", false);

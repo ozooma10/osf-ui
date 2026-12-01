@@ -2,8 +2,8 @@
 
 These are manual fixtures, not extension payload. Use a disposable MO2 profile
 and a separate mod that overrides Starcade's `starcade.arcade/screen-play` view:
-copy its manifest, add `"fullscreen": true`, retain `"kind": "world"` and its
-texture identity, use width 1200 and height 600, and copy `fullscreen.html` as
+copy its manifest, add `"fullscreen": true`, retain `"kind": "world"` (the
+texture identity follows the view ID), use width 1200 and height 600, and copy `fullscreen.html` as
 `index.html`. Compile `OSFFullscreenProbe.psc` against the extension's Papyrus
 source and the vanilla sources, then deploy its PEX only to that temporary mod.
 Restart Starfield after changing a loaded script.
