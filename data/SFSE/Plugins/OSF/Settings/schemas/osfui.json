@@ -11,11 +11,11 @@
     "Developer": [
       {
         "key": "developerMode",
-        "label": "Developer mode",
+        "label": "Enable UI debugging",
         "type": "bool",
         "default": false,
         "requires": "restart",
-        "hint": "Enable verbose diagnostics, F11 UI performance overlay, F12 WebView DevTools, and loose-view hot reload on the next launch."
+        "hint": "Turn this on when testing a mod menu or when a mod author asks for a detailed log. Restart Starfield to apply. In an open mod menu, F11 shows performance and F12 opens the inspector."
       }
     ]
   }

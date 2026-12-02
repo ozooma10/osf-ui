@@ -114,7 +114,7 @@ OSF UI scans for views once, at startup. **Adding a view or editing any
 | `launcher` | off | Menu only. `true` lists the menu in OSF Settings. `{ "modId": "...", "modTitle": "..." }` overrides the defaults (the folder name and `title`). |
 | `openOnStart` | `false` | HUD only. Shows the HUD automatically once the game is loaded. |
 | `order` | `0` | HUD only. Paint order among HUDs, 0–999. Menus always draw on top. |
-| `debugOnly` | `false` | HUD autostart and the launcher entry apply only when OSF UI developer mode is on. |
+| `debugOnly` | `false` | HUD autostart and the launcher entry apply only when UI debugging is on. |
 
 Setting `capturesInput` or `pausesGame` on a HUD logs a warning, and both are forced
 off.
@@ -271,7 +271,7 @@ registered request and `Reply` when you need an answer.
   file sandbox does not restrict this access to game functions.
 - Invalid names or arguments report `invalid-request`; targeting `OSFUI` reports
   `forbidden`; failure to queue the call reports `papyrus-unavailable`. These are
-  protocol faults, shown in the page console when developer mode is enabled, not
+  protocol faults, shown in the page console when UI debugging is enabled, not
   Promise rejections or completion replies.
 
 ## 4. An SFSE plugin backend
@@ -436,8 +436,8 @@ does exactly this.
 
 ## Developing and debugging
 
-Turn on **Developer mode** in OSF Settings (*OSF UI → Developer*), then restart the
-game. Developer mode gives you:
+In OSF Settings, turn on **Enable UI debugging** under *OSF UI → Developer*,
+then restart Starfield. The following tools become available.
 
 - **F12** opens DevTools for the open menu.
 - **F11** toggles the performance overlay for the active local view. It works with

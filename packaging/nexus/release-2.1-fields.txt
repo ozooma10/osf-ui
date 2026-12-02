@@ -8,7 +8,7 @@ VERSION
 2.1.0
 
 CHANGELOG
-- Added optional F11 performance diagnostics in Developer mode: browser frame timing, long tasks, and hitch logs on both editions. Developer mode is off by default and requires a restart.
+- Added optional F11 performance diagnostics for browser frame timing, long tasks, and hitch logs on both editions. Turn on “Enable UI debugging” and restart Starfield to use them. UI debugging is off by default.
 - Guarded WebView2 capture timing while views are visible and improved browser-host recovery without blocking the game tick.
 - Added separate WebView2 and bundled CEF editions with automatic renderer selection and the same public APIs.
 - Refined CEF damage copying, publication scheduling, and view reveal handling while retaining safe texture completion and full-copy fallbacks.

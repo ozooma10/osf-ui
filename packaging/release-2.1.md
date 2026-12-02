@@ -56,8 +56,8 @@ The Settings reports are indexed in the sibling artifact directory at
 - On both editions, verify keyboard and mouse input and focus loss and return.
   Launch an original consumer mod from Settings, check the handoff with Accept
   held, then close the mod's menu and verify that input returns to the game.
-- Verify F11 before and after changing Developer mode. With the default setting,
-  F11 should reach the page. After enabling Developer mode and restarting, F11
+- Verify F11 before and after changing **Enable UI debugging**. With the default setting,
+  F11 should reach the page. After turning it on and restarting, F11
   should toggle diagnostics. After disabling it and restarting again, diagnostics
   should be unavailable. The packaged acceptance guide is
   `scenarios/OSFUIBackend/README.md` in the private sibling OSF Test Harness.
