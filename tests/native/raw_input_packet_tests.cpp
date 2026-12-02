@@ -3,6 +3,8 @@
 #include "Input/RawInputPacket.h"
 #include "check.h"
 #include <iostream>
+#include <utility>
+#include <vector>
 
 int main()
 {
@@ -23,7 +25,16 @@ int main()
 	CHECK(!OSFUI::IsCompleteRawKeyboard(keyboard, bytes));
 	keyboard.header.dwSize = bytes;
 
-	std::cout << "Raw keyboard packet tests: " << g_checks
+	std::vector<std::pair<int, bool>> edges;
+	const auto collect = [&](int button, bool down) { edges.emplace_back(button, down); };
+	OSFUI::ForEachRawMouseButton(RI_MOUSE_WHEEL, collect);
+	CHECK(edges.empty());
+	OSFUI::ForEachRawMouseButton(RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_UP | RI_MOUSE_LEFT_BUTTON_UP, collect);
+	OSFUI::ForEachRawMouseButton(RI_MOUSE_BUTTON_5_DOWN | RI_MOUSE_BUTTON_4_UP, collect);
+	const decltype(edges) expected{ {0,false}, {3,true}, {4,false}, {3,false}, {4,true} };
+	CHECK(edges == expected);
+
+	std::cout << "Raw input packet tests: " << g_checks
 		<< " checks, " << g_failures << " failures (packet=" << bytes
 		<< ", capacity=" << sizeof(RAWINPUT) << ")\n";
 	return g_failures ? 1 : 0;

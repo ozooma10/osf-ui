@@ -111,24 +111,9 @@ namespace OSFUI::OverlayInputHook
 			}
 
 			const auto buttons = mouse.usButtonFlags;
-			if (buttons & RI_MOUSE_LEFT_BUTTON_DOWN) {
-				runtime.OnGameWindowMouseButton(0, true);
-			}
-			if (buttons & RI_MOUSE_LEFT_BUTTON_UP) {
-				runtime.OnGameWindowMouseButton(0, false);
-			}
-			if (buttons & RI_MOUSE_RIGHT_BUTTON_DOWN) {
-				runtime.OnGameWindowMouseButton(1, true);
-			}
-			if (buttons & RI_MOUSE_RIGHT_BUTTON_UP) {
-				runtime.OnGameWindowMouseButton(1, false);
-			}
-			if (buttons & RI_MOUSE_MIDDLE_BUTTON_DOWN) {
-				runtime.OnGameWindowMouseButton(2, true);
-			}
-			if (buttons & RI_MOUSE_MIDDLE_BUTTON_UP) {
-				runtime.OnGameWindowMouseButton(2, false);
-			}
+			ForEachRawMouseButton(buttons, [&runtime](int button, bool down) {
+				runtime.OnGameWindowMouseButton(button, down);
+			});
 
 			// Reinterpret unsigned usButtonData as signed WHEEL_DELTA units.
 			if (buttons & RI_MOUSE_WHEEL) {

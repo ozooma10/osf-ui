@@ -33,12 +33,14 @@ target_link_libraries(osfui_cef_host PRIVATE libcef_dll_wrapper "${CEF_ROOT}/Rel
 file(READ "${REPO}/tools/browser_shared/bridge-core.js" BRIDGE_CORE_SCRIPT)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/bridge.js" BRIDGE_SCRIPT)
 file(READ "${REPO}/tools/browser_shared/network-guard.js" NETWORK_SCRIPT)
+file(READ "${REPO}/tools/browser_shared/mouse-input.js" MOUSE_SCRIPT)
 file(READ "${REPO}/src/Compat/V1/web-transport.js" LEGACY_SCRIPT)
 file(READ "${REPO}/tools/browser_shared/performance-overlay.js" PERFORMANCE_SCRIPT)
 configure_file(Scripts.h.in Scripts.h @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   bridge.js "${REPO}/tools/browser_shared/bridge-core.js" "${REPO}/tools/browser_shared/network-guard.js"
-  "${REPO}/src/Compat/V1/web-transport.js" "${REPO}/tools/browser_shared/performance-overlay.js")
+  "${REPO}/src/Compat/V1/web-transport.js" "${REPO}/tools/browser_shared/performance-overlay.js"
+  "${REPO}/tools/browser_shared/mouse-input.js")
 
 set(RUNTIME_DIR "${CMAKE_BINARY_DIR}/runtime")
 set_target_properties(osfui_cef_host PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/host")

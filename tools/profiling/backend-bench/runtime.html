@@ -11,6 +11,50 @@
   function send(name, payload) { api.postMessage(JSON.stringify({kind:'send', name, payload})); }
   function result(test, values = {}) { send('runtime.result', {test, passed:true, ...values}); }
   function require(ok, message) { if (!ok) throw new Error(message); }
+  async function watchButtons() {
+    // Leave entries on both sides of the current page to detect browser navigation.
+    history.pushState(null, '', '#menu');
+    history.pushState(null, '', '#next');
+    const ready = event(window, 'popstate');
+    history.back();
+    await ready;
+    const edges = [];
+    const expected = [
+      ['mousedown',3,8], ['mousedown',4,24], ['mouseup',3,16], ['mouseup',4,0],
+      ['mousedown',4,16], ['mouseup',4,0], ['mousedown',0,1], ['mouseup',0,0],
+    ];
+    let navigated = false;
+    let failed = false;
+    addEventListener('popstate', () => { navigated = true; });
+    addEventListener('mousemove', e => {
+      if (e.clientX === 44 && e.clientY === 55)
+        result('held-move', {passed:e.isTrusted && e.ctrlKey && e.buttons === 8, buttons:e.buttons});
+    });
+    function record(e) {
+      if (failed) return;
+      edges.push([e.type, e.button, e.buttons]);
+      const index = edges.length - 1;
+      const valid = e.isTrusted && e.clientX === 40 && e.clientY === 50 &&
+        (index === 5 || e.ctrlKey) && JSON.stringify(edges[index]) === JSON.stringify(expected[index]);
+      if (!valid) {
+        failed = true;
+        result('held-move', {passed:false, edges});
+        result('held-button', {passed:false, edges});
+        result('side-buttons', {passed:false, edges});
+        return;
+      }
+      if (edges.length === 5) result('held-button');
+      if (edges.length === expected.length) {
+        setTimeout(() => result('side-buttons', {
+          passed:!failed && !navigated && location.hash === '#menu' && edges.length === expected.length,
+          edges, navigated, hash:location.hash
+        }), 100);
+      }
+    }
+    addEventListener('mousedown', record);
+    addEventListener('mouseup', record);
+    result('watch-buttons');
+  }
   function mark() {
     if (!main) return;
     serial++;
@@ -112,7 +156,8 @@
     if (message.name !== 'runtime.command') return;
     const {test,token,sequence} = message.payload;
     Promise.resolve().then(async () => {
-      if (test === 'gpu') {
+      if (test === 'watch-buttons') await watchButtons();
+      else if (test === 'gpu') {
         const gl = document.createElement('canvas').getContext('webgl');
         require(gl, 'WebGL context unavailable'); const extension = gl.getExtension('WEBGL_debug_renderer_info');
         require(extension, 'ANGLE renderer information unavailable');

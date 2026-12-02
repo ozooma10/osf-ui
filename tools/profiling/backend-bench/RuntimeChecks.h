@@ -16,7 +16,32 @@ void Bench::RuntimeChecks()
         if(!answer.value("passed",false))throw std::runtime_error("page check failed: "+answer.dump());
         return answer;
     };
-    if(runtimeCheck=="gpu"){
+    if(runtimeCheck=="side-buttons"){
+        const std::string view = "bench/main";
+        Send(msg::SetInputTarget{.view=view});
+        Send(msg::Focus{.focused=true});
+        Send(msg::PointerInput{.enabled=true});
+        command(view, "watch-buttons");
+        response(view, "watch-buttons");
+        auto button = [&](int id, bool down) {
+            Send(msg::Mouse{.kind="button", .x=40, .y=50, .button=id, .down=down, .modifiers=MK_CONTROL});
+        };
+        button(3, true);
+        Send(msg::Mouse{.kind="move", .x=44, .y=55, .modifiers=MK_CONTROL});
+        response(view, "held-move");
+        button(4, true);
+        button(3, false);
+        button(4, false);
+        button(4, true);
+        response(view, "held-button");
+        // Losing input must release the button once, even if its real up arrives later.
+        Send(msg::Focus{.focused=false});
+        Send(msg::Focus{.focused=true});
+        button(4, false);
+        button(0, true);
+        button(0, false);
+        response(view, "side-buttons");
+    }else if(runtimeCheck=="gpu"){
         command("bench/main","gpu");const auto answer=response("bench/main","gpu");
         require(answer.at("renderer").get<std::string>().find(consumer.adapterName)!=std::string::npos,
             "Chromium ANGLE renderer does not match the requested DXGI adapter");

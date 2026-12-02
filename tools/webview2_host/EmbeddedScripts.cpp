@@ -24,6 +24,9 @@ namespace osfui::webview2
 		const unsigned char kNetworkGuard[] = {
 #include "network-guard.js.h"
 		};
+		const unsigned char kMouseInput[] = {
+#include "mouse-input.js.h"
+		};
 		const unsigned char kFormControls[] = {
 #include "form-controls.js.h"
 		};
@@ -65,16 +68,16 @@ namespace osfui::webview2
 
 	const std::wstring& GetDocumentScript(const bool a_legacy, const bool a_devMode)
 	{
-		static const auto network = LoadScript(kNetworkGuard);
+		static const auto frameScripts = Concat({ LoadScript(kNetworkGuard), LoadScript(kMouseInput) });
 		// The shared bridge core is a function expression; bridge-shim.js supplies its call arguments.
 		static const auto bridge = Concat({ GetFormControlsScript(), LoadScript(kBridgeCore), LoadScript(kBridgeShim) });
 		static const auto legacy = LoadScript(kLegacyTransport);
 		static const auto performance = LoadScript(kPerformanceOverlay);
 		static const std::array<std::wstring, 4> scripts{
-			Concat({ network, bridge }),
-			Concat({ network, bridge, legacy }),
-			Concat({ network, bridge, performance }),
-			Concat({ network, bridge, legacy, performance }),
+			Concat({ frameScripts, bridge }),
+			Concat({ frameScripts, bridge, legacy }),
+			Concat({ frameScripts, bridge, performance }),
+			Concat({ frameScripts, bridge, legacy, performance }),
 		};
 		return scripts[(a_legacy ? 1 : 0) + (a_devMode ? 2 : 0)];
 	}

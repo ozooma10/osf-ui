@@ -209,7 +209,7 @@ namespace osfui::webview2
 				std::wstring currentUrl;
 				std::optional<std::wstring> pendingNavigate;
 				PendingMessages queuedPostWeb;
-				std::uint8_t mouseButtons{ 0 }; // bit i = pipe button i (left, right, middle)
+				std::uint8_t mouseButtons{ 0 }; // Bit i = pipe button i.
 				std::shared_ptr<CdpInputQueue> cdpInput;
 				CdpPressedKeys cdpKeys;
 				std::optional<bool> cdpFocused;
@@ -1370,27 +1370,33 @@ namespace osfui::webview2
 				}
 			}
 
-			static constexpr COREWEBVIEW2_MOUSE_EVENT_KIND kMouseDown[3]{ COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN,
-				COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOWN };
-			static constexpr COREWEBVIEW2_MOUSE_EVENT_KIND kMouseUp[3]{ COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
-				COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP };
-			static constexpr UINT32 kMouseKeys[3]{ COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON,
-				COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON };
-			static constexpr std::string_view kMouseNames[3]{ "left", "right", "middle" };
+			struct MouseButton {
+				COREWEBVIEW2_MOUSE_EVENT_KIND down, up;
+				COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS key;
+				UINT32 data;
+				std::string_view name;
+			};
+			static constexpr MouseButton kMouseButtons[]{
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON, 0, "left" },
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON, 0, "right" },
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON, 0, "middle" },
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_X_BUTTON1, XBUTTON1, "Mouse 4" },
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_X_BUTTON2, XBUTTON2, "Mouse 5" },
+			};
 
 			[[nodiscard]] static COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS MouseVirtualKeys(std::uint8_t a_buttons) noexcept
 			{
 				UINT32 keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
-				for (int i = 0; i < 3; ++i) if (a_buttons & (1u << i)) keys |= kMouseKeys[i];
+				for (int i = 0; i < std::ssize(kMouseButtons); ++i) if (a_buttons & (1u << i)) keys |= kMouseButtons[i].key;
 				return static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys);
 			}
 
 			[[nodiscard]] static std::string DescribeMouseButtons(std::uint8_t a_buttons)
 			{
 				std::string result;
-				for (int i = 0; i < 3; ++i) if (a_buttons & (1u << i)) {
+				for (int i = 0; i < std::ssize(kMouseButtons); ++i) if (a_buttons & (1u << i)) {
 					if (!result.empty()) result += ',';
-					result += kMouseNames[i];
+					result += kMouseButtons[i].name;
 				}
 				return result.empty() ? "none" : result;
 			}
@@ -1404,13 +1410,13 @@ namespace osfui::webview2
 
 				auto remaining = pressed;
 				std::uint8_t failed = 0;
-				for (int i = 0; i < 3; ++i) {
+				for (int i = 0; i < std::ssize(kMouseButtons); ++i) {
 					const auto bit = static_cast<std::uint8_t>(1u << i);
 					if ((pressed & bit) == 0) continue;
 					remaining &= static_cast<std::uint8_t>(~bit);
 					const auto hr = a_view.compositionController ?
 						a_view.compositionController->SendMouseInput(
-							kMouseUp[i], MouseVirtualKeys(remaining), 0,
+							kMouseButtons[i].up, MouseVirtualKeys(remaining), kMouseButtons[i].data,
 							POINT{ a_view.mouseX, a_view.mouseY }) :
 						E_POINTER;
 					if (FAILED(hr)) failed |= bit;
@@ -1450,9 +1456,12 @@ namespace osfui::webview2
 					eventKind = COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL;
 					data = static_cast<UINT32>(mouse.wheel);
 				} else {
-					const int button = mouse.button == 0 || mouse.button == 1 ? mouse.button : 2;
+					const int button = mouse.button;
+					if (kind != "button" || button < 0 || button >= std::ssize(kMouseButtons)) return;
 					const auto bit = static_cast<std::uint8_t>(1u << button);
-					eventKind = mouse.down ? kMouseDown[button] : kMouseUp[button];
+					if (button >= 3 && !mouse.down && !(buttons & bit)) return;
+					eventKind = mouse.down ? kMouseButtons[button].down : kMouseButtons[button].up;
+					data = kMouseButtons[button].data;
 					buttons = static_cast<std::uint8_t>(mouse.down ? buttons | bit : buttons & ~bit);
 				}
 				const auto virtualKeys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(

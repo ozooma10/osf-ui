@@ -64,6 +64,14 @@ host DLL/runtime beside the executable; source hashes describe the current
 checkout, which may differ from an overridden binary. Failed runs retain the last
 epoch, sampled layer pixels and a screenshot when the GPU remains available.
 
+## Mouse side buttons
+
+Run the consumer with `--runtime-check side-buttons` for each backend, using its
+matching `--host` and a private `--profile`. Copy `runtime.html` to
+`bench/main/index.html` under the `--views` directory and use `--width 1280
+--height 720`. The page checks both button IDs, chorded presses, held-button
+motion, release on focus loss, and browser history.
+
 ## CEF runtime acceptance
 
 After building the CEF helper and this consumer, explicitly run the focused checks

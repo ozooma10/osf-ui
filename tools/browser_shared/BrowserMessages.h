@@ -233,7 +233,7 @@ namespace osfui::browser::msg
 		std::string  kind{ "move" };
 		std::int32_t x{ 0 };
 		std::int32_t y{ 0 };
-		std::int32_t button{ 0 };
+		std::int32_t button{ 0 }; // Left, right, middle, Mouse 4, Mouse 5. Bit i is the DOM buttons mask.
 		bool         down{ false };
 		std::int32_t wheel{ 0 };
 		std::uint32_t modifiers{ 0 }; // Win32 MK_SHIFT/MK_CONTROL, sampled by the game

@@ -57,7 +57,7 @@ target("osfui-webview2-host")
     add_files("tools/webview2_host/**.cpp", "tools/browser_shared/BrowserPipe.cpp", "tools/browser_shared/BrowserTextureRing.cpp")
     add_files("tools/webview2_host/scripts/**.js", { rule = "utils.bin2c" })
     add_files("tools/browser_shared/bridge-core.js", "tools/browser_shared/network-guard.js",
-        "tools/browser_shared/performance-overlay.js", { rule = "utils.bin2c" })
+        "tools/browser_shared/performance-overlay.js", "tools/browser_shared/mouse-input.js", { rule = "utils.bin2c" })
     add_files("src/Compat/V1/web-transport.js", { rule = "utils.bin2c" })
     add_headerfiles("tools/webview2_host/**.h", "tools/browser_shared/**.h")
     add_includedirs("src", "tools/browser_shared")

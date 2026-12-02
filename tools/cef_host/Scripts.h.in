@@ -2,6 +2,6 @@
 #include <string_view>
 // The shared bridge core is a function expression; bridge.js supplies its call arguments.
 inline constexpr std::string_view kBridgeScript = R"OSFCEF(@BRIDGE_CORE_SCRIPT@@BRIDGE_SCRIPT@)OSFCEF";
-inline constexpr std::string_view kNetworkScript = R"OSFCEF(@NETWORK_SCRIPT@)OSFCEF";
+inline constexpr std::string_view kFrameScript = R"OSFCEF(@NETWORK_SCRIPT@@MOUSE_SCRIPT@)OSFCEF";
 inline constexpr std::string_view kLegacyScript = R"OSFCEF(@LEGACY_SCRIPT@)OSFCEF";
 inline constexpr std::string_view kPerformanceScript = R"OSFCEF(@PERFORMANCE_SCRIPT@)OSFCEF";

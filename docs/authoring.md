@@ -362,8 +362,13 @@ The runtime sends these events to the open menu (HUDs don't receive them):
 
 ## Input
 
-A menu with `capturesInput` gets the mouse, keyboard, and gamepad. The gamepad maps
-onto browser input:
+A menu with `capturesInput` gets the mouse, keyboard, and gamepad. In both editions,
+the focused page receives `mousedown` and `mouseup` with `event.button === 3` for
+Mouse 4 and `event.button === 4` for Mouse 5. The corresponding held-button bits
+in `event.buttons` are `8` and `16`. A mod can bind either button to its own Back
+action. OSF UI suppresses the browser's default history navigation on release.
+
+The gamepad maps onto browser input as follows.
 
 | Mode | D-pad / left stick | A | B | Right stick |
 | --- | --- | --- | --- | --- |

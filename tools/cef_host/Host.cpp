@@ -53,6 +53,8 @@ namespace osfui::cefhost
     }
     constexpr cef_mouse_button_type_t kMouseButtons[]{ MBT_LEFT, MBT_RIGHT, MBT_MIDDLE };
     constexpr UINT kMouseButtonFlags[]{ EVENTFLAG_LEFT_MOUSE_BUTTON, EVENTFLAG_RIGHT_MOUSE_BUTTON, EVENTFLAG_MIDDLE_MOUSE_BUTTON };
+    constexpr const char* kCdpButtons[]{ "left", "right", "middle", "back", "forward" };
+    constexpr UINT kSideButtons = (1u << 3) | (1u << 4);
 
     class Task final : public CefTask
     {
@@ -132,10 +134,10 @@ namespace osfui::cefhost
         {
             const auto found = documents_.find(browser->GetIdentifier());
             if (found == documents_.end() || !found->second.view) return;
-            // Disable non-request network transports in every frame.
-            CefRefPtr<CefV8Value> networkResult;
-            CefRefPtr<CefV8Exception> networkError;
-            context->Eval(std::string(kNetworkScript), frame->GetURL(), 0, networkResult, networkError);
+            // Apply the network and mouse defaults to child frames as well.
+            CefRefPtr<CefV8Value> frameResult;
+            CefRefPtr<CefV8Exception> frameError;
+            context->Eval(std::string(kFrameScript), frame->GetURL(), 0, frameResult, frameError);
             if (!frame->IsMain()) return;
             const auto& document = found->second;
             if (!IsTrustedDocument(frame->GetURL(), document.id)) return;
@@ -197,7 +199,7 @@ namespace osfui::cefhost
         FrameSchedule::Clock::time_point lastPaint{};
         int order{};
         CefMouseEvent mouse;
-        UINT mouseButtons{};
+        UINT mouseButtons{}; // Pipe button bits, also used by Input.dispatchMouseEvent.
         std::set<UINT> keys;
         browser::PendingMessages pendingWeb;
         bool webMessagesReady{};
@@ -209,6 +211,7 @@ namespace osfui::cefhost
         bool Trusted(const CefString& url) const;
         bool AllowedDocument(const CefString& url, bool child = false) const;
         bool CurrentMainFrame(CefRefPtr<CefFrame> frame) const;
+        void SendMouse(const msg::Mouse& event);
         void ReleaseInput();
         void ClearSurfaces();
         void ResetDocument(bool clearSurfaces);
@@ -496,30 +499,9 @@ namespace osfui::cefhost
             if (!focus || !windowActive || !pointerEnabled) return;
             auto* view = Input();
             if (!view || view->hidden || !view->loaded || view->closing) return;
-            auto browser = view->browser->GetHost();
             view->mouse.x = static_cast<int>(std::floor(event.x / view->Scale()));
             view->mouse.y = static_cast<int>(std::floor(event.y / view->Scale()));
-            if (event.kind == "button") {
-                if (event.button < 0 || event.button > 2) return;
-                if (event.down) view->mouseButtons |= kMouseButtonFlags[event.button];
-                else view->mouseButtons &= ~kMouseButtonFlags[event.button];
-            }
-            view->mouse.modifiers = view->mouseButtons |
-                ((event.modifiers & MK_SHIFT) ? EVENTFLAG_SHIFT_DOWN : 0) |
-                ((event.modifiers & MK_CONTROL) ? EVENTFLAG_CONTROL_DOWN : 0);
-            if (event.kind == "move") browser->SendMouseMoveEvent(view->mouse, false);
-            else if (event.kind == "wheel") browser->SendMouseWheelEvent(view->mouse, 0, event.wheel);
-            else if (event.kind == "button") {
-                if (event.down) {
-                    const auto now = GetTickCount64();
-                    const bool consecutive = view->clickButton == event.button && now - view->clickAt <= GetDoubleClickTime() &&
-                        std::abs(event.x - view->clickX) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
-                        std::abs(event.y - view->clickY) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
-                    view->clickCount = consecutive && view->clickCount < 3 ? view->clickCount + 1 : 1;
-                    view->clickAt = now; view->clickButton = event.button; view->clickX = event.x; view->clickY = event.y;
-                }
-                browser->SendMouseClickEvent(view->mouse, kMouseButtons[event.button], !event.down, (std::max)(1, view->clickCount));
-            }
+            view->SendMouse(event);
         }
         void Keyboard(const msg::Keyboard& key)
         {
@@ -739,14 +721,69 @@ namespace osfui::cefhost
     { popupShown = show; if (!show) popup.Clear(); if (!hidden) owner.MarkDirty(); }
     void View::OnPopupSize(CefRefPtr<CefBrowser>, const CefRect& rect)
     { popupRect = rect; if (!hidden && popupShown) owner.MarkDirty(); }
+    void View::SendMouse(const msg::Mouse& event)
+    {
+        auto host = browser->GetHost();
+        const bool button = event.kind == "button";
+        const bool move = event.kind == "move";
+        if (!button && !move && event.kind != "wheel") return;
+        auto buttons = mouseButtons;
+        if (button) {
+            if (event.button < 0 || event.button >= std::ssize(kCdpButtons)) return;
+            const UINT bit = 1u << event.button;
+            if ((bit & kSideButtons) && !event.down && !(buttons & bit)) return;
+            buttons = event.down ? buttons | bit : buttons & ~bit;
+            if (event.down) {
+                const auto now = GetTickCount64();
+                const bool consecutive = clickButton == event.button && now - clickAt <= GetDoubleClickTime() &&
+                    std::abs(event.x - clickX) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+                    std::abs(event.y - clickY) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
+                clickCount = consecutive && clickCount < 3 ? clickCount + 1 : 1;
+                clickAt = now; clickButton = event.button; clickX = event.x; clickY = event.y;
+            }
+        }
+        // CEF's OSR mouse API only represents three buttons. Use Chromium's input
+        // protocol for the whole chord so moves and other clicks see the held side buttons.
+        if ((mouseButtons | buttons) & kSideButtons) {
+            auto params = CefDictionaryValue::Create();
+            params->SetInt("x", mouse.x);
+            params->SetInt("y", mouse.y);
+            params->SetInt("buttons", buttons);
+            params->SetInt("modifiers", ((event.modifiers & MK_SHIFT) ? 8 : 0) | ((event.modifiers & MK_CONTROL) ? 2 : 0));
+            if (button) {
+                params->SetString("type", event.down ? "mousePressed" : "mouseReleased");
+                params->SetString("button", kCdpButtons[event.button]);
+                params->SetInt("clickCount", (std::max)(1, clickCount));
+            } else if (move) {
+                params->SetString("type", "mouseMoved");
+            } else {
+                params->SetString("type", "mouseWheel");
+                params->SetInt("deltaX", 0);
+                params->SetDouble("deltaY", -static_cast<double>(event.wheel));
+            }
+            if (!host->ExecuteDevToolsMethod(0, "Input.dispatchMouseEvent", params)) {
+                owner.Log("Could not forward mouse input to " + id);
+                return;
+            }
+        } else {
+            mouse.modifiers = ((event.modifiers & MK_SHIFT) ? EVENTFLAG_SHIFT_DOWN : 0) |
+                ((event.modifiers & MK_CONTROL) ? EVENTFLAG_CONTROL_DOWN : 0);
+            for (int i = 0; i < std::ssize(kMouseButtonFlags); ++i)
+                if (buttons & (1u << i)) mouse.modifiers |= kMouseButtonFlags[i];
+            if (button) host->SendMouseClickEvent(mouse, kMouseButtons[event.button], !event.down, (std::max)(1, clickCount));
+            else if (move) host->SendMouseMoveEvent(mouse, false);
+            else host->SendMouseWheelEvent(mouse, 0, event.wheel);
+        }
+        mouseButtons = buttons;
+    }
     void View::ReleaseInput()
     {
         if (!browser) return;
         auto host = browser->GetHost();
-        for (int i = 0; i < 3; ++i) if (mouseButtons & kMouseButtonFlags[i]) {
-            mouseButtons &= ~kMouseButtonFlags[i]; mouse.modifiers = mouseButtons;
-            host->SendMouseClickEvent(mouse, kMouseButtons[i], true, 1);
+        for (int i = 0; i < std::ssize(kCdpButtons); ++i) if (mouseButtons & (1u << i)) {
+            SendMouse({ .kind = "button", .button = i, .down = false });
         }
+        mouseButtons = 0;
         for (const auto key : keys) {
             CefKeyEvent event; event.type = KEYEVENT_KEYUP; event.windows_key_code = static_cast<int>(key);
             host->SendKeyEvent(event);
