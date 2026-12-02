@@ -18,7 +18,7 @@ int main()
 	for (const auto stage : { "capture-ring"sv, "capture-frame"sv, "capture-signal"sv,
 		"capture-recreate"sv, "capture-resize"sv, "capture-setup"sv,
 		"cef-graphics"sv, "graphics-init"sv }) {
-		for (const auto code : { 0x8007000Eu, 0x887A0005u, 0x887A0007u, 0x887A0020u }) {
+		for (const auto code : { 0x8007000Eu, 0x887A0005u, 0x887A0007u, 0x887A0020u, 0x800705B4u }) {
 			CHECK(IsRetryableFailure(stage, code));
 		}
 		for (const auto code : { 0u, 0x80004005u, 0x80070005u, 0x80070057u, 0x80004002u }) {

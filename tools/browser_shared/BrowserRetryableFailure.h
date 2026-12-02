@@ -20,6 +20,7 @@ namespace osfui::browser
 		case 0x887A0005u: // DXGI_ERROR_DEVICE_REMOVED (helper device only)
 		case 0x887A0007u: // DXGI_ERROR_DEVICE_RESET
 		case 0x887A0020u: // DXGI_ERROR_DRIVER_INTERNAL_ERROR
+		case 0x800705B4u: // ERROR_TIMEOUT: the helper's GPU copy stalled behind the game's own work
 			return true;
 		default:
 			return false;

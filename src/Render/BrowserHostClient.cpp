@@ -230,7 +230,14 @@ namespace OSFUI
 		std::shared_future<bool> viewFilesPreparation;  // Started by Runtime; consumed by the transport worker.
 		std::filesystem::path browserHostExeSource, browserHostExe;
 		std::filesystem::path browserBrokerExe;
-		// The first verified worker starts it; Shutdown stops and joins it after the worker.
+		// Every host in this process launches the same helpers, so they are staged once and shared.
+		// Concurrent hosts would otherwise copy into one staging folder, and a later copy could be
+		// scavenged by the prune below.
+		inline static std::mutex helpersMutex;
+		inline static std::optional<std::pair<std::filesystem::path, std::filesystem::path>> stagedHelpers;  // host, broker
+		// Once per process: the first verified worker starts it, and its host's Shutdown stops and
+		// joins it after the worker. Staging is cached by then, so nothing it removes is being written.
+		inline static std::atomic_bool runtimeCopiesPruneStarted{ false };
 		std::jthread          runtimeCopiesPrune;
 		std::filesystem::path browserHostLog;  // set in Initialize; read by worker + notify drain
 		std::uint32_t adapterLuidLow{ 0 }, adapterLuidHigh{ 0 };
@@ -515,12 +522,17 @@ namespace OSFUI
 
         bool PrepareHelpers()
         {
-            const auto prepared = PrepareHostExecutable(kCompiledBrowserBackend, browserHostExeSource, LocalOsfuiDir());
-            if (!prepared) return false;
-            browserHostExe = *prepared;
-            const auto broker = PrepareBrowserBroker(config.dataDir, LocalOsfuiDir());
-            if (!broker) return false;
-            browserBrokerExe = *broker;
+            std::scoped_lock lock(helpersMutex);
+            if (!stagedHelpers) {
+                // A failure is not cached; the next start attempt stages again.
+                const auto host = PrepareHostExecutable(kCompiledBrowserBackend, browserHostExeSource, LocalOsfuiDir());
+                if (!host) return false;
+                const auto broker = PrepareBrowserBroker(config.dataDir, LocalOsfuiDir());
+                if (!broker) return false;
+                stagedHelpers.emplace(*host, *broker);
+            }
+            browserHostExe = stagedHelpers->first;
+            browserBrokerExe = stagedHelpers->second;
             return true;
         }
 
@@ -712,7 +724,7 @@ namespace OSFUI
             }
             REX::INFO("OSF UI: verified {} browser-host pid {} up (runtime {})",
                 osfui::browser::BackendName(kCompiledBrowserBackend), *peerPid, runtimeVersion);
-            if (!runtimeCopiesPrune.joinable()) {
+            if (!runtimeCopiesPruneStarted.exchange(true)) {
                 // Deleting an old ~400 MiB runtime must not delay the first frame.
                 runtimeCopiesPrune = std::jthread([root = LocalOsfuiDir(), host = browserHostExe,
                     broker = browserBrokerExe](std::stop_token stop) {

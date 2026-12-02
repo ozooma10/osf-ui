@@ -18,9 +18,10 @@ function copy_payload(name, installdir, replaced)
     end
     if replaced then os.rm(path.join(installdir, replaced)) end
     for destination, source in pairs(files) do
-        destination = path.join(installdir, destination)
-        os.mkdir(path.directory(destination))
-        os.cp(path.join(os.projectdir(), source), destination)
+        -- Reassigning the loop key breaks next() on current xmake ("invalid key to 'next'").
+        local installed = path.join(installdir, destination)
+        os.mkdir(path.directory(installed))
+        os.cp(path.join(os.projectdir(), source), installed)
     end
 end
 
