@@ -214,11 +214,15 @@ namespace OSFUI::ScreenBindings
     {
         auto* ui=RE::UI::GetSingleton();
         if (!ui) return;
+        // Interned once instead of two string-table lookups per frame. Deliberately leaked:
+        // releasing them during static destruction would touch the engine's string table.
+        static const auto* const mainMenuName=new RE::BSFixedString("MainMenu");
+        static const auto* const loadingMenuName=new RE::BSFixedString("LoadingMenu");
         static bool wasMainMenu{};
-        const bool mainMenu=ui->IsMenuOpen(RE::BSFixedString("MainMenu"));
+        const bool mainMenu=ui->IsMenuOpen(*mainMenuName);
         if (mainMenu && !wasMainMenu) Reset();
         wasMainMenu=mainMenu;
-        if (mainMenu || ui->IsMenuOpen(RE::BSFixedString("LoadingMenu"))) return;
+        if (mainMenu || ui->IsMenuOpen(*loadingMenuName)) return;
         std::vector<std::uint32_t> refs;
         {
             std::lock_guard lock(mutex);
