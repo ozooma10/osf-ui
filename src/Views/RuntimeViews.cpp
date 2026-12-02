@@ -47,7 +47,7 @@ namespace OSFUI
 	void Runtime::OnViewLoad(std::string_view a_viewId, bool a_failed, std::string_view a_url, std::string_view a_description, int a_errorCode)
 	{
 		const std::string id(a_viewId);
-		// A navigation creates a fresh document; no pointer ownership crosses that boundary.
+		// Pointer ownership never survives a navigation.
 		m_relativePointer.Cancel(id);
 		if (!a_failed && m_browserHostRecovery.CanAcceptResponse()) {
 			const auto attempts = m_browserHostRecovery.Attempts();
@@ -95,15 +95,13 @@ namespace OSFUI
 		m_viewLoads.BeginLoad(id);
 		m_viewInputGrants.ResetPage(id);
 		if (m_bridge) {
-			// Discard old correlations before starting the new document. A cancellation
-			// message sent after navigation could otherwise hit a reused page request id.
+			// Cancel old requests first; the new page may reuse their IDs.
 			m_bridge->OnViewCreated(id);
 			Compat::V1::Papyrus::CloseView(*m_bridge, id);
 		}
 		m_renderer->CreateOrNavigateView(a_manifest);
 		API::BridgeApi::Get().SetViewInstantiated(id, true);
-		// Geometry is renderer-wide, retained across restart and replayed in its
-		// connection snapshot. Navigation does not need to resend unchanged sizes.
+		// The renderer keeps geometry across navigation and resends it on reconnect.
 	}
 
 	void Runtime::DriveRecovery()
@@ -137,16 +135,7 @@ namespace OSFUI
 		}
 		UpdateDevViewReloadMods();
 		API::BridgeApi::Get().SetViewInstantiated(a_id, false);
-		bool instantiatedViewRemains = false;
-		for (const auto& manifest : m_views.All()) {
-			if (m_presentation.IsInstantiated(manifest.id)) {
-				instantiatedViewRemains = true;
-				break;
-			}
-		}
-		if (!instantiatedViewRemains) {
-			API::BridgeApi::Get().SetBridgeAvailability(false);
-		}
+		UpdateBridgeAvailability();
 		if (m_bridge) {
 			Compat::V1::Papyrus::CloseView(*m_bridge, a_id);
 			m_bridge->OnViewDestroyed(a_id);
@@ -157,7 +146,18 @@ namespace OSFUI
 
 	void Runtime::DriveDevTools()
 	{
+		if (m_performanceRequested.exchange(false)) {
+			auto renderer = m_surfaces.InputRenderer();
+			auto view = renderer ? m_surfaces.InputView() : m_presentation.ActiveMenu();
+			if (!renderer) renderer = m_renderer;
+			if (renderer && view) renderer->SendMessageToWeb(*view,
+				R"({"kind":"event","name":"osfui.debug.performance","payload":{}})");
+		}
 		if (!m_devToolsRequested.exchange(false) || !m_renderer) {
+			return;
+		}
+		if (auto surface = m_surfaces.InputRenderer()) {
+			if (const auto view = m_surfaces.InputView()) surface->OpenDevTools(*view);
 			return;
 		}
 		const auto active = m_presentation.ActiveMenu();
@@ -175,7 +175,7 @@ namespace OSFUI
 
 		std::vector<std::string> mods;
 		for (const auto& manifest : m_views.All()) {
-			if (m_presentation.IsInstantiated(manifest.id)) {
+			if (m_presentation.IsInstantiated(manifest.id) || m_surfaces.IsInstantiated(manifest.id)) {
 				mods.emplace_back(Ids::ModOf(manifest.id));
 			}
 		}
@@ -188,6 +188,7 @@ namespace OSFUI
 
 		bool anyReloaded = false;
 		for (const auto& mod : m_devViewReload->DrainCompleted()) {
+			anyReloaded = m_surfaces.ReloadMod(mod) || anyReloaded;
 			for (const auto& manifest : m_views.All()) {
 				if (!m_presentation.IsInstantiated(manifest.id) || Ids::ModOf(manifest.id) != mod) continue;
 				NavigateView(manifest);
@@ -220,11 +221,11 @@ namespace OSFUI
 				{ "title", m.title },
 				{ "description", m.description },
 				{ "mod", m.mod },
-				{ "kind", m.kind == ViewKind::Hud ? "hud" : "menu" },
+				{ "kind", m.kind == ViewKind::Surface ? "world" : (m.kind == ViewKind::Hud ? "hud" : "menu") },
 				{ "interactive", m.kind == ViewKind::Menu },
 				{ "open", m_presentation.IsOpen(m.id) },
 				{ "focused", active.has_value() && *active == m.id },
-				{ "loadState", loadState },
+				{ "loadState", m.kind == ViewKind::Surface ? m_surfaces.LoadState(m.id) : loadState },
 				{ "openOnStart", m.openOnStart },
 				{ "debugOnly", m.debugOnly },
 			});

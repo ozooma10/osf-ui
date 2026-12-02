@@ -1,0 +1,154 @@
+# OSF UI – World Screens
+
+Optional extension for material-backed web displays in Starfield. Development version
+0.1.0; not published. Both projects live in this repository.
+
+Install one OSF UI backend edition, then this extension and a content mod that provides
+screens. **Use OSF UI from the same source revision as World Screens.** The extension
+requests the `OSFUI_RequestSurfaces` ABI 1.0 at startup and disables itself when
+the interface is missing or incompatible. Released OSF UI builds (2.1 included) do not
+export it; build core with `xmake f --world_views=y`, which also enables `kind: "world"`
+manifests and the `fullscreen` field.
+
+This extension has one backend-independent DLL, `SFSE/Plugins/OSFUIWorldScreens.dll`.
+It uses the browser backend selected by the installed OSF UI edition. It ships its own
+`Scripts/OSFUIWorldScreens.pex` and source, with no replacement for `OSFUI.dll`,
+`OSFUI.pex`, browser helpers, or the core web kit. Core remains usable without it.
+It ships no views, screens, materials or placed references of its own: content mods
+supply every view and the screens that show it.
+
+## Ownership and supported screens
+
+OSF UI owns browser processes, the web/native bridge, shared GPU frame transport, and
+exclusive keyboard/controller capture. World Screens owns texture identity hooks,
+engine-facing output textures, supported material replacement, reference bindings, and
+their game-session lifetime. Content mods own plugins, meshes, generated materials,
+web pages, placement, activation rules, and gameplay state.
+
+The current engine hooks are gated to **Starfield 1.16.244.0** and the verified address
+and call-site checks in the source. This is not a generic replacement for every vanilla
+display. Supported targets are registered ACTI bases using DisplayScreen5, or authored
+full-UV screen geometry under `osfui/screens/`. A reference must have a proven private
+geometry instance and original material before binding succeeds. Catalogs resolve full,
+medium and small (light) plugins; `formId` is always the author-time local ID and the
+extension composes the runtime ID for whichever tier the plugin loaded into.
+
+Several references may show the same view. They share one browser and output texture;
+different view IDs use separate browsers/profiles and outputs. A view has demand while a
+binding exists and the engine has its screen material loaded; bindings in unloaded cells
+copy nothing. Browsers start on demand and retire once outstanding GPU reads finish after
+the final binding is released, or 10 seconds after the last loaded screen unloads.
+Output textures are capped at 256 MiB in total, excluding browser/helper memory and
+shared capture rings. An output that would exceed the cap is not allocated; its screen
+keeps the placeholder until the asset reloads.
+A retired browser keeps no page state: the next one loads the page afresh, so the page
+must restore anything it needs (such as playback position) itself.
+
+## Build and local package
+
+```powershell
+xmake build 'OSF UI'
+xmake build 'OSF UI - World Screens'
+xmake install 'OSF UI - World Screens'
+pwsh tools/package-world-screens.ps1
+```
+
+Core builds deploy through `XSE_SF_MODS_PATH` into `OSF UI`. Extension builds copy
+scripts and docs; `xmake install 'OSF UI - World Screens'` installs
+the extension DLL into its separate mod folder. Unset that variable and `XSE_SF_GAME_PATH` to
+build without deployment. The packaging script always disables deployment, creates a
+local development archive, verifies its allowlisted payload, and does not publish.
+The ordinary core packaging script continues to package core only. Do not swap DLLs
+while Starfield is running. Enable the extension in the mod manager only when wanted.
+
+## Author a screen
+
+1. Put a normal OSF UI page in `Data/SFSE/Plugins/OSF/UI/views/<mod>/<view>/`.
+2. Generate its named placeholder, materials, and world manifest:
+
+   ```powershell
+   node extensions/world-screens/tools/generate-screen.mjs mymod/display ./build/my-screen/Data display-screen5
+   ```
+
+   Use `full-uv` for an authored full-UV mesh. The generated manifest defaults to
+   1280×720; edit it to the desired resolution, up to 4096 per axis. Copy your page
+   into that view folder. The generator refuses to overwrite existing files. View IDs
+   are exact, including case; use the same ID in generation, manifests, and binding.
+   The texture identity is derived from the qualified view ID, not from its dimensions
+   or pixels, so the manifest names no texture. A `"texture"` field written by older
+   generators is deprecated and ignored. Invalid dimensions disable only that view;
+   the extension logs the rejected view and keeps valid feeds.
+   The `.mat` outputs are MaterialDB JSON authoring
+   sources; integrate them through your existing material/asset build workflow.
+3. Ship a catalog at `Data/SFSE/Plugins/OSF/WorldScreens/screens/mymod.json`:
+
+   ```json
+   {"version":1,"bases":[{"plugin":"MyScreens.esm","formId":"800","profile":"display-screen5"}]}
+   ```
+
+   `formId` is hexadecimal local ID without `0x`. Write it as xEdit shows it for the
+   plugin itself, not the runtime ID: a small master's local ID must fit 12 bits and a
+   medium master's 16 bits, and an ID too wide for its tier is rejected rather than
+   truncated. A `full-uv` entry also needs
+   `"model":"osfui/screens/my-screen.nif"`. The model must actually match the ACTI.
+   The extension ships no catalog of vanilla screens and no placed references.
+4. Bind from Papyrus after the reference's 3D is ready:
+
+   ```papyrus
+   String handle = OSFUIWorldScreens.BindScreen(screenRef, "mymod/display")
+   ; Empty means unavailable or unsupported. Rebind after load/3D initialization.
+   Bool removed = OSFUIWorldScreens.UnbindScreen(handle)
+   ; Views with "fullscreen": true can also open over the game, e.g. from OnActivate:
+   Bool queued = OSFUIWorldScreens.OpenFullscreen(handle)
+   ```
+
+For native consumers include `sdk/OSFUI_WorldScreens.h` (plus `OSFUI_Surfaces.h` and
+`OSFUI.h`) and acquire `OSFUI::API::WorldScreens::Client` after SFSE post-post-load.
+`Init()` discovers the service; `IsReady()` checks engine integration. `Bind()` returns
+a session-local token. Do not serialize native tokens; save the chosen view ID and
+rebind after loading. Papyrus handles additionally carry a process UUID to reject old saves.
+
+Native `BeginInteraction(binding, options, callback, context)` requests exclusive
+input. Admission waits for the selected material, a completed frame, neutral
+keys/buttons, and available core input integration, all within 5 seconds of the request
+(otherwise `Rejected` with reason `timeout`). One interaction runs at a time: a request
+that becomes ready while another is pending or active is `Rejected`. The callback reports `Started` then `Ended`, or `Rejected`.
+Keep its context alive until the terminal callback; callbacks run on the core runtime tick.
+The page receives `ui.interaction` with `active`, and the ordinary `ui.gamepad` events.
+Use `osfui.gamepadMode` for raw controller input. Escape, controller Back, menu opening,
+focus loss, invalidation, and browser failure end capture. In-world interaction does not
+pause gameplay or provide mouse pointing. Content owns proximity/combat/activation policy.
+
+`InteractionOptions{}` selects `Presentation::InWorld`. `Presentation::Fullscreen`
+behaves like a pausing menu: the cursor is shown, the screen's page is drawn
+letterboxed over the game at its manifest resolution, and the mouse is routed to it. The page keeps running on the world
+screen when the interaction ends. Only views whose manifest sets `"fullscreen": true` are
+admitted; others end `Rejected` with reason `fullscreen-unsupported`. Papyrus uses
+`OSFUIWorldScreens.OpenFullscreen(handle)`; `true` means the request was queued, not admitted.
+Admission additionally needs two ticks of neutral input and game focus that allows a menu
+to open. Core maps the pointer through the letterbox and ignores clicks in the bars. Choose a manifest resolution
+that stays legible fullscreen; it is never resized.
+
+Content mods author their own screen meshes and plugins. When authoring a display quad,
+detach decorative screen overlays from their parent nodes; their hidden flag alone does
+not stop them covering the web image in Starfield. External `.mesh` directory names escape
+dots as `_2e` and underscores as `_5f` (`x2357.ssse` becomes
+`geometries/osfui/screens/x2357_2essse/`), so owner IDs such as `example.mod` and
+`example_mod` cannot overwrite each other's meshes; dotted mesh paths fail to draw.
+
+## Validation scope
+
+Native lifecycle tests cover optional startup, shared demand, API version rejection,
+input admission/cancellation, fullscreen admission, pause, letterboxed pointer mapping,
+and GPU-busy retirement using engine/GPU doubles. The fullscreen draw itself is GPU work
+and is only verified in game, with the [fullscreen fixture](tests/manual/README.md)
+(page identity, pointer mapping, pause and input release).
+Binding tests cover private geometry, replacement, invalidation, and save/load tokens.
+Node tests cover generated texture identities and material profiles
+(`node --test extensions/world-screens/tests/*.mjs` from the repository root). Build and package
+checks are separate from actual GPU, input, and save/load acceptance in Starfield.
+The old monolithic prototype's runtime results do not validate these newly split DLLs.
+
+Before release, exercise core alone and core plus extension with each browser edition:
+simultaneous/mirrored feeds, overlay switching, controller/keyboard exit, focus loss,
+helper failure, cell/3D unload/reload, save/load, and removal of optional content.

@@ -1,4 +1,4 @@
-/** OSF UI 2.0 web-view contract. Settings are intentionally not exposed. */
+/** OSF UI 2.0 web-view contract. Settings are not exposed. */
 
 export type JsonPrimitive = null | boolean | number | string;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -60,7 +60,7 @@ export interface ReadyEnvelope {
     plugin: "OSF UI";
     /** Product release version; independent of the browser protocol and native ABI. */
     version: string;
-    /** Integer browser wire protocol identity. */
+    /** Browser protocol version. */
     protocolVersion: 2;
     mod: string;
     view: string;
@@ -109,6 +109,13 @@ export interface ViewManifestV1 {
   mod?: string;
   title?: string;
   description?: string;
+  /** Menu only. Omit or use false to stay out of the OSF Settings launcher. */
+  launcher?: boolean | {
+    /** Defaults to the containing mod folder name. */
+    modId?: string;
+    /** Defaults to the view title. */
+    modTitle?: string;
+  };
   entry?: string;
   width?: number;
   height?: number;

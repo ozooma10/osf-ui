@@ -2,6 +2,10 @@
 
 A web view framework for Starfield.
 
+OSF UI **2.1.0** supports 2 different backends, WebView2 and CEF. See [Runtime](#runtime) for edition requirements.
+
+**Making a mod with OSF UI? Start with the [authoring guide](docs/authoring.md).**
+
 | Reference | Use it to |
 | --- | --- |
 | [osfui.d.ts](sdk/osfui.d.ts) | Call `send`, `request`, `on`, and `state` from a page |
@@ -10,52 +14,36 @@ A web view framework for Starfield.
 | [manifest.schema.json](docs/schema/manifest.schema.json) | Describe a view |
 | [Settings example](examples/settings-view/README.md) | Open a view from an OSF Settings hotkey and forward a setting |
 
-<details>
-<summary>additional topics</summary>
-
-- [Migrating from 1.x](MIGRATION.md)
-- [Built-in 1.6 compatibility](docs/compatibility-v1.md)
-- [2.0 API contract and versioning](docs/api-contract.md)
-
-</details>
-
 ## Runtime
 
-Requires SFSE, Address Library, the companion OSF Settings 1.0.0 release, and the Edge WebView2 Evergreen Runtime. During release testing, use the [matching Settings source baseline](sdk/vendor/README.md); older development builds also labeled 1.0.0 may have incompatible interfaces. OSF UI starts the WebView2 helper only when a view is requested. It ships no views, menus, or hotkeys of its own.
+There are 2 different backend editions for OSFUI: Webview2 (recommended), and CEF.
 
+Both editions require SFSE, Address Library, and OSF Settings 1.2.0 or a compatible newer release.
 
-- HUD autostart waits for page load. Loading and main-menu transitions suspend requested HUDs; they resume afterward and after successful browser recovery. Explicit close requests remain closed.
-- View files are prepared in the background after game data loads. Each session reuses that preparation for view opens and browser recovery; unchanged disk caches are reused across sessions. An earlier view request starts or waits for the same preparation job.
-- Views load bundled local files only. Browser networking and page-requested external windows are blocked.
-- Pages receive only state their owning mod publishes with `SetState` / `OSFUI.SetState`.
-- A menu view joins the OSF Settings **Launcher** tab with `"launcher": true` in its manifest. The launcher mod ID defaults to the mod folder name and its display name defaults to the view's `title`. Use an object such as `"launcher": { "modId": "mymod", "modTitle": "My Mod" }` only for overrides; both fields are optional. Launcher IDs allow lowercase letters, digits, `.`, `_`, and `-`; other folder names need an explicit valid override. Omit `launcher` or set it to `false` for private and HUD views; Debug-only views appear only in developer mode.
+| Edition | Recommendation | Browser requirement |
+| --- | --- | --- |
+| **WebView2 - recommended default** | Choose this for most installations: smaller download and lower measured browser CPU and memory overhead. | [Microsoft WebView2 Evergreen Runtime](https://go.microsoft.com/fwlink/p/?LinkId=2124703) |
+| **CEF** | Choose this when you want the browser runtime included with OSF UI. It has a larger download and higher measured CPU and memory overhead. | None (bundled) |
+
 
 ## Build and test
 
-Use XMake, an MSVC compiler with C++23 support. Deploy and package builds also compile `OSFUI.psc`; set `PAPYRUS_COMPILER` and `PAPYRUS_IMPORTS` if the Creation Kit compiler is outside the defaults in `tools/build-papyrus.ps1`.
+Use XMake, an MSVC compiler with C++23 support. 
 
 ```powershell
 git submodule update --init --recursive
 pwsh tools/setup.ps1
-xmake f -P . -m releasedbg
+xmake f -P . -m releasedbg --browser_backend=webview2
 xmake build
 ```
 
-Native unit tests need no game or SFSE. `tests/native/run.sh` runs the full suite with clang++ or g++, or falls back to MSVC through `vcvars64`; its exit code is the failure count. A subset, including the V1 compatibility tests, is also registered with XMake.
+Deploy and package builds also compile `OSFUI.psc`; set `PAPYRUS_COMPILER` and `PAPYRUS_IMPORTS` if the Creation Kit compiler is outside the defaults in `tools/build-papyrus.ps1`.
 
-```powershell
-bash tests/native/run.sh
-xmake test
-node --test tests/native/compat_web_tests.cjs
-```
-
-## Release package
-
-```powershell
-pwsh tools/package.ps1
-```
-
-Writes `dist/OSF-UI-v<version>-<tag>.zip` (`-Tag` defaults to `rc`; pass `-Tag ""` for a final release) and prints its SHA-256. The archive owns the OSF UI binaries, `views/shared`, scripts, and `osfui.json`; it never removes the shared `OSF` parent or the OSF Settings subtree.
+Run the desktop native tests with `xmake test` (no game needed). It builds and runs every
+suite in `tests/native` and `extensions/world-screens/tests`, including the runtime lifecycle
+scenarios against both editions; `xmake test <target>/<scenario>` runs one. The suites are
+listed in one table near the end of `xmake.lua`. Web-side tests run with
+`node --test tests/native/*.cjs extensions/world-screens/tests/*.mjs`.
 
 ## License
 

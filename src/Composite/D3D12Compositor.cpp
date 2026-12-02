@@ -3,7 +3,9 @@
 #include "Composite/EngineD3D12.h"
 #include "Composite/UiTargetFormat.h"
 #include "Core/Log.h"
+#include "Input/AbsoluteMouseMapping.h"
 #include "Render/SharedFrameConsumer.h"
+#include "Surfaces/SurfaceFrames.h"
 #include "REL/Utility.h"
 
 #include "Composite/D3D12Prologue.h" 
@@ -27,7 +29,7 @@ namespace OSFUI
 
 		using osfui::win32::SafeRelease;
 
-		// Fullscreen triangle from SV_VertexID (no vertex buffer). UV (0,0) is the top-left so the texture's row 0 lands at the top of the screen.
+		// Fullscreen triangle from SV_VertexID; UV (0,0) is top-left.
 		constexpr const char* kVertexShader = R"(
 struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 VSOut main(uint id : SV_VertexID) {
@@ -38,7 +40,7 @@ VSOut main(uint id : SV_VertexID) {
 }
 )";
 
-		// The overlay texture is BGRA8 premultiplied alpha. Sample straight through; the premultiplied-over blend is configured in the PSO.
+		// Premultiplied BGRA8; blending is in the PSO.
 		constexpr const char* kPixelShader = R"(
 Texture2D    gTex : register(t0);
 SamplerState gSmp : register(s0);
@@ -257,7 +259,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 
 		DrawResources draw;
 		SharedRingResources sharedRing;
-		// A separate timeline per actual submission queue. Fence values from different queues cannot be treated as one ordered completion stream.
+		// Fence values from different queues cannot be compared.
 		struct QueueTimeline
 		{
 			ID3D12CommandQueue* queue;
@@ -271,11 +273,56 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 
 		bool overlayDrawLogged{ false };  // guarded by sharedRing.drawMutex
 
+		// Each source owns its descriptors: another source can start while commands that
+		// reference the previous source's heap are still recorded or executing.
+		struct SurfaceDrawResources
+		{
+			struct Srv
+			{
+				ID3D12Resource* texture{ nullptr };
+				std::uint64_t generation{ 0 };
+			};
+			explicit SurfaceDrawResources(std::shared_ptr<SurfaceFrames> a_frames) :
+				frames(std::move(a_frames)) {}
+			~SurfaceDrawResources()
+			{
+				// A failed completion signal must pin descriptors as well as frame resources.
+				if (!retainedForReads) SafeRelease(heap);
+			}
+			bool EnsureHeap(ID3D12Device* a_device)
+			{
+				if (heap) return true;
+				if (failed) return false;
+				D3D12_DESCRIPTOR_HEAP_DESC desc{};
+				desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+				desc.NumDescriptors = SharedRingDesc::kMaxSlots;
+				desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+				if (FAILED(a_device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heap)))) {
+					failed = true;
+					REX::ERROR("D3D12Compositor: fullscreen SRV heap creation failed");
+					return false;
+				}
+				return true;
+			}
+			std::shared_ptr<SurfaceFrames> frames;
+			ID3D12DescriptorHeap* heap{ nullptr };
+			std::array<Srv, SharedRingDesc::kMaxSlots> srvs{};
+			bool failed{ false };
+			bool retainedForReads{ false }; // timelineMutex; still true at unsafe teardown
+		};
+		// Active source/descriptors are guarded by sharedRing.drawMutex. The reader list
+		// retains both until their GPU reads finish and is guarded by timelineMutex.
+		std::shared_ptr<SurfaceDrawResources> fullscreen;
+		std::atomic_bool fullscreenRequested{ false };
+		std::vector<std::shared_ptr<SurfaceDrawResources>> surfaceReaders;
+		std::atomic_bool hasSurfaceReaders{ false };
+		bool fullscreenDrawLogged{ false }; // guarded by sharedRing.drawMutex
+
 		~Impl()
 		{
 			g_overlay.store(nullptr, std::memory_order_release);
 			PollCompletions();
-			if (frames->HasReads()) {
+			if (frames->HasReads() || !surfaceReaders.empty()) {
 				REX::ERROR("D3D12Compositor: retaining GPU resources because overlay reads have not completed");
 				return;
 			}
@@ -298,14 +345,26 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 		void PollCompletionsLocked()
 		{
 			for (auto& timeline : timelines) {
-				frames->Completed(reinterpret_cast<std::uintptr_t>(timeline.queue), timeline.fence->GetCompletedValue());
+				const auto completed = timeline.fence->GetCompletedValue();
+				frames->Completed(reinterpret_cast<std::uintptr_t>(timeline.queue), completed);
+				for (const auto& reader : surfaceReaders) {
+					reader->frames->Consumer()->Completed(reinterpret_cast<std::uintptr_t>(timeline.queue), completed);
+				}
 			}
+			// A reader stays until its reads finish; drawing re-adds the active source.
+			std::erase_if(surfaceReaders, [](const auto& a_reader) {
+				if (a_reader->frames->Consumer()->HasReads()) return false;
+				a_reader->retainedForReads = false;
+				return true;
+			});
+			hasSurfaceReaders.store(!surfaceReaders.empty(), std::memory_order_release);
 		}
 
 		void OnExecuted(ID3D12CommandQueue* a_queue, UINT a_count, ID3D12CommandList* const* a_lists)
 		{
-			if (!a_queue || !a_lists || !a_count || !frames->HasRecorded()) return;
-			// Convert once so the lookup and the submit each take the consumer lock once per batch. Engine batches are small; oversized ones spill to the heap.
+			if (!a_queue || !a_lists || !a_count) return;
+			if (!frames->HasRecorded() && !hasSurfaceReaders.load(std::memory_order_acquire)) return;
+			// Convert once so lookup and submit each take the consumer lock once per batch.
 			constexpr UINT kInlineLists = 32;
 			std::array<std::uintptr_t, kInlineLists> inlineLists;
 			std::vector<std::uintptr_t> spilledLists;
@@ -319,7 +378,12 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 			std::scoped_lock lock(timelineMutex);
 			// Also retire completed reads while the tick thread is stalled.
 			PollCompletionsLocked();
-			if (!frames->HasRecorded(lists)) return;
+			const bool overlayRead = frames->HasRecorded(lists);
+			std::vector<SharedFrameConsumer*> surfaceReads;
+			for (const auto& reader : surfaceReaders) {
+				if (reader->frames->Consumer()->HasRecorded(lists)) surfaceReads.push_back(reader->frames->Consumer().get());
+			}
+			if (!overlayRead && surfaceReads.empty()) return;
 			auto timeline = std::ranges::find_if(timelines, [a_queue](const QueueTimeline& a_value) { return a_value.queue == a_queue; });
 			HRESULT hr = S_OK;
 			if (timeline == timelines.end()) {
@@ -340,7 +404,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 				completionFailureLogged = true;
 				REX::ERROR("D3D12Compositor: GPU completion signal failed (hr=0x{:08X}); affected slots remain reserved", static_cast<std::uint32_t>(hr));
 			}
-			frames->Submitted(lists, SUCCEEDED(hr) ? reinterpret_cast<std::uintptr_t>(a_queue) : 0, value);
+			const auto queueId = SUCCEEDED(hr) ? reinterpret_cast<std::uintptr_t>(a_queue) : 0;
+			if (overlayRead) frames->Submitted(lists, queueId, value);
+			for (auto* consumer : surfaceReads) consumer->Submitted(lists, queueId, value);
 		}
 
 		static void STDMETHODCALLTYPE ExecuteCommandListsThunk(ID3D12CommandQueue* a_queue, const UINT a_count, ID3D12CommandList* const* a_lists) noexcept
@@ -365,7 +431,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 			return true;
 		}
 
-		// Tick thread. The draw lock prevents another record while SRVs are replaced. Old ring resources stay alive until every recorded read has actually completed, including lists submitted after the announcement.
+		// Tick thread. Lock drawing while replacing SRVs; keep old textures until all GPU reads finish.
 		void EnsureSharedRing()
 		{
 			std::scoped_lock ring(sharedRing.drawMutex);
@@ -419,7 +485,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 			REX::INFO("D3D12Compositor: shared ring adopted ({}x{}, {} slots, generation {})", pending.width, pending.height, sharedRing.slotCount, pending.generation);
 		}
 
-		// Setup, on the tick thread.
+		// Tick thread.
 		void EnsureSetup()
 		{
 			if (setupAttempted) {
@@ -443,13 +509,12 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 				return;
 			}
 			setupOk = true;
-			// Nothing is recorded, so nothing needs a completion signal, until this is published.
+			// No completion signals are needed until drawing starts.
 			g_overlay.store(this, std::memory_order_release);
 			REX::INFO("D3D12Compositor: UI-pass overlay armed (no IDXGISwapChain::Present hook)");
 		}
 
-		// Draws the overlay right after ScaleformEnd, while the target is still a render target.
-		// Anything that draws afterwards has to set its own render target, viewport and scissor.
+		// Call after ScaleformEnd, before the target transitions. Replaces RT, viewport and scissor.
 		[[nodiscard]] bool RecordOverlay(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer)
 		{
 			if (!setupOk || !draw.rtvHeap || !a_buffer) {
@@ -459,6 +524,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 			const auto desc = a_buffer->GetDesc();
 
 			std::scoped_lock ring(sharedRing.drawMutex);
+			if (fullscreen) return RecordFullscreen(a_list, a_buffer, desc);
 			if (!sharedRing.produceFence) return false;
 			const auto produced = sharedRing.produceFence->GetCompletedValue();
 			if (produced == UINT64_MAX) return false;
@@ -501,6 +567,74 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 			}
 			return true;
 		}
+
+		// sharedRing.drawMutex held. Covers the UI target with black, then draws the surface's latest
+		// frame letterboxed. Black alone until the surface has a frame, so the world never shows through.
+		[[nodiscard]] bool RecordFullscreen(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer, const D3D12_RESOURCE_DESC& a_desc)
+		{
+			const auto rtvFormat = UiTargetFormat::ResolveRtv(a_desc.Format);
+			auto* pso = draw.EnsurePipeline(engine.device, rtvFormat);
+			if (!pso) return false;
+			// Allocate before reserving a frame so failure leaves no unsubmitted read behind.
+			const auto frame = fullscreen->EnsureHeap(engine.device) ?
+				fullscreen->frames->RecordDraw(a_list, engine.device) : std::nullopt;
+			if (frame) {
+				std::scoped_lock lock(timelineMutex);
+				if (std::ranges::find(surfaceReaders, fullscreen) == surfaceReaders.end()) surfaceReaders.push_back(fullscreen);
+				fullscreen->retainedForReads = true;
+				hasSurfaceReaders.store(true, std::memory_order_release);
+			}
+
+			const D3D12_CPU_DESCRIPTOR_HANDLE rtv = draw.rtvHeap->GetCPUDescriptorHandleForHeapStart();
+			D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+			rtvDesc.Format = rtvFormat;
+			rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+			engine.device->CreateRenderTargetView(a_buffer, &rtvDesc, rtv);
+			constexpr float kBlack[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+			a_list->ClearRenderTargetView(rtv, kBlack, 0, nullptr);
+			if (!frame) return true;
+
+			const auto index = frame->slot;
+			auto& cached = fullscreen->srvs[index];
+			if (cached.texture != frame->texture || cached.generation != frame->generation) {
+				// A new ring generation is adopted only after every read of the old one completed.
+				D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+				srv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+				srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+				srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+				srv.Texture2D.MipLevels = 1;
+				const D3D12_CPU_DESCRIPTOR_HANDLE handle{
+					fullscreen->heap->GetCPUDescriptorHandleForHeapStart().ptr + static_cast<SIZE_T>(index) * draw.srvStride
+				};
+				engine.device->CreateShaderResourceView(frame->texture, &srv, handle);
+				cached = { frame->texture, frame->generation };
+			}
+
+			ID3D12DescriptorHeap* heaps[]{ fullscreen->heap };
+			a_list->SetDescriptorHeaps(1, heaps);
+			a_list->SetGraphicsRootSignature(draw.rootSignature);
+			const D3D12_GPU_DESCRIPTOR_HANDLE srv{
+				fullscreen->heap->GetGPUDescriptorHandleForHeapStart().ptr + static_cast<UINT64>(index) * draw.srvStride
+			};
+			a_list->SetGraphicsRootDescriptorTable(0, srv);
+
+			const auto fit = FitCentered(static_cast<float>(a_desc.Width), static_cast<float>(a_desc.Height), frame->width, frame->height);
+			const D3D12_VIEWPORT vp{ fit.x, fit.y, frame->width * fit.scale, frame->height * fit.scale, 0.0f, 1.0f };
+			const D3D12_RECT scissor{ 0, 0, static_cast<LONG>(a_desc.Width), static_cast<LONG>(a_desc.Height) };
+			a_list->RSSetViewports(1, &vp);
+			a_list->RSSetScissorRects(1, &scissor);
+			a_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+			a_list->SetPipelineState(pso);
+			a_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			a_list->DrawInstanced(3, 1, 0, 0);
+
+			if (!fullscreenDrawLogged) {
+				fullscreenDrawLogged = true;
+				REX::INFO("D3D12Compositor: first fullscreen surface draw ({}x{} -> {}x{} {}, scale {:.3f})",
+					frame->width, frame->height, static_cast<std::uint64_t>(a_desc.Width), a_desc.Height, UiTargetFormat::Name(rtvFormat), fit.scale);
+			}
+			return true;
+		}
 	};
 
 	D3D12Compositor::D3D12Compositor(std::shared_ptr<SharedFrameConsumer> a_frames) :
@@ -513,9 +647,30 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 	void D3D12Compositor::Update()
 	{
 		m_impl->PollCompletions();
-		if (!m_impl->frames->HasPendingRing()) return;
+		if (!m_impl->frames->HasPendingRing() && !m_impl->fullscreenRequested.load()) return;
 		m_impl->EnsureSetup();
 		if (m_impl->setupOk) m_impl->EnsureSharedRing();
+	}
+
+	void D3D12Compositor::SetFullscreenSource(std::shared_ptr<SurfaceFrames> a_source)
+	{
+		// Called every tick. Only this thread writes fullscreenRequested, so skip the draw
+		// lock (held by the render thread while recording) when nothing is or was attached.
+		if (!a_source && !m_impl->fullscreenRequested.load()) return;
+		std::scoped_lock ring(m_impl->sharedRing.drawMutex);
+		if ((!m_impl->fullscreen && !a_source) || (m_impl->fullscreen && m_impl->fullscreen->frames == a_source)) return;
+		m_impl->fullscreenRequested.store(a_source != nullptr);
+		if (a_source) {
+			// Reopening a source whose previous draw is still in flight can reuse its heap.
+			std::scoped_lock lock(m_impl->timelineMutex);
+			const auto existing = std::ranges::find_if(m_impl->surfaceReaders,
+				[&](const auto& reader) { return reader->frames == a_source; });
+			m_impl->fullscreen = existing != m_impl->surfaceReaders.end() ? *existing :
+				std::make_shared<Impl::SurfaceDrawResources>(std::move(a_source));
+		} else {
+			m_impl->fullscreen.reset();
+		}
+		REX::INFO("D3D12Compositor: fullscreen surface {}", m_impl->fullscreen ? "attached" : "detached");
 	}
 
 	bool RecordOverlayIntoRenderTarget(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer)

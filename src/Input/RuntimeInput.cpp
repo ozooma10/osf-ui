@@ -1,45 +1,56 @@
 #include "Runtime/Runtime.h"
 
-#include "Wv2Messages.h"
+#include "BrowserMessages.h"
+#include "Input/MenuEventSink.h"
+#include "Input/OverlayInputHook.h"
 
 namespace OSFUI
 {
 	namespace
 	{
 		constexpr std::uint32_t kVkEscape{ 0x1B };
+		constexpr std::uint32_t kVkF11{ 0x7A };
 		constexpr std::uint32_t kVkF12{ 0x7B };
 	}
 
 	bool Runtime::IsInputCaptured() const
 	{
-		return m_inputCapture.CaptureRequested() && m_visible.load();
+		return m_inputCapture.CaptureRequested() && (m_visible.load() || m_surfaces.InputRenderer());
 	}
 
-	bool Runtime::OnGameWindowKeyboard(const osfui::wv2::msg::Keyboard& a_key)
+	bool Runtime::OnGameWindowKeyboard(const osfui::browser::msg::Keyboard& a_key)
 	{
+		if (m_developerMode && IsInputCaptured() && a_key.vk == kVkF11) {
+			if (a_key.down && !a_key.repeat) m_performanceRequested.store(true);
+			return true;
+		}
 		if (m_developerMode && IsInputCaptured() && a_key.vk == kVkF12) {
 			if (a_key.down && !a_key.repeat) m_devToolsRequested.store(true);
 			return true;
 		}
 		if (IsInputCaptured() && a_key.vk == kVkEscape) {
-			if (a_key.down && !a_key.repeat) EnqueuePresentationRequest(ViewPresentationRequest::Back);
+			if (a_key.down && !a_key.repeat) {
+                if (m_surfaces.InputRenderer()) m_surfaces.RequestBack();
+                else EnqueuePresentationRequest(ViewPresentationRequest::Back);
+            }
 			return true;
 		}
 		if (!IsInputCaptured()) return false;
-		if (m_renderer) m_renderer->InjectKeyboard(a_key);
+		if (auto renderer=InputRenderer()) renderer->InjectKeyboard(a_key);
 		return true;
 	}
 
-	void Runtime::OnGameWindowText(const osfui::wv2::msg::TextInput& a_text)
+	void Runtime::OnGameWindowText(const osfui::browser::msg::TextInput& a_text)
 	{
 		if (!IsInputCaptured()) return;
-		if (m_renderer) m_renderer->InjectText(a_text);
+		if (auto renderer=InputRenderer()) renderer->InjectText(a_text);
 	}
 
 	void Runtime::OnGameWindowActivation(bool a_active)
 	{
 		if (m_renderer) m_renderer->SetWindowActive(a_active);
-		if (!a_active) m_relativePointer.RequestCancel();
+		if (auto renderer=m_surfaces.InputRenderer()) renderer->SetWindowActive(a_active);
+		if (!a_active) { m_relativePointer.RequestCancel(); m_surfaces.CancelInteraction(); }
 	}
 
 	void Runtime::OnGameWindowRecreated()
@@ -49,7 +60,12 @@ namespace OSFUI
 
 	void Runtime::OnGameWindowMouseAbsolute(int a_clientX, int a_clientY, int a_clientW, int a_clientH)
 	{
-		if (!IsInputCaptured() || !m_renderer) return;
+		if (!IsInputCaptured()) return;
+		if (m_surfaces.FullscreenActive()) {
+			m_surfacePointer.UpdateAbsolute(a_clientX, a_clientY, a_clientW, a_clientH);
+			return;
+		}
+		if (m_surfaces.InputRenderer() || !m_renderer) return;
 		m_pointerInput.UpdateAbsolute(a_clientX, a_clientY, a_clientW, a_clientH);
 	}
 
@@ -60,7 +76,17 @@ namespace OSFUI
 
 	void Runtime::OnGameWindowMouseButton(int a_button, bool a_down)
 	{
-		if (!IsInputCaptured() || !m_renderer) return;
+		if (!IsInputCaptured()) return;
+		if (m_surfaces.FullscreenActive()) {
+			// Letterbox bars swallow presses; releases always reach the page.
+			auto surface = m_surfaces.InputRenderer();
+			if (surface && (!a_down || m_surfacePointer.CanSendPointer())) {
+				const auto cursor = m_surfacePointer.CursorPosition();
+				surface->InjectMouseButton(cursor.x, cursor.y, a_button, a_down);
+			}
+			return;
+		}
+		if (m_surfaces.InputRenderer() || !m_renderer) return;
 		// Always forward releases, including while geometry is suspended.
 		if (!a_down || m_pointerInput.CanSendPointer()) {
 			const auto cursor = m_pointerInput.CursorPosition();
@@ -71,7 +97,16 @@ namespace OSFUI
 
 	void Runtime::OnGameWindowMouseWheel(int a_wheelDelta)
 	{
-		if (!IsInputCaptured() || !m_renderer) return;
+		if (!IsInputCaptured()) return;
+		if (m_surfaces.FullscreenActive()) {
+			auto surface = m_surfaces.InputRenderer();
+			if (surface && m_surfacePointer.CanSendPointer()) {
+				const auto cursor = m_surfacePointer.CursorPosition();
+				surface->InjectPhysicalMouseWheel(cursor.x, cursor.y, a_wheelDelta);
+			}
+			return;
+		}
+		if (m_surfaces.InputRenderer() || !m_renderer) return;
 		if (m_relativePointer.AccumulateWheel(a_wheelDelta)) return;
 		if (!m_pointerInput.CanSendPointer()) return;
 		const auto cursor = m_pointerInput.CursorPosition();
@@ -80,7 +115,8 @@ namespace OSFUI
 
 	void Runtime::ReconcileInputSuppression()
 	{
-		if (m_inputCapture.ReconcileSuppression(m_presentation.DesiredCapture(), m_osfSettings)) return;
+		if (m_inputCapture.ReconcileSuppression(m_presentation.DesiredCapture() || static_cast<bool>(m_surfaces.InputRenderer()), m_osfSettings)) return;
+		m_surfaces.FinishInteraction("input-unavailable");
 		FailPendingOpen("Input capture is unavailable.");
 		m_presentation.CloseActiveMenu();
 	}
@@ -97,7 +133,8 @@ namespace OSFUI
 			endSession();
 			return;
 		}
-		const auto active = m_presentation.ActiveMenu();
+		auto active = m_surfaces.InputView();
+		if (!active) active = m_presentation.ActiveMenu();
 		if (!active) {
 			endSession();
 			return;
@@ -115,18 +152,22 @@ namespace OSFUI
 			case GamepadSession::Action::kRight:    key = 0x27; break;  // VK_RIGHT
 			case GamepadSession::Action::kActivate: key = 0x0D; break;  // VK_RETURN
 			case GamepadSession::Action::kBack:
-				EnqueuePresentationRequest(ViewPresentationRequest::Back);
+				if (m_surfaces.InputRenderer()) m_surfaces.RequestBack();
+                else EnqueuePresentationRequest(ViewPresentationRequest::Back);
 				return;
 			case GamepadSession::Action::kNone:
 				return;
 			}
 			// Discrete down+up tap: a missed release cannot leave a stuck key.
-			m_renderer->InjectKeyEvent(key, true);
-			m_renderer->InjectKeyEvent(key, false);
+			if (auto renderer=InputRenderer()) { renderer->InjectKeyEvent(key, true); renderer->InjectKeyEvent(key, false); }
 		};
 
 		for (std::size_t i = 0; i < frame.buttonEdgeCount; ++i) {
 			const auto& edge = frame.buttonEdges[i];
+            if (edge.down && m_surfaces.InputRenderer() && edge.idCode == XInputButton::kBack) {
+                m_surfaces.RequestBack();
+                continue;
+            }
 			if (m_bridge) {
 				m_bridge->Emit(*active, "ui.gamepad", nlohmann::json{ { "kind", "button" }, { "button", { { "id", edge.idCode }, { "down", edge.down } } } });
 			}
@@ -138,10 +179,52 @@ namespace OSFUI
 		}
 
 		applyAction(frame.navigationAction);
-		if (frame.wheelDelta != 0) {
+		if (frame.wheelDelta != 0 && m_surfaces.FullscreenActive()) {
+			if (auto surface = m_surfaces.InputRenderer()) {
+				const auto cursor = m_surfacePointer.CursorPosition();
+				surface->InjectMouseWheel(cursor.x, cursor.y, frame.wheelDelta);
+			}
+		} else if (frame.wheelDelta != 0 && !m_surfaces.InputRenderer()) {
 			const auto cursor = m_pointerInput.CursorPosition();
 			m_renderer->InjectMouseWheel(cursor.x, cursor.y, frame.wheelDelta);
 		}
 	}
 
+}
+
+namespace OSFUI
+{
+    std::shared_ptr<BrowserHostClient> Runtime::InputRenderer() const
+    {
+        auto surface=m_surfaces.InputRenderer(); return surface ? surface : m_renderer;
+    }
+    void Runtime::UpdateSurfaceInteraction()
+    {
+        if (!m_surfaces.WantsInteraction()) return;
+        const auto before=m_surfaces.InputRenderer();
+        // Neutral input gates admission only. Keep active-session cancellation
+        // checks below without rescanning every virtual key each frame.
+        bool neutral=false;
+        if (!before) {
+            const auto pad=m_gamepadSource.Poll(m_nowSeconds);
+            neutral = OverlayInputHook::KeysNeutral() && !pad.buttons && std::abs(pad.lx)<0.15f && std::abs(pad.ly)<0.15f && std::abs(pad.rx)<0.15f && std::abs(pad.ry)<0.15f;
+        }
+        const bool allowed=m_inputCapture.IntegrationAvailable() && !MenuEventSink::SurfaceBlocked() &&
+            !m_presentation.ActiveMenu() && !m_viewOpens.PendingMenu() && OverlayInputHook::IsGameWindowActive();
+        m_surfaces.UpdateInteraction(allowed,neutral,static_cast<bool>(m_compositor),[this]{return m_osfSettings.AcquireInputSuppression();});
+        if (before != m_surfaces.InputRenderer()) {
+            (void)m_gamepadSession.End(); m_gamepadSource.Reset(); m_inputCapture.ResetBrowserFocus();
+            if (const auto size=m_surfaces.FullscreenSize()) {
+                const ViewSize surface{size->first,size->second};
+                m_surfacePointer.PublishGeometry(surface,surface);
+            }
+            OverlayInputHook::RequestStateRefresh();
+        }
+    }
+    void Runtime::DrainSurfacePointer()
+    {
+        if (!m_surfaces.FullscreenActive()) { m_surfacePointer.DiscardMouseMove(); return; }
+        const auto move=m_surfacePointer.TakeMouseMove();
+        if (auto surface=m_surfaces.InputRenderer(); move && surface) surface->InjectMouseMove(move->x,move->y);
+    }
 }

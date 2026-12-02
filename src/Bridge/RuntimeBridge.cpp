@@ -108,7 +108,7 @@ namespace OSFUI
 	{
 		std::unordered_set<std::string> targets;
 		for (const auto& manifest : m_views.All()) {
-			if (!m_presentation.IsInstantiated(manifest.id)) {
+			if (!m_presentation.IsInstantiated(manifest.id) && !m_surfaces.IsInstantiated(manifest.id)) {
 				continue;
 			}
 			if (Ids::EqualsCaseInsensitiveAscii(Ids::ModOf(manifest.id), a_mod)) {
@@ -143,11 +143,17 @@ namespace OSFUI
 			m_bridge->PublishJsonState(a_view, "osfui", "views", m_lastViewsData);
 		};
 		if (!a_viewId.empty()) {
+			if (m_surfaces.CatalogChanged()) {
+				// A load notification can precede hello in the same drain. Keep the last
+				// broadcast snapshot intact so existing subscribers also get this change.
+				m_bridge->PublishJsonState(std::string(a_viewId), "osfui", "views", Json::Dump(BuildViewsData()));
+				return;
+			}
 			deliver(std::string(a_viewId));
 			return;
 		}
 		for (const auto& manifest : m_views.All()) {
-			if (m_presentation.IsInstantiated(manifest.id)) {
+			if (m_presentation.IsInstantiated(manifest.id) || m_surfaces.IsInstantiated(manifest.id)) {
 				deliver(manifest.id);
 			}
 		}
@@ -242,7 +248,7 @@ namespace OSFUI
 				a_b.Reject("unknown-view", "view was not discovered");
 				return;
 			}
-			// Accept a close even if an earlier open in the inbox has not created it.
+			// Accepted even if a queued open has not created it yet.
 			EnqueueCloseView(manifest->id);
 			a_b.Respond(nlohmann::json::object());
 		});

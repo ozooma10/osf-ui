@@ -1,8 +1,10 @@
-#include "Wv2CdpInput.h"
+#include "../../tools/webview2_host/Wv2CdpInput.h"
+#include "Input/Utf16Input.h"
 #include <cassert>
 #include <iostream>
 
-using namespace osfui::wv2;
+using namespace osfui::browser;
+using namespace osfui::webview2;
 
 int main()
 {
@@ -114,7 +116,7 @@ int main()
 	const auto mouse = msg::FromJson<msg::Mouse>(msg::ToJson(msg::Mouse{ .kind = "button", .down = true, .modifiers = 12 }));
 	assert(mouse.down && mouse.modifiers == 12);
 
-	Utf16Input utf;
+	OSFUI::Utf16Input utf;
 	assert(utf.Push(u'A') == u"A");
 	assert(utf.Push(0xD83D).empty());
 	assert(utf.Push(0xDE00) == u"\U0001F600");

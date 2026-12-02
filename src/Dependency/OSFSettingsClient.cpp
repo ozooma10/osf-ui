@@ -24,7 +24,7 @@ namespace OSFUI
 			ReportFailure("dependency", "dependency.settings-unavailable", "OSF UI cannot start without compatible OSF Settings services");
 			return false;
 		}
-		ReadStartupBool("developerMode", m_developerMode);
+		ReadStartupBool("osfui", "developerMode", m_developerMode);
 		ClearFailure("dependency");
 		return true;
 	}
@@ -82,16 +82,16 @@ namespace OSFUI
 		return m_language;
 	}
 
-	void OSFSettingsClient::ReadStartupBool(const char* a_key, bool& a_value)
+	void OSFSettingsClient::ReadStartupBool(const char* a_mod, const char* a_key, bool& a_value)
 	{
 		a_value = false;
-		const auto status = m_settings.GetBool("osfui", a_key, &a_value);
+		const auto status = m_settings.GetBool(a_mod, a_key, &a_value);
 		if (status == Status::Ok) return;
 		a_value = false;
-		REX::WARN("OSF Settings read failed for osfui/{}: status {}; using false until restart", a_key, static_cast<unsigned>(status));
+		REX::WARN("OSF Settings read failed for {}/{}: status {}; using false until restart", a_mod, a_key, static_cast<unsigned>(status));
 		IssueText issue{ Severity::Warning, "An OSF UI startup setting could not be read",
 			std::format("{} is disabled for this session.", a_key),
-			"Reinstall OSF UI's osfui.json settings schema and restart Starfield." };
+			std::format("Reinstall the {}.json settings schema and restart Starfield.", a_mod) };
 		const auto id = std::string("settings.") + a_key;
 		Report(id, issue);
 	}
@@ -133,6 +133,24 @@ namespace OSFUI
 		} else if (a_code == "view.protocol-misuse") {
 			result = { Severity::Warning, "A mod WebView is sending unsupported requests", degraded,
 				"Update the owning mod and OSF UI to compatible versions." };
+		} else if (a_code == "webview.renderer-failed") {
+			const auto stage = Json::Get(a_context, "stage", "");
+			const auto error = Json::Get(a_context, "errorCode", 0u);
+			const auto detail = Json::Get(a_context, "detail", "");
+			if (!detail.empty()) result.title = error ? std::format("{} (0x{:08X})", detail, error) : detail;
+			result.impact = "OSF UI WebViews are closed. OSF Settings remains available.";
+			if (Json::Get(a_context, "retrying", false)) {
+				result.nextSteps = "OSF UI is restarting its browser. Reopen the view after recovery. If retries stop, opening a view starts a new attempt.";
+			} else if (Json::Get(a_context, "exhausted", false)) {
+				result.nextSteps = "Automatic browser recovery stopped after three attempts. Open a view to retry, or restart Starfield if the failure persists.";
+			} else if (stage == "environment" && error == 0x80070002u) { // ERROR_FILE_NOT_FOUND
+				result.title = "Microsoft Edge WebView2 Runtime is missing";
+				result.nextSteps = "Install the Microsoft Edge WebView2 Evergreen Runtime from Microsoft's website, then restart Starfield.";
+			} else if (stage == "composition-controller") {
+				result.nextSteps = "Restart Windows, then repair or reinstall the Microsoft Edge WebView2 Runtime. If the error persists, repair the Microsoft Visual C++ x64 Runtime.";
+			} else if (stage == "game-device") {
+				result.nextSteps = "Restart Starfield. If graphics-device failures recur, check the graphics driver and game stability.";
+			}
 		}
 		return result;
 	}

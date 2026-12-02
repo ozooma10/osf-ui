@@ -1,7 +1,7 @@
 includes("lib/commonlibsf")
 
 set_project("OSF UI")
-set_version("2.0.0")
+set_version("2.1.0")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -10,24 +10,60 @@ set_encodings("utf-8")
 add_rules("mode.debug", "mode.releasedbg")
 add_rules("plugin.vsxmake.autoupdate")
 
--- JSON for view manifests and the message bridge
 add_requires("nlohmann_json 3.11.3")
 
+option("browser_backend")
+    set_default("webview2")
+    set_values("webview2", "cef")
+    set_showmenu(true)
+    set_description("Browser edition: webview2 (recommended default), cef (bundled-runtime alternative)")
+option_end()
+
+-- Unreleased: world views (manifest kind "world") and the OSFUI_RequestSurfaces export that
+-- World Screens needs. Off in release packages until the extension is published.
+option("world_views")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build world views and the Surfaces export for the unpublished World Screens extension")
+option_end()
+
+target("osfui-cef-host")
+    set_kind("phony")
+    set_default(false)
+    add_packages("nlohmann_json")
+    on_build(function(target)
+        local json = target:pkg("nlohmann_json")
+        os.execv("pwsh", {"-NoProfile", "-File", path.join(os.projectdir(), "tools", "build-cef-host.ps1"),
+            "-JsonInclude", path.join(json:installdir(), "include")})
+    end)
+
 -- The mirrored host is self-contained: static CRT and WebView2 loader.
+target("osfui-browser-broker")
+    set_kind("binary")
+    set_basename("osfui_browser_broker")
+    set_default(false)
+    set_runtimes("MT")
+    add_files("tools/browser_broker/main.cpp", "tools/browser_shared/BrowserBrokerLaunch.cpp")
+    add_includedirs("tools/browser_shared")
+    add_syslinks("user32", "shell32", "ole32", "oleaut32", "uuid", "advapi32", "taskschd", "comsuppw")
+    add_ldflags("/SUBSYSTEM:WINDOWS", {force=true})
+
 target("osfui-webview2-host")
     set_kind("binary")
     set_basename("osfui_webview2_host")
     set_default(false)
     set_runtimes("MT")
     add_rules("utils.bin2c")
-    add_files("tools/webview2_host/**.cpp", "tools/webview2_shared/Wv2Pipe.cpp", "tools/webview2_shared/Wv2BrokerLaunch.cpp")
+    add_files("tools/webview2_host/**.cpp", "tools/browser_shared/BrowserPipe.cpp", "tools/browser_shared/BrowserTextureRing.cpp")
     add_files("tools/webview2_host/scripts/**.js", { rule = "utils.bin2c" })
+    add_files("tools/browser_shared/bridge-core.js", "tools/browser_shared/network-guard.js",
+        "tools/browser_shared/performance-overlay.js", "tools/browser_shared/mouse-input.js", { rule = "utils.bin2c" })
     add_files("src/Compat/V1/web-transport.js", { rule = "utils.bin2c" })
-    add_headerfiles("tools/webview2_host/**.h", "tools/webview2_shared/**.h")
-    add_includedirs("src", "tools/webview2_shared")
+    add_headerfiles("tools/webview2_host/**.h", "tools/browser_shared/**.h")
+    add_includedirs("src", "tools/browser_shared")
     add_packages("nlohmann_json")
     add_syslinks(
-        "d3d11", "dxgi", "windowsapp", "runtimeobject", "CoreMessaging",
+        "d3d11", "dxgi", "windowsapp", "runtimeobject", "CoreMessaging", "winmm",
         "ole32", "oleaut32", "uuid", "advapi32", "user32", "shell32", "taskschd", "comsuppw")
     add_ldflags("/SUBSYSTEM:WINDOWS", { force = true })
     on_load(function(target)
@@ -45,13 +81,12 @@ target("osfui-webview2-host")
         target:add("links", "WebView2LoaderStatic")
     end)
 
--- Windows-only transport tests stay separate from the portable native suite.
 target("wv2-cdp-smoke")
     set_kind("binary")
     set_default(false)
     set_runtimes("MT")
     add_files("tests/native/wv2_cdp_smoke.cpp")
-    add_includedirs("src", "tools/webview2_shared")
+    add_includedirs("src", "tools/browser_shared")
     add_packages("nlohmann_json")
     add_syslinks("ole32", "user32", "version", "shlwapi", "advapi32")
     on_load(function(target)
@@ -61,21 +96,16 @@ target("wv2-cdp-smoke")
         target:add("links", "WebView2LoaderStatic")
     end)
 
-target("wv2-pipe-tests")
-    set_kind("binary")
-    set_default(false)
-    add_files("tests/native/wv2_pipe_tests.cpp", "tools/webview2_shared/Wv2Pipe.cpp")
-    add_includedirs("tools/webview2_shared", "tests/native/stubs")
-    add_syslinks("advapi32")
-
 -- target name == repo folder == MO2 mod folder (deploy goes to XSE_SF_MODS_PATH\<target name>)
 target("OSF UI")
     -- Keep the binary basename independent of the MO2 folder name.
     set_basename("OSFUI")
+    add_defines("OSFUI_BROWSER_CEF=" .. (get_config("browser_backend") == "cef" and "1" or "0"))
+    add_defines("OSFUI_WORLD_VIEWS=" .. (get_config("world_views") and "1" or "0"))
     add_rules("commonlibsf.plugin", {
         name = "OSF UI",
         author = "ozooma10",
-        description = "Web Interface Framework for Starfield",
+        description = "Web Interface Framework for Starfield (" .. (get_config("browser_backend") or "webview2") .. ")",
         email = "ozooma10@users.noreply.github.com"
     })
 
@@ -88,7 +118,7 @@ target("OSF UI")
 
     add_files("src/**.cpp")
     add_headerfiles("src/**.h", "sdk/**.h")
-    add_includedirs("src", "tools/webview2_shared", "sdk")
+    add_includedirs("src", "tools/browser_shared", "sdk")
     set_pcxxheader("src/pch.h")
 
     before_build(function(target)
@@ -114,118 +144,140 @@ target("OSF UI")
     end)
 
     -- The host must exist before data deployment packages it.
-    add_deps("osfui-webview2-host")
+    add_deps("osfui-browser-broker")
+    if get_config("browser_backend") == "cef" then
+        add_deps("osfui-cef-host")
+    else
+        add_deps("osfui-webview2-host")
+    end
 
-target("osfui-manifest-tests")
-    add_undefines("NDEBUG")
-    set_kind("binary")
+-- Optional extension; the ordinary core build and package do not install it.
+target("OSF UI - World Screens")
     set_default(false)
-    add_tests("default")
-    add_files("tests/native/view_manifest_tests.cpp", "src/Views/ViewManifest.cpp", "src/Views/ViewManager.cpp", "src/Core/Json.cpp")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk")
-    set_pcxxheader("tests/native/stubs/pch.h")
+    set_basename("OSFUIWorldScreens")
+    set_version("0.1.0")
+    add_rules("commonlibsf.plugin", {name="OSF UI - World Screens", author="ozooma10", description="Optional material-backed world displays for OSF UI"})
+    add_files("extensions/world-screens/src/**.cpp", "src/Composite/EngineD3D12.cpp", "src/Core/Json.cpp", "src/Core/Log.cpp")
+    add_includedirs("extensions/world-screens/src", "src", "sdk", "tools/browser_shared")
     add_packages("nlohmann_json")
+    add_syslinks("d3d12", "bcrypt", "ole32", "user32", "version")
+    set_pcxxheader("src/pch.h")
+    -- Papyrus + data: on every install, and on builds only when a deploy path is set.
+    after_build(function(target)
+        import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")}).stage(target, false)
+    end)
+    after_install(function(target)
+        import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")}).stage(target, true)
+    end)
 
-target("osfui-view-cache-tests")
-    set_kind("binary")
-    set_default(false)
-    add_undefines("NDEBUG")
-    add_tests("default")
-    add_files("tests/native/view_cache_tests.cpp", "src/Views/ViewCache.cpp")
-    add_includedirs("src")
+-- Native unit tests: `xmake test` builds and runs every suite (desktop only, no game).
+-- Defaults match the old tests/native runner: stubs/pch.h force-included, asserts on.
+local function join(...)
+    local out = {}
+    for _, list in ipairs({...}) do for _, item in ipairs(list) do table.insert(out, item) end end
+    return out
+end
 
-target("osfui-compat-tests")
-    set_kind("binary")
-    set_default(false)
-    set_rundir(os.projectdir())
-    add_tests("default")
-    add_files("tests/native/compat_v1_tests.cpp", "src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp",
-        "src/Compat/V1/LegacyViews.cpp", "src/Views/ViewManifest.cpp", "src/Views/ViewManager.cpp", "src/Core/Json.cpp")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
+local function native_test(name, files, opts)
+    opts = opts or {}
+    target(name)
+        set_kind("binary")
+        set_default(false)
+        add_undefines("NDEBUG")
+        add_files(table.unpack(files))
+        if opts.includes then add_includedirs(table.unpack(opts.includes)) end
+        if not opts.isolated then
+            add_includedirs("tests/native/stubs", "tests/native", "src", "sdk", "tools/browser_shared")
+            set_pcxxheader("tests/native/stubs/pch.h")
+            add_packages("nlohmann_json")
+        end
+        if opts.defines then add_defines(table.unpack(opts.defines)) end
+        if opts.syslinks then add_syslinks(table.unpack(opts.syslinks)) end
+        if opts.rundir then set_rundir(os.projectdir()) end
+        for _, scenario in ipairs(opts.scenarios or {"default"}) do
+            if scenario == "default" then add_tests("default") else add_tests(scenario, {runargs = join({scenario}, opts.args or {})}) end
+        end
+    target_end()
+end
 
-target("osfui-legacy-bridge-tests")
-    set_kind("binary")
-    set_default(false)
-    set_rundir(os.projectdir())
-    add_tests("default")
-    add_files("tests/native/legacy_bridge_tests.cpp", "src/Compat/V1/LegacyBridge.cpp",
-        "src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/API/BridgeApi.cpp",
-        "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
+local bridge = {"src/API/BridgeApi.cpp", "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp"}
+local legacy = {"src/Compat/V1/LegacyBridge.cpp", "src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp"}
+local manifest = {"src/Views/ViewManifest.cpp", "src/Views/ViewManager.cpp", "src/Core/Json.cpp"}
 
-target("osfui-shared-frame-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/shared_frame_state_tests.cpp")
-    add_includedirs("src", "tests/native/stubs")
+-- {suite, extra sources, options}; the test source is tests/native/<suite>_tests.cpp.
+for _, suite in ipairs({
+    {"absolute_mouse_mapping"},
+    {"adaptive_view_geometry"},
+    {"api_version", join({"src/API/Exports.cpp"}, bridge)},
+    {"bridge_api", bridge},
+    {"browser_backend"},
+    {"browser_host_recovery"},
+    {"browser_host_retirement"},
+    {"browser_storage", {"src/Render/BrowserHostRuntime.cpp", "src/Views/ViewCache.cpp"}},
+    {"cef_assets"},
+    {"cef_composition"},
+    {"cef_navigation"},
+    {"cef_paint_damage"},
+    {"compat_v1", join({"src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/Compat/V1/LegacyViews.cpp"}, manifest), {rundir = true}},
+    {"dev_view_files", {"src/Views/Dev/DevViewFiles.cpp", "src/Views/ViewCache.cpp"}},
+    {"gamepad_navigation"},
+    {"gamepad_session", {"src/Input/GamepadSession.cpp", "src/Input/ViewInputGrants.cpp"}},
+    {"hardware_cursor", {"src/Input/HardwareCursor.cpp"}, {includes = {"tests/native/cursor_stubs"}}},
+    {"json", {"src/Core/Json.cpp"}},
+    {"legacy_bridge", join(legacy, bridge), {rundir = true}},
+    {"legacy_papyrus", join({"src/Compat/V1/PapyrusAdapter.cpp", "src/API/PapyrusApi.cpp"}, legacy, bridge), {rundir = true}},
+    {"local_view_uri"},
+    {"papyrus_call"},
+    {"papyrus_form", join({"src/Compat/V1/PapyrusAdapter.cpp", "src/API/PapyrusApi.cpp", "src/Bridge/RetainedStateStore.cpp"}, bridge)},
+    {"raw_input_packet"},
+    {"settings_client", join({"src/Dependency/OSFSettingsClient.cpp"}, bridge), {rundir = true}},
+    {"settings_view_example", join({"examples/settings-view/src/SettingsViewConsumer.cpp"}, bridge)},
+    {"shared_frame_state"},
+    {"texture_ring_slots"},
+    {"view_cache", {"src/Views/ViewCache.cpp"}},
+    {"view_manifest", manifest, {defines = {"OSFUI_WORLD_VIEWS=1"}}},
+    {"view_manifest", manifest, {defines = {"OSFUI_WORLD_VIEWS=0"}, variant = "release"}},
+    {"view_open_coordinator", {"src/Views/ViewOpenCoordinator.cpp"}},
+    {"view_presentation_controller", {"src/Views/ViewPresentationController.cpp"}},
+    {"view_request_queue", {"src/Views/ViewRequestQueue.cpp"}},
+    {"view_reveal_gate", {"src/Views/ViewRevealGate.cpp"}},
+    {"wndproc_chain"},
+    {"wv2_bounded_queue"},
+    {"wv2_capture_timing", {}, {includes = {"tools/webview2_host"}, syslinks = {"winmm"}}},
+    {"wv2_cdp_input", {"src/Core/Json.cpp"}},
+    {"wv2_document_navigation"},
+    {"wv2_messages", {"src/Core/Json.cpp"}},
+    {"wv2_pipe", {"tools/browser_shared/BrowserPipe.cpp"}, {syslinks = {"advapi32"}}},
+}) do
+    local variant = suite[3] and suite[3].variant
+    native_test("osfui-" .. suite[1]:gsub("_", "-") .. (variant and ("-" .. variant) or "") .. "-tests",
+        join({"tests/native/" .. suite[1] .. "_tests.cpp"}, suite[2] or {}), suite[3])
+end
 
-target("osfui-wv2-message-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/wv2_messages_tests.cpp", "src/Core/Json.cpp")
-    add_includedirs("src", "tests/native/stubs", "tools/webview2_shared")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
+-- The runtime lifecycle suite runs once per scenario, against both compiled editions.
+for _, backend in ipairs({"webview2", "cef"}) do
+    native_test(backend == "cef" and "osfui-runtime-lifecycle-cef-tests" or "osfui-runtime-lifecycle-tests", {
+        "tests/native/runtime_lifecycle_tests.cpp", "tests/native/runtime_doubles.cpp", "tests/native/surface_frames_double.cpp",
+        "src/Surfaces/SurfaceService.cpp", "src/Runtime/Runtime.cpp", "src/Runtime/RuntimeFrame.cpp", "src/Views/RuntimeViews.cpp",
+        "src/Bridge/RuntimeBridge.cpp", "src/Input/RuntimeInput.cpp", "src/Input/InputCaptureController.cpp",
+        "src/Input/PointerInputState.cpp", "src/Input/RelativePointerSession.cpp", "src/Input/GamepadSession.cpp",
+        "src/Input/ViewInputGrants.cpp", "src/Views/ViewManifest.cpp", "src/Views/ViewManager.cpp",
+        "src/Views/ViewPresentationController.cpp", "src/Views/ViewOpenCoordinator.cpp", "src/Views/ViewRevealGate.cpp",
+        "src/Views/ViewRequestQueue.cpp", "src/Views/ViewLoadTracker.cpp", "src/Views/ViewRecoveryTracker.cpp",
+        "src/API/BridgeApi.cpp", "src/Bridge/MessageBridge.cpp", "src/Bridge/RetainedStateStore.cpp",
+        "src/Dependency/OSFSettingsClient.cpp", "src/Core/Json.cpp"}, {
+        defines = {"OSFUI_BROWSER_CEF=" .. (backend == "cef" and "1" or "0"), "OSFUI_WORLD_VIEWS=1"}, args = {backend},
+        scenarios = {"normal", "hud-menu-reopen", "developer-mode", "stale-selection", "missing-settings",
+            "renderer-init-failure", "input-hook-failure", "focus-menu-failure", "menu-events-failure",
+            "suppression-failure", "recovery", "game-device-failure", "surfaces", "surface-input", "surface-fullscreen",
+            "surface-reload"}})
+end
 
-
-target("osfui-view-reveal-tests")
-    set_kind("binary")
-    set_default(false)
-    add_undefines("NDEBUG")
-    add_tests("default")
-    add_files("tests/native/view_reveal_gate_tests.cpp", "src/Views/ViewRevealGate.cpp")
-    add_includedirs("src")
-
-target("osfui-view-open-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/view_open_coordinator_tests.cpp", "src/Views/ViewOpenCoordinator.cpp", "src/Views/ViewPresentationController.cpp")
-    add_includedirs("src", "tests/native/stubs")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
-
-target("osfui-view-request-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/view_request_queue_tests.cpp", "src/Views/ViewRequestQueue.cpp")
-    add_includedirs("src", "tests/native/stubs")
-
-target("osfui-bridge-api-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/bridge_api_tests.cpp", "src/API/BridgeApi.cpp", "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp")
-    add_includedirs("src", "sdk", "tests/native/stubs")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
-
-target("osfui-api-version-tests")
-    set_kind("binary")
-    set_default(false)
-    add_tests("default")
-    add_files("tests/native/api_version_tests.cpp", "src/API/Exports.cpp", "src/API/BridgeApi.cpp", "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp")
-    add_includedirs("src", "sdk", "tests/native/stubs")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
-
--- Frozen Papyrus signatures through the real protocol bridge, with VM/Settings test doubles.
-target("osfui-legacy-papyrus-tests")
-    set_kind("binary")
-    set_default(false)
-    set_rundir(os.projectdir())
-    add_tests("default")
-    add_files("tests/native/legacy_papyrus_tests.cpp", "src/Compat/V1/PapyrusAdapter.cpp",
-        "src/API/PapyrusApi.cpp", "src/API/BridgeApi.cpp", "src/Compat/V1/LegacyBridge.cpp",
-        "src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp",
-        "src/Views/ViewRequestQueue.cpp", "src/Bridge/MessageBridge.cpp", "src/Core/Json.cpp")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
+-- World Screens extension suites use their own engine stubs.
+native_test("osfui-screen-binding-tests", {"extensions/world-screens/tests/screen_binding_tests.cpp"}, {
+    isolated = true, includes = {"extensions/world-screens/tests/stubs", "extensions/world-screens/src"}})
+native_test("osfui-screen-formid-tests", {"extensions/world-screens/tests/screen_formid_tests.cpp",
+    "extensions/world-screens/src/World/ScreenFormId.cpp"}, {isolated = true, includes = {"extensions/world-screens/src"}})
+native_test("osfui-surface-catalog-tests", {"extensions/world-screens/tests/surface_catalog_tests.cpp",
+    "extensions/world-screens/src/World/SurfaceCatalog.cpp", "extensions/world-screens/src/World/WorldAssets.cpp"}, {
+    isolated = true, includes = {"extensions/world-screens/src", "src"}, syslinks = {"bcrypt"}})

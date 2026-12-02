@@ -1,16 +1,23 @@
 #include "HostApp.h"
 #include "EmbeddedScripts.h"
 #include "FormControls.h"
+#include "DocumentNavigation.h"
+#include "CaptureTiming.h"
+#include "CaptureVisibility.h"
 
 #include "Core/Ids.h"
 #include "Core/Json.h"
-#include "Wv2BoundedQueue.h"
-#include "Wv2LocalUri.h"
-#include "Wv2Messages.h"
+#include "BrowserRetryableFailure.h"
+#include "BrowserBoundedQueue.h"
+#include "BrowserLocalUri.h"
+#include "BrowserContentPolicy.h"
+#include "BrowserMessages.h"
+#include "BrowserPageMessages.h"
 #include "Wv2CdpInput.h"
-#include "Wv2MouseButtons.h"
-#include "Wv2Pipe.h"
-#include "Wv2Protocol.h"
+#include "BrowserPipe.h"
+#include "BrowserPipeWriter.h"
+#include "BrowserProtocol.h"
+#include "BrowserTextureRing.h"
 #include "Win32Util.h"
 
 #include <algorithm>
@@ -35,7 +42,6 @@
 #include <WebView2EnvironmentOptions.h>
 
 #include "LanguageTag.h"
-#include <shellapi.h>
 #include <wrl.h>
 #include <wrl/client.h>
 #include <d3d11_4.h>
@@ -53,8 +59,9 @@ using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 using nlohmann::json;
 
-namespace osfui::wv2
+namespace osfui::webview2
 {
+	using namespace osfui::browser;
 	namespace
 	{
 		using osfui::win32::ToUtf8;
@@ -62,12 +69,11 @@ namespace osfui::wv2
 
 		namespace Json = OSFUI::Json;
 
-		// Wire message shapes, compiled by the game side too (Wv2Messages.h).
-		namespace msg = osfui::wv2::msg;
+		namespace msg = osfui::browser::msg;
 
 		struct Logger
 		{
-			Pipe&         pipe;  // writes are dropped while it is unconnected or closed
+			PipeWriter&   outbound; // forwarding never performs pipe I/O on the logging thread
 			std::ofstream file;
 			std::mutex    mutex;
 
@@ -107,7 +113,7 @@ namespace osfui::wv2
 
 			void Forward(int a_level, const std::string& a_text)
 			{
-				pipe.WriteMessage(Json::Dump(msg::ToJson(msg::Log{ .level = a_level, .text = a_text })));
+				outbound.Enqueue(Json::Dump(msg::ToJson(msg::Log{ .level = a_level, .text = a_text })));
 			}
 
 			void Info(const std::string& a_text) { Log(0, a_text); }
@@ -121,60 +127,17 @@ namespace osfui::wv2
 			void Error(const std::string& a_text) { Log(2, a_text); }
 		};
 
-		constexpr wchar_t kRuntimeDownloadUrl[] = L"https://go.microsoft.com/fwlink/p/?LinkId=2124703";
-
-		void PromptInstallWebView2Runtime(Logger& a_log)
-		{
-			static std::atomic_bool prompted{ false };
-			if (prompted.exchange(true)) return;
-			a_log.Error("the WebView2 Evergreen Runtime is not installed — showing the install dialog (download: https://go.microsoft.com/fwlink/p/?LinkId=2124703)");
-			std::thread([] {
-				const auto choice = ::MessageBoxW(nullptr,
-					L"OSF UI cannot start because the Microsoft Edge WebView2 Runtime is not installed on this PC.\n\n"
-					L"Mod WebViews will not appear without it. OSF Settings remains available.\n\n"
-					L"Open the download in your browser now? Run the downloaded \"MicrosoftEdgeWebview2Setup.exe\", then restart the game.",
-
-					L"OSF UI - WebView2 Runtime missing",
-					MB_YESNO | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
-				if (choice == IDYES) {
-					::ShellExecuteW(nullptr, L"open", kRuntimeDownloadUrl, nullptr, nullptr, SW_SHOWNORMAL);
-				}
-			}).detach();
-		}
-
-		void PromptRepairWebView2Runtime(Logger& a_log, HRESULT a_hr)
-		{
-			static std::atomic_bool prompted{ false };
-			if (prompted.exchange(true)) return;
-			const auto code = static_cast<unsigned>(a_hr);
-			a_log.Error(std::format(
-				"WebView2 could not create its composition controller (0x{:08X}) - "
-				"showing the repair dialog", code));
-			std::thread([code] {
-				const auto message = std::format(
-					L"OSF UI could not start the Microsoft Edge WebView2 renderer "
-					L"(error 0x{:08X}).\n\n"
-					L"The overlay has been closed so the game remains usable. Restart "
-					L"Windows, then repair or reinstall the WebView2 Runtime. If the "
-					L"problem remains, repair the Microsoft Visual C++ x64 Runtime.\n\n"
-					L"Open Microsoft's WebView2 installer download now?",
-					code);
-				const auto choice = ::MessageBoxW(nullptr, message.c_str(),
-					L"OSF UI - WebView2 renderer failed",
-					MB_YESNO | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
-				if (choice == IDYES) {
-					::ShellExecuteW(nullptr, L"open", kRuntimeDownloadUrl,
-						nullptr, nullptr, SW_SHOWNORMAL);
-				}
-			}).detach();
-		}
-
 		struct App
 		{
 			Pipe        pipe;
-			Logger      log{ pipe };
 			HANDLE      gameProcess{ nullptr };
 			HANDLE      wakeEvent{ nullptr };
+			std::atomic_bool pipeDead{ false };
+			PipeWriter outbound{ pipe, [this] {
+				pipeDead.store(true, std::memory_order_release);
+				if (wakeEvent) ::SetEvent(wakeEvent);
+			} };
+			Logger      log{ outbound };
 			std::thread reader;
 			std::atomic_bool quit{ false };
 			bool             rendererFatal{ false };  // STA thread only; first failure wins
@@ -182,6 +145,7 @@ namespace osfui::wv2
 
 			~App()
 			{
+				StopTransport();
 				if (gameProcess) ::CloseHandle(gameProcess);
 				if (wakeEvent) ::CloseHandle(wakeEvent);
 			}
@@ -197,10 +161,8 @@ namespace osfui::wv2
 			static constexpr std::size_t kMaxGameMessages = 1024;
 			static constexpr std::size_t kGameMessagesPerDrain = 128;
 			BoundedQueue<json> gameMessages{ kMaxGameMessages };
-			std::atomic_bool pipeDead{ false };
 			std::uint64_t nextHeartbeatAt{ 0 };  // STA thread only
 
-			// Init state from the game.
 			bool                  initialized{ false };
 			HWND                  gameTopLevel{ nullptr };
 			std::filesystem::path viewsRoot, legacyViewsRoot, userData;
@@ -208,7 +170,7 @@ namespace osfui::wv2
 			std::uint32_t         viewportWidth{ 1 }, viewportHeight{ 1 };
 			bool                  devMode{ false };
 			std::string           language;  // game language code from init; empty keeps the WebView2 default
-			bool                  windowActive{ true };  // reported by the game (windowActive)
+			bool                  windowActive{ true };
 
 			HWND bootstrapWindow{ nullptr };
 			HWND hostWindow{ nullptr };
@@ -232,12 +194,11 @@ namespace osfui::wv2
 				bool newWindowBlockedWarned{ false };
 				bool navigationBlockedWarned{ false };
 				bool frameNavigationBlockedWarned{ false };
-				std::uint64_t pageMessageWindowStarted{ 0 };
-				std::uint32_t pageMessagesThisWindow{ 0 };
-				bool pageMessageTooLargeWarned{ false };
-				bool pageMessageFloodWarned{ false };
+				PageMessageGate pageGate;
 				std::uint32_t logicalHeight{ kDefaultLogicalHeight };
 				bool legacy{};
+				DocumentNavigation documentNavigation;
+				int mouseX{}, mouseY{};
 				bool          revealPending{ false };
 				std::uint64_t revealDeadline{ 0 };
 				std::string   revealToken;
@@ -247,10 +208,8 @@ namespace osfui::wv2
 				bool captureWarm{ false }; // first launcher capture since navigation has been published
 				std::wstring currentUrl;
 				std::optional<std::wstring> pendingNavigate;
-				std::deque<std::string> queuedPostWeb;
-				std::size_t queuedPostWebBytes{ 0 };
-				bool queuedPostWebOverflowWarned{ false };
-				SyntheticMouseButtons syntheticMouseButtons;
+				PendingMessages queuedPostWeb;
+				std::uint8_t mouseButtons{ 0 }; // Bit i = pipe button i.
 				std::shared_ptr<CdpInputQueue> cdpInput;
 				CdpPressedKeys cdpKeys;
 				std::optional<bool> cdpFocused;
@@ -284,23 +243,14 @@ namespace osfui::wv2
 			winrt::event_token frameToken{};
 			// Capture callbacks, ring publication and game-message handling share the host STA.
 			bool              captureClosing{ true };
-			bool              captureHasVisibleView{ false };
+			unsigned          captureCallbackFailures{};
+			CaptureVisibility captureVisibility;
 			std::uint32_t      captureCadenceHz{ 0 };
+			CaptureTiming     captureTiming;
 
-			struct Slot
-			{
-				ComPtr<ID3D11Texture2D> texture;
-				HANDLE                  localHandle{ nullptr };
-				std::uint64_t           lastSerial{ 0 };
-			};
-			std::array<Slot, kRingSlots> ring{};
-			std::uint32_t ringWidth{ 0 }, ringHeight{ 0 };
-			std::uint32_t ringWrite{ 0 };
-			ComPtr<ID3D11Fence> produceFence;
-			std::uint64_t              frameSerial{ 0 };
-			std::uint32_t              lastSlot{ 0 };
+			TextureRing                ring;
+			bool                       lastFrameComplete{ false };
 			std::uint64_t              presentationEpoch{ 0 };
-			std::array<std::uint64_t, kRingSlots> ackedSerials{};
 			std::uint64_t consumeLagDrops{ 0 };
 			ComPtr<ID3D11Texture2D> pendingCapture; // one owned latest-wins copy
 			std::uint64_t pendingCaptureEpoch{ 0 };
@@ -314,22 +264,30 @@ namespace osfui::wv2
 			ComPtr<ICoreWebView2Environment> environment;
 			bool environmentRequested{ false };
 
-			bool Send(const json& a_msg)
+			bool Send(const json& a_msg, std::unique_ptr<PipeWriter::HandleBatch> a_handles = {})
 			{
 				if (Json::Get(a_msg, "type", "") == msg::Console::kType &&
 					Json::Get(a_msg, "json", "").size() > 1024u * 1024u) {
 					log.Warn("dropping console message larger than 1 MiB");
 					return false;
 				}
-				const auto result = pipe.WriteMessage(Json::Dump(a_msg));
-				if (result == Pipe::WriteResult::Written) return true;
-				if (result == Pipe::WriteResult::InvalidPayload) {
+				const auto result = outbound.Enqueue(Json::Dump(a_msg), std::move(a_handles));
+				if (result == PipeWriter::Result::Queued) return true;
+				if (result == PipeWriter::Result::InvalidPayload) {
 					log.Warn("dropping oversized outbound message");
 					return false;
 				}
 				pipeDead.store(true, std::memory_order_release);
-				if (wakeEvent) ::SetEvent(wakeEvent);
+				captureClosing = true;
+				RequestQuit(result == PipeWriter::Result::Full ? "pipe-queue-full" : "pipe-write");
 				return false;
+			}
+
+			void StopTransport(std::chrono::milliseconds a_drain = std::chrono::milliseconds::zero())
+			{
+				gameMessages.Close();
+				outbound.Stop(a_drain); // Cancels blocked reads/writes before either thread is joined.
+				if (reader.joinable()) reader.join();
 			}
 
 			void ReaderMain()
@@ -411,9 +369,13 @@ namespace osfui::wv2
 
 			void RefreshCaptureVisibility()
 			{
-				const bool anyVisible = std::ranges::any_of(views, [](const std::unique_ptr<View>& a_view) { return !a_view->hidden; });
-				const bool changed = std::exchange(captureHasVisibleView, anyVisible) != anyVisible;
-				if (changed) ApplyCaptureCadence();
+				CaptureVisibility next;
+				for (const auto& view : views) {
+					if (!view->hidden) next.AddVisibleView(view->visual && view->visual.IsVisible());
+				}
+				const auto previous = std::exchange(captureVisibility, next);
+				if (previous.presented != next.presented || previous.complete != next.complete) pendingCaptureEpoch = 0;
+				if (previous.requested != next.requested) ApplyCaptureCadence();
 			}
 
 			void HideView(View& a_view)
@@ -428,7 +390,7 @@ namespace osfui::wv2
 				a_view.hidden = true;
 				RefreshCaptureVisibility();
 				a_view.pendingPresentationEpoch = 0;
-				a_view.revealPending = false;  // cancel an in-flight reveal
+				a_view.revealPending = false;
 				a_view.revealToken.clear();
 				if (a_view.visual) a_view.visual.IsVisible(false);
 				if (a_view.controller) a_view.controller->put_IsVisible(FALSE);
@@ -438,8 +400,9 @@ namespace osfui::wv2
 			void ShowView(View& a_view)
 			{
 				if (!a_view.hidden) {
-					log.Info(std::format("view '{}': show — already visible (visual={})",
+					log.Info(std::format("view '{}': show - already visible (visual={})",
 						a_view.id, a_view.visual && a_view.visual.IsVisible()));
+					if (!a_view.visual || !a_view.visual.IsVisible()) return; // promoted on reveal
 					if (captureOpening.view == a_view.id) {
 						PromoteChangedPresentation(a_view); // require a fresh capture even when already shown
 					} else if (PromotePresentation(a_view)) {
@@ -454,26 +417,25 @@ namespace osfui::wv2
 				RefreshCaptureVisibility();
 				if (a_view.controller) a_view.controller->put_IsVisible(TRUE);
 				ReconcileCdpFocus();
-				if (a_view.visual && a_view.webView && a_view.domSeen) {
-					a_view.revealPending = true;
-					a_view.revealToken = NewRevealToken();
-					a_view.revealDeadline = ::GetTickCount64() + kRevealTimeoutMs;
-					log.Info(std::format("view '{}': show — reveal pending ({} ms timeout)",
-						a_view.id, kRevealTimeoutMs));
-					const auto revealScript = std::format(
-						L"requestAnimationFrame(function(){{requestAnimationFrame(function(){{"
-						L"chrome.webview.postMessage('{}');}});}});",
-						ToWide(a_view.revealToken));
-					a_view.webView->ExecuteScript(revealScript.c_str(),
-						Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-							[](HRESULT, LPCWSTR) -> HRESULT { return S_OK; }).Get());
-				} else {
-					log.Info(std::format(
-						"view '{}': show — direct (visual={} webView={} domSeen={})", a_view.id,
-						a_view.visual != nullptr, a_view.webView != nullptr, a_view.domSeen));
-					if (a_view.visual) a_view.visual.IsVisible(true);
-					PromoteChangedPresentation(a_view);
-				}
+				RevealDocumentWhenReady(a_view);
+			}
+
+			void RevealDocumentWhenReady(View& a_view)
+			{
+				if (a_view.hidden || !a_view.domSeen || !a_view.visual ||
+					a_view.visual.IsVisible() || a_view.revealPending) return;
+				a_view.revealPending = true;
+				a_view.revealToken = NewRevealToken();
+				a_view.revealDeadline = ::GetTickCount64() + kRevealTimeoutMs;
+				log.Info(std::format("view '{}': show - reveal pending ({} ms timeout)",
+					a_view.id, kRevealTimeoutMs));
+				const auto revealScript = std::format(
+					L"requestAnimationFrame(function(){{requestAnimationFrame(function(){{"
+					L"chrome.webview.postMessage('{}');}});}});",
+					ToWide(a_view.revealToken));
+				a_view.webView->ExecuteScript(revealScript.c_str(),
+					Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+						[](HRESULT, LPCWSTR) -> HRESULT { return S_OK; }).Get());
 			}
 
 			void CompleteReveal(View& a_view, bool a_timedOut)
@@ -483,11 +445,17 @@ namespace osfui::wv2
 				a_view.revealToken.clear();
 				if (a_timedOut) {
 					log.Info(std::format(
-						"view '{}': reveal sentinel timed out — showing anyway", a_view.id));
+						"view '{}': reveal sentinel timed out - showing anyway", a_view.id));
 				} else {
-					log.Info(std::format("view '{}': reveal sentinel arrived — showing", a_view.id));
+					log.Info(std::format("view '{}': reveal sentinel arrived - showing", a_view.id));
+				}
+				// A show before controller creation has no pixels until this first reveal.
+				// Use the same compositor settling path as a cold launcher open.
+				if (!ring.Serial() && captureOpening.view.empty()) {
+					captureOpening = { .view = a_view.id, .epoch = (std::max)(presentationEpoch, a_view.pendingPresentationEpoch) };
 				}
 				if (a_view.visual && !a_view.hidden) a_view.visual.IsVisible(true);
+				RefreshCaptureVisibility();
 				PromoteChangedPresentation(a_view);
 			}
 
@@ -504,6 +472,7 @@ namespace osfui::wv2
 
 			void DestroyOneView(View& a_view)
 			{
+				a_view.documentNavigation = {};
 				if (captureOpening.view == a_view.id) {
 					captureOpening = {};
 					pendingCaptureEpoch = 0;
@@ -561,9 +530,6 @@ namespace osfui::wv2
 							if (quit.load()) return S_OK;
 							if (FAILED(a_hr) || !a_environment) {
 								FailHost("environment", FAILED(a_hr) ? a_hr : E_POINTER, "WebView2 environment callback failed");
-								if (a_hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {
-									PromptInstallWebView2Runtime(log);
-								}
 								return S_OK;
 							}
 							environment = a_environment;
@@ -578,17 +544,9 @@ namespace osfui::wv2
 					environmentRequested = false;
 					return false;
 				}
-				constexpr wchar_t kCaptureBrowserArguments[] =
-					L"--disable-backgrounding-occluded-windows --disable-renderer-backgrounding "
-					L"--disable-features=CalculateNativeWinOcclusion,ApplyNativeOcclusionToCompositor,"
-					L"WindowsScrollingPersonality,PercentBasedScrolling "
-					// Virtual-host files are served before networking; every real transport
-					// (including WebSocket and child frames) is forced into a dead proxy.
-					L"--proxy-server=http://osfui-egress.invalid:9 --proxy-bypass-list=\"<-loopback>\" "
-					L"--host-resolver-rules=\"MAP * ~NOTFOUND\" --disable-quic "
-					L"--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+				const auto browserArguments = WebViewBrowserArguments();
 				const auto optionsHr = environmentOptions->put_AdditionalBrowserArguments(
-					kCaptureBrowserArguments);
+					browserArguments.c_str());
 				if (FAILED(optionsHr)) {
 					FailHost("environment-options", optionsHr, "WebView2 browser arguments rejected");
 					environmentRequested = false;
@@ -611,9 +569,6 @@ namespace osfui::wv2
 					nullptr, userData.c_str(), environmentOptions.Get(), callback.Get());
 				if (FAILED(hr)) {
 					FailHost("environment", hr, "CreateCoreWebView2EnvironmentWithOptions failed");
-					if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {
-						PromptInstallWebView2Runtime(log);
-					}
 					environmentRequested = false;
 					return false;
 				}
@@ -656,10 +611,8 @@ namespace osfui::wv2
 				std::string_view a_description)
 			{
 				FailHost("composition-controller", a_hr, a_description, a_view.id);
-				PromptRepairWebView2Runtime(log, a_hr);
 			}
 
-			// The host refuses to run without its complete browser security policy.
 			void ReportSecurityFailure(View& a_view, HRESULT a_hr,
 				std::string_view a_description)
 			{
@@ -678,11 +631,16 @@ namespace osfui::wv2
 				}
 				std::wstring uri(raw);
 				::CoTaskMemFree(raw);
-				const bool allowed = IsTrustedViewDocumentUri(uri, kViewHost, a_view.modId, a_view.viewName) || (a_frame && IsAllowedBlankFrameUri(uri));
+				const bool allowed = IsAllowedContentDocument(uri, a_view.modId, a_view.viewName, a_frame);
 				if (allowed) {
 					if (!a_frame) {
+						UINT64 navigationId{};
+						a_args->get_NavigationId(&navigationId);
+						a_view.documentNavigation.Start(navigationId);
 						RecoverPressedMouseButtons(a_view, "main-frame navigation");
 						a_view.domSeen = false;
+					a_view.revealPending = false;
+					a_view.revealToken.clear();
 						a_view.captureWarm = false;
 						SuspendCdpInput(a_view);
 					}
@@ -700,6 +658,35 @@ namespace osfui::wv2
 					log.Warn(std::format("view '{}': blocked {} navigation to {} (further attempts are silent)", a_view.id, a_frame ? "frame" : "top-level", ToUtf8(uri)));
 				}
 				return S_OK;
+			}
+
+			void CompleteNavigation(View& view, bool succeeded, int error, std::string source)
+			{
+				view.documentNavigation.Complete(succeeded);
+				Send(msg::ToJson(msg::LoadEvent{
+					.view = view.id, .failed = !succeeded, .url = std::move(source),
+					.description = succeeded ? "" : "The page could not finish loading. Try reloading.",
+					.code = succeeded ? 0 : error }));
+			}
+
+			void CancelNavigation(View& view, std::uint64_t navigationId)
+			{
+				LPWSTR raw{};
+				std::wstring source;
+				if (view.webView && SUCCEEDED(view.webView->get_Source(&raw)) && raw) source = raw;
+				::CoTaskMemFree(raw);
+				const bool allowed = IsAllowedContentDocument(source, view.modId, view.viewName);
+				if (!view.documentNavigation.Cancel(navigationId, allowed)) return;
+				if (view.documentNavigation.domReady && !view.domSeen) {
+					view.domSeen = true;
+					RevealDocumentWhenReady(view);
+					InitializeCdpInput(view);
+					DrainQueuedViewWork(view);
+				}
+				// Cancellation is not a failed host. Only acknowledge a document when
+				// a commit or the previous completed navigation proves one is usable.
+				if (view.documentNavigation.usable)
+					Send(msg::ToJson(msg::LoadEvent{ .view = view.id, .url = ToUtf8(source) }));
 			}
 
 			HRESULT InstallOriginGuards(View& a_view)
@@ -746,7 +733,7 @@ namespace osfui::wv2
 					settings->put_AreDevToolsEnabled(devMode ? TRUE : FALSE);
 					settings->put_IsZoomControlEnabled(FALSE);
 				} else {
-					log.Warn(std::format("view '{}': settings unavailable — the browser "
+					log.Warn(std::format("view '{}': settings unavailable - the browser "
 						"context menu stays enabled", a_view.id));
 				}
 				a_view.controller->put_Bounds(
@@ -763,7 +750,8 @@ namespace osfui::wv2
 					(static_cast<float>(width) - static_cast<float>(viewportWidth)) * 0.5f,
 					(static_cast<float>(height) - static_cast<float>(viewportHeight)) * 0.5f,
 					0.0f });
-				a_view.visual.IsVisible(!a_view.hidden);
+				a_view.visual.IsVisible(false);
+				RefreshCaptureVisibility();
 				ReorderVisuals();
 				const auto target = a_view.visual.as<::IUnknown>();
 				auto result = a_view.compositionController->put_RootVisualTarget(target.get());
@@ -782,6 +770,7 @@ namespace osfui::wv2
 					ReportSecurityFailure(a_view, result, "OSF UI virtual-host mapping failed");
 					return S_OK;
 				}
+				ApplyViewLayout();
 				result = InstallOriginGuards(a_view);
 				if (FAILED(result)) {
 					ReportSecurityFailure(a_view, result, "navigation origin-policy installation failed");
@@ -790,19 +779,36 @@ namespace osfui::wv2
 				result = InstallNetworkGuard(a_view);
 				if (FAILED(result)) {
 					ReportSecurityFailure(a_view, result, "network egress policy installation failed");
+					return S_OK;
+				}
+				result = InstallDocumentScript(a_view);
+				if (FAILED(result)) {
+					log.Error(std::format("view '{}': document script registration failed (0x{:08X})",
+						a_view.id, static_cast<unsigned>(result)));
+					ReportSecurityFailure(a_view, result, "document script registration failed");
 				}
 				return S_OK;
 			}
 
-			HRESULT AddDocumentScript(View& a_view, const EmbeddedScript a_script, std::function<void(HRESULT)> a_completion)
+			// One install keeps the network guard ahead of the bridge and overlay; its completion
+			// is the only path to FinishControllerSetup, and any failure is a security failure.
+			HRESULT InstallDocumentScript(View& a_view)
 			{
-				const auto& source = GetEmbeddedScript(a_script);
+				const auto& source = GetDocumentScript(a_view.legacy, devMode);
 				if (!a_view.webView) return E_POINTER;
 				if (source.empty()) return HRESULT_FROM_WIN32(ERROR_RESOURCE_DATA_NOT_FOUND);
 				return a_view.webView->AddScriptToExecuteOnDocumentCreated(source.c_str(),
 					Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
-						[completion = std::move(a_completion)](HRESULT a_hr, LPCWSTR) -> HRESULT {
-							completion(a_hr);
+						[this, id = a_view.id, generation = a_view.generation](const HRESULT a_hr, LPCWSTR) -> HRESULT {
+							auto* view = FindView(id);
+							if (!view || view->generation != generation) return S_OK;
+							if (FAILED(a_hr)) {
+								log.Error(std::format("view '{}': document script install failed (0x{:08X})",
+									id, static_cast<unsigned>(a_hr)));
+								ReportSecurityFailure(*view, a_hr, "document script installation failed");
+							} else {
+								FinishControllerSetup(*view);
+							}
 							return S_OK;
 						}).Get());
 			}
@@ -819,25 +825,6 @@ namespace osfui::wv2
 					a_view.id, views.size()));
 				DrainQueuedViewWork(a_view);
 				ReconcileCdpFocus();
-			}
-
-			void InstallBridgeShim(View& a_view)
-			{
-				const auto hr = AddDocumentScript(a_view,
-					a_view.legacy ? EmbeddedScript::LegacyBridgeShim : EmbeddedScript::BridgeShim,
-					[this, id = a_view.id, generation = a_view.generation](const HRESULT a_scriptHr) {
-						auto* view = FindView(id);
-						if (!view || view->generation != generation) return;
-						if (FAILED(a_scriptHr)) {
-							FailHost("bridge-shim", a_scriptHr, "bridge shim installation failed");
-						} else {
-							// Includes form-control styles for every document and iframe.
-							FinishControllerSetup(*view);
-						}
-					});
-				if (FAILED(hr)) {
-					FailHost("bridge-shim", hr, "bridge shim registration failed");
-				}
 			}
 
 			// Host of a URI, for the deny log / warn-once key only (not a parser).
@@ -909,7 +896,7 @@ namespace osfui::wv2
 								warned.insert(ToUtf8(UriHost(uri))).second) {
 								log.Warn(std::format("view '{}': blocked network egress to {} (further denials for this origin are silent)", view->id, ToUtf8(uri)));
 								if (warned.size() == kMaxEgressWarnsPerView) {
-									log.Warn(std::format("view '{}': {} distinct blocked origins — further " "egress denials for this view are silent", view->id, kMaxEgressWarnsPerView));
+									log.Warn(std::format("view '{}': {} distinct blocked origins - further " "egress denials for this view are silent", view->id, kMaxEgressWarnsPerView));
 								}
 							}
 							return S_OK;
@@ -919,27 +906,6 @@ namespace osfui::wv2
 						"view '{}': WebResourceRequested handler registration failed (0x{:08X})",
 						a_view.id, static_cast<unsigned>(eventHr)));
 					return eventHr;
-				}
-				const auto viewId = a_view.id;
-				const auto generation = a_view.generation;
-				const auto scriptHr = AddDocumentScript(a_view, EmbeddedScript::NetworkGuard,
-					[this, viewId, generation](const HRESULT a_scriptHr) {
-						auto* current = FindView(viewId);
-						if (!current || current->generation != generation) return;
-						if (FAILED(a_scriptHr)) {
-							log.Error(std::format("egress neuter script install failed (0x{:08X})",
-								static_cast<unsigned>(a_scriptHr)));
-							ReportSecurityFailure(*current, a_scriptHr,
-								"egress transport policy installation failed");
-						} else {
-							InstallBridgeShim(*current);
-						}
-					});
-				if (FAILED(scriptHr)) {
-					log.Error(std::format(
-						"view '{}': egress neuter script registration failed (0x{:08X})",
-						a_view.id, static_cast<unsigned>(scriptHr)));
-					return scriptHr;
 				}
 				return S_OK;
 			}
@@ -979,9 +945,12 @@ namespace osfui::wv2
 					Callback<ICoreWebView2WebMessageReceivedEventHandler>(
 						[this, view](ICoreWebView2*,
 							ICoreWebView2WebMessageReceivedEventArgs* a_args) -> HRESULT {
-							constexpr std::size_t kMaxPageMessageChars = 64 * 1024;
-							constexpr std::size_t kMaxPageMessageBytes = 64 * 1024;
-							constexpr std::uint32_t kMaxPageMessagesPerSecond = 128;
+							constexpr std::size_t kMaxPageMessageChars = kMaxPageMessageBytes;
+							const auto admitted = [this, view](PageMessageGate::Admission a_admission) {
+								if (!a_admission.warning.empty())
+									log.Warn(std::format("view '{}': {}", view->id, a_admission.warning));
+								return a_admission.accepted;
+							};
 							if (!a_args) {
 								ReportSecurityFailure(*view, E_POINTER, "web-message arguments were unavailable");
 								return S_OK;
@@ -1003,51 +972,31 @@ namespace osfui::wv2
 							LPWSTR value = nullptr;
 							if (FAILED(a_args->TryGetWebMessageAsString(&value)) || !value)
 								return S_OK;
+							// Bound the UTF-16 scan before converting; a UTF-16 unit is at least one UTF-8 byte.
 							std::size_t chars = 0;
 							while (chars <= kMaxPageMessageChars && value[chars] != L'\0') ++chars;
-							if (chars > kMaxPageMessageChars) {
+							if (!admitted(view->pageGate.AdmitSize(chars))) {
 								::CoTaskMemFree(value);
-								if (!view->pageMessageTooLargeWarned) {
-									view->pageMessageTooLargeWarned = true;
-									log.Warn(std::format(
-										"view '{}': dropped page message over the 64 KiB limit",
-										view->id));
-								}
 								return S_OK;
 							}
 							auto text = ToUtf8(value);
 							::CoTaskMemFree(value);
-							if (text.size() > kMaxPageMessageBytes) {
-								if (!view->pageMessageTooLargeWarned) {
-									view->pageMessageTooLargeWarned = true;
-									log.Warn(std::format(
-										"view '{}': dropped page message over the 64 KiB limit",
-										view->id));
-								}
-								return S_OK;
-							}
-							const auto now = ::GetTickCount64();
-							if (view->pageMessageWindowStarted == 0 ||
-								now - view->pageMessageWindowStarted >= 1000) {
-								view->pageMessageWindowStarted = now;
-								view->pageMessagesThisWindow = 0;
-							}
-							if (view->pageMessagesThisWindow >= kMaxPageMessagesPerSecond) {
-								if (!view->pageMessageFloodWarned) {
-									view->pageMessageFloodWarned = true;
-									log.Warn(std::format(
-										"view '{}': page-message rate exceeded 128/s; excess messages are dropped",
-										view->id));
-								}
-								return S_OK;
-							}
-							++view->pageMessagesThisWindow;
+							if (!admitted(view->pageGate.AdmitSize(text.size()))) return S_OK;
+							// Reveal sentinels count too; WebView2 reveals also have a deadline.
+							if (!admitted(view->pageGate.AdmitRate(::GetTickCount64()))) return S_OK;
 							if (text.starts_with(kRevealSentinelPrefix)) {
 								// Browser-host-internal paint handshake; not forwarded.
 								if (view->revealPending && text == view->revealToken) {
 									CompleteReveal(*view, /*a_timedOut=*/false);
 								}
 								return S_OK;
+							}
+							// A trusted page can greet before DOMContentLoaded. Its bridge already receives replies.
+							auto& navigation = view->documentNavigation;
+							if (!view->domSeen && navigation.loading && navigation.committed && !navigation.errorPage &&
+								!navigation.greeted && msg::IsPageGreeting(text)) {
+								navigation.greeted = true;
+								DrainQueuedViewWork(*view);
 							}
 							Send(msg::ToJson(msg::WebMessage{ .view = view->id,
 								.json = std::move(text) }));
@@ -1072,27 +1021,51 @@ namespace osfui::wv2
 							COREWEBVIEW2_WEB_ERROR_STATUS status{};
 							a_args->get_IsSuccess(&success);
 							a_args->get_WebErrorStatus(&status);
-							// Origin-guard cancellations and superseded navigations are not
-							// page failures and must not consume the plugin's recovery budget.
-							if (status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) return S_OK;
+							UINT64 navigationId{};
+							a_args->get_NavigationId(&navigationId);
+							int httpStatus = -1;
+							ComPtr<ICoreWebView2NavigationCompletedEventArgs2> args2;
+							if (SUCCEEDED(a_args->QueryInterface(IID_PPV_ARGS(&args2))))
+								args2->get_HttpStatusCode(&httpStatus);
+							// HTTP success alone does not imply completed navigation: a response
+							// may be followed by a connection abort. Keep both results in evidence.
+							log.Info(std::format(
+								"view '{}': navigation {} completed (success={}, webErrorStatus={}, httpStatus={})",
+								view->id, navigationId, success == TRUE, static_cast<int>(status), httpStatus));
+							if (!view->documentNavigation.Current(navigationId) || !view->documentNavigation.loading) return S_OK;
+							// Settle the current cancellation without a recovery failure; a
+							// superseded navigation must not change the replacement's state.
+							if (status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
+								CancelNavigation(*view, navigationId);
+								return S_OK;
+							}
 							LPWSTR raw = nullptr;
 							std::string source;
 							if (SUCCEEDED(a_sender->get_Source(&raw)) && raw) source = ToUtf8(raw);
 							::CoTaskMemFree(raw);
-							Send(msg::ToJson(msg::LoadEvent{
-								.view = view->id,
-								.failed = success != TRUE,
-								.url = std::move(source),
-								.description = success ? "" : "WebView2 navigation failed",
-								.code = static_cast<std::int32_t>(status) }));
+							CompleteNavigation(*view, success == TRUE, static_cast<int>(status), std::move(source));
+							return S_OK;
+						}).Get(), &token);
+				a_view.webView->add_ContentLoading(
+					Callback<ICoreWebView2ContentLoadingEventHandler>(
+						[view](ICoreWebView2*, ICoreWebView2ContentLoadingEventArgs* args) -> HRESULT {
+							UINT64 navigationId{};
+							BOOL errorPage{};
+							args->get_NavigationId(&navigationId);
+							args->get_IsErrorPage(&errorPage);
+							view->documentNavigation.Commit(navigationId, errorPage == TRUE);
 							return S_OK;
 						}).Get(), &token);
 				ComPtr<ICoreWebView2_2> webView2;
 				if (SUCCEEDED(a_view.webView.As(&webView2))) {
 					webView2->add_DOMContentLoaded(
 						Callback<ICoreWebView2DOMContentLoadedEventHandler>(
-							[this, view](ICoreWebView2*, ICoreWebView2DOMContentLoadedEventArgs*) -> HRESULT {
+							[this, view](ICoreWebView2*, ICoreWebView2DOMContentLoadedEventArgs* args) -> HRESULT {
+								UINT64 navigationId{};
+								args->get_NavigationId(&navigationId);
+								if (!view->documentNavigation.DomReady(navigationId)) return S_OK;
 								view->domSeen = true;
+								RevealDocumentWhenReady(*view);
 								InitializeCdpInput(*view);
 								DrainQueuedViewWork(*view);
 								return S_OK;
@@ -1112,6 +1085,7 @@ namespace osfui::wv2
 							case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
 							case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
 								view->domSeen = false;
+								view->documentNavigation = {};
 								SuspendCdpInput(*view);
 								Send(msg::ToJson(msg::LoadEvent{
 									.view = view->id,
@@ -1186,12 +1160,28 @@ namespace osfui::wv2
 				}
 			}
 
+			void EnableCaptureTiming()
+			{
+				const auto timing = captureTiming.Enable();
+				if (timing.timer != TIMERR_NOERROR || timing.policyError) {
+					log.Warn(std::format("WGC timing guard partially unavailable (timer={}, policy={})",
+						timing.timer, timing.policyError));
+				} else {
+					log.Info("WGC timing guard active: 1 ms resolution, occlusion throttling disabled");
+				}
+			}
+
 			void ApplyCaptureCadence()
 			{
 				if (!captureSession) return;
-				const bool visible = captureHasVisibleView;
+				const bool visible = captureVisibility.requested;
 				const std::uint32_t desiredHz = visible ? 60u : 4u;
 				if (captureCadenceHz == desiredHz) return;
+				if (visible) {
+					EnableCaptureTiming();
+				} else if (const auto error = captureTiming.Disable()) {
+					log.Warn(std::format("WGC timing policy restore failed ({})", error));
+				}
 				try {
 					if (const auto cadence = captureSession.try_as<
 						winrt::Windows::Graphics::Capture::IGraphicsCaptureSession5>()) {
@@ -1255,8 +1245,8 @@ namespace osfui::wv2
 					const auto framePresentationEpoch = presentationEpoch;
 					const auto capturedFrame = a_pool.TryGetNextFrame();
 					if (!capturedFrame) return;
-					// Draining keeps the WGC pool current while closed; no surface access, GPU copy, fence signal, serialization, or pipe write is useful without a visible view.
-					if (!captureHasVisibleView) return;
+					// Drain captures while hidden so the WGC pool stays current.
+					if (!captureVisibility.presented) return;
 					if (!captureOpening.view.empty() &&
 						(framePresentationEpoch != captureOpening.epoch || AnyRevealPending())) return;
 					auto access = capturedFrame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
@@ -1265,8 +1255,17 @@ namespace osfui::wv2
 					D3D11_TEXTURE2D_DESC desc{};
 					source->GetDesc(&desc);
 					PublishFrame(source.Get(), desc.Width, desc.Height, framePresentationEpoch);
+					captureCallbackFailures = 0;
 				} catch (const winrt::hresult_error& a_error) {
-					log.Warn(std::format("capture callback failed: {}", ToUtf8(a_error.message())));
+					// Preserve 2.0's tolerance of an isolated callback error. Device loss
+					// needs immediate recovery; persistent unknown failures still surface.
+					if (!osfui::browser::IsRetryableFailure("capture-frame", static_cast<std::uint32_t>(a_error.code().value)) &&
+						++captureCallbackFailures < 3) {
+						log.Warn(std::format("dropping capture frame after callback error ({}/3): {}", captureCallbackFailures, ToUtf8(a_error.message())));
+						return;
+					}
+					FailHost("capture-frame", a_error.code(),
+						std::format("capture callback failed: {}", ToUtf8(a_error.message())));
 				}
 			}
 
@@ -1274,10 +1273,11 @@ namespace osfui::wv2
 
 			void DrainQueuedViewWork(View& a_view)
 			{
-				// The controller arrives before the async network guard completes and FinishControllerSetup installs the event handlers and bridge shim.
+				// The controller arrives before the async document script and FinishControllerSetup complete.
 				if (!a_view.webView || !a_view.securityReady) return;
 				if (a_view.pendingNavigate) {
 					a_view.domSeen = false;
+					a_view.documentNavigation.greeted = false;
 					SuspendCdpInput(a_view);
 					a_view.currentUrl = *a_view.pendingNavigate;
 					a_view.pendingNavigate.reset();
@@ -1290,13 +1290,11 @@ namespace osfui::wv2
 							.code = static_cast<std::int32_t>(hr) }));
 					}
 				}
-				if (!a_view.domSeen) return;
-				for (auto& message : a_view.queuedPostWeb) {
+				if (!a_view.domSeen && !(a_view.documentNavigation.loading && a_view.documentNavigation.greeted)) return;
+				for (const auto& message : a_view.queuedPostWeb.Take()) {
 					const auto wide = ToWide(message);
 					a_view.webView->PostWebMessageAsString(wide.c_str());
 				}
-				a_view.queuedPostWeb.clear();
-				a_view.queuedPostWebBytes = 0;
 			}
 
 			void ApplyScale(View& a_view)
@@ -1304,7 +1302,7 @@ namespace osfui::wv2
 				if (!a_view.controller) return;
 				ComPtr<ICoreWebView2Controller4> controller4;
 				if (FAILED(a_view.controller.As(&controller4)) || !controller4) {
-					log.Warn(std::format("view '{}': ICoreWebView2Controller4 unavailable — "
+					log.Warn(std::format("view '{}': ICoreWebView2Controller4 unavailable - "
 						"rasterization scale not applied (WebView2 Runtime too old)", a_view.id));
 					return;
 				}
@@ -1322,14 +1320,12 @@ namespace osfui::wv2
 					(static_cast<float>(height) - static_cast<float>(viewportHeight)) * 0.5f;
 				for (auto& view : views) {
 					if (view->visual) {
-						view->visual.Size({ static_cast<float>(viewportWidth),
-							static_cast<float>(viewportHeight) });
+						view->visual.Size({ static_cast<float>(viewportWidth), static_cast<float>(viewportHeight) });
 						view->visual.Offset({ offsetX, offsetY, 0.0f });
 					}
 					if (view->controller) {
 						view->controller->put_Bounds(RECT{ 0, 0,
-							static_cast<LONG>(viewportWidth),
-							static_cast<LONG>(viewportHeight) });
+							static_cast<LONG>(viewportWidth), static_cast<LONG>(viewportHeight) });
 						ApplyScale(*view);
 					}
 				}
@@ -1374,68 +1370,61 @@ namespace osfui::wv2
 				}
 			}
 
-			[[nodiscard]] static COREWEBVIEW2_MOUSE_EVENT_KIND MouseButtonUpKind(SyntheticMouseButton a_button) noexcept
-			{
-				switch (a_button) {
-				case SyntheticMouseButton::left:
-					return COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP;
-				case SyntheticMouseButton::right:
-					return COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP;
-				case SyntheticMouseButton::middle:
-					return COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP;
-				}
-				return COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP;
-			}
+			struct MouseButton {
+				COREWEBVIEW2_MOUSE_EVENT_KIND down, up;
+				COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS key;
+				UINT32 data;
+				std::string_view name;
+			};
+			static constexpr MouseButton kMouseButtons[]{
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON, 0, "left" },
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON, 0, "right" },
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON, 0, "middle" },
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_X_BUTTON1, XBUTTON1, "Mouse 4" },
+				{ COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_X_BUTTON2, XBUTTON2, "Mouse 5" },
+			};
 
-			[[nodiscard]] static COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS MouseVirtualKeys(SyntheticMouseButtonMask a_buttons) noexcept
+			[[nodiscard]] static COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS MouseVirtualKeys(std::uint8_t a_buttons) noexcept
 			{
 				UINT32 keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
-				if ((a_buttons & MouseButtonBit(SyntheticMouseButton::left)) != 0) {
-					keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON;
-				}
-				if ((a_buttons & MouseButtonBit(SyntheticMouseButton::right)) != 0) {
-					keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON;
-				}
-				if ((a_buttons & MouseButtonBit(SyntheticMouseButton::middle)) != 0) {
-					keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON;
-				}
+				for (int i = 0; i < std::ssize(kMouseButtons); ++i) if (a_buttons & (1u << i)) keys |= kMouseButtons[i].key;
 				return static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys);
 			}
 
-			[[nodiscard]] static std::string DescribeMouseButtons(SyntheticMouseButtonMask a_buttons)
+			[[nodiscard]] static std::string DescribeMouseButtons(std::uint8_t a_buttons)
 			{
 				std::string result;
-				for (const auto button : kSyntheticMouseReleaseOrder) {
-					if ((a_buttons & MouseButtonBit(button)) == 0) continue;
+				for (int i = 0; i < std::ssize(kMouseButtons); ++i) if (a_buttons & (1u << i)) {
 					if (!result.empty()) result += ',';
-					result += MouseButtonName(button);
+					result += kMouseButtons[i].name;
 				}
 				return result.empty() ? "none" : result;
 			}
 
-			SyntheticMouseButtonMask RecoverPressedMouseButtons(View& a_view, std::string_view a_reason)
+			// Release synthetic button-downs that would otherwise stay held across a view boundary.
+			void RecoverPressedMouseButtons(View& a_view, std::string_view a_reason)
 			{
-				const auto pressed = a_view.syntheticMouseButtons.TakePressed();
-				if (pressed == 0) return 0;
+				const auto pressed = a_view.mouseButtons;
+				a_view.mouseButtons = 0;
+				if (pressed == 0) return;
 
 				auto remaining = pressed;
-				SyntheticMouseButtonMask failed = 0;
-				for (const auto button : kSyntheticMouseReleaseOrder) {
-					const auto bit = MouseButtonBit(button);
+				std::uint8_t failed = 0;
+				for (int i = 0; i < std::ssize(kMouseButtons); ++i) {
+					const auto bit = static_cast<std::uint8_t>(1u << i);
 					if ((pressed & bit) == 0) continue;
-					remaining &= static_cast<SyntheticMouseButtonMask>(~bit);
+					remaining &= static_cast<std::uint8_t>(~bit);
 					const auto hr = a_view.compositionController ?
 						a_view.compositionController->SendMouseInput(
-							MouseButtonUpKind(button), MouseVirtualKeys(remaining), 0,
-							POINT{ capturedMouseX, capturedMouseY }) :
+							kMouseButtons[i].up, MouseVirtualKeys(remaining), kMouseButtons[i].data,
+							POINT{ a_view.mouseX, a_view.mouseY }) :
 						E_POINTER;
 					if (FAILED(hr)) failed |= bit;
 				}
 
 				const auto recovery = ++syntheticMouseRecoveryCount;
-				log.Warn(std::format("MouseInputRecovery #{}: view '{}' crossed '{}' with unmatched {} synthetic button-down; forced button-up delivery {}{}", 
+				log.Warn(std::format("MouseInputRecovery #{}: view '{}' crossed '{}' with unmatched {} synthetic button-down; forced button-up delivery {}{}",
 					recovery, a_view.id, a_reason, DescribeMouseButtons(pressed), failed == 0 ? "succeeded" : "failed for ", failed == 0 ? "" : DescribeMouseButtons(failed)));
-				return pressed;
 			}
 
 			void RecoverAllPressedMouseButtons(std::string_view a_reason)
@@ -1446,49 +1435,40 @@ namespace osfui::wv2
 			void SendMouse(const json& a_msg)
 			{
 				if (!focusGranted || !windowActive) return;
-				if (!pointerInputEnabled || !inputTarget || inputTarget->hidden ||
-					!inputTarget->domSeen || !inputTarget->compositionController) return;
+				if (!pointerInputEnabled) return;
 				const auto mouse = msg::FromJson<msg::Mouse>(a_msg);
+				View* mouseView = inputTarget;
+				if (!mouseView || mouseView->hidden || !mouseView->domSeen || !mouseView->compositionController) return;
 				const std::string& kind = mouse.kind;
 				int x = mouse.x;
 				int y = mouse.y;
+				mouseView->mouseX=x; mouseView->mouseY=y;
 				if (kind == "move") {
 					capturedMouseX = std::clamp(x, 0, static_cast<int>(viewportWidth) - 1);
 					capturedMouseY = std::clamp(y, 0, static_cast<int>(viewportHeight) - 1);
 				}
 				COREWEBVIEW2_MOUSE_EVENT_KIND eventKind{};
 				UINT32 data = 0;
-				std::optional<SyntheticMouseButton> trackedButton;
-				bool buttonDown = false;
+				auto buttons = mouseView->mouseButtons;
 				if (kind == "move") {
 					eventKind = COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE;
 				} else if (kind == "wheel") {
 					eventKind = COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL;
 					data = static_cast<UINT32>(mouse.wheel);
 				} else {
-					const int  button = mouse.button;
-					const bool down = mouse.down;
-					buttonDown = down;
-					if (button == 0) {
-						trackedButton = SyntheticMouseButton::left;
-						eventKind = down ? COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN : COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP;
-					} else if (button == 1) {
-						trackedButton = SyntheticMouseButton::right;
-						eventKind = down ? COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN : COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP;
-					} else {
-						trackedButton = SyntheticMouseButton::middle;
-						eventKind = down ? COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOWN : COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP;
-					}
+					const int button = mouse.button;
+					if (kind != "button" || button < 0 || button >= std::ssize(kMouseButtons)) return;
+					const auto bit = static_cast<std::uint8_t>(1u << button);
+					if (button >= 3 && !mouse.down && !(buttons & bit)) return;
+					eventKind = mouse.down ? kMouseButtons[button].down : kMouseButtons[button].up;
+					data = kMouseButtons[button].data;
+					buttons = static_cast<std::uint8_t>(mouse.down ? buttons | bit : buttons & ~bit);
 				}
-				auto buttons = inputTarget->syntheticMouseButtons;
-				if (trackedButton) buttons.Observe(*trackedButton, buttonDown);
 				const auto virtualKeys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(
-					static_cast<UINT32>(MouseVirtualKeys(buttons.Pressed())) | (mouse.modifiers & (MK_SHIFT | MK_CONTROL)));
-				const auto hr = inputTarget->compositionController->SendMouseInput(eventKind,
+					static_cast<UINT32>(MouseVirtualKeys(buttons)) | (mouse.modifiers & (MK_SHIFT | MK_CONTROL)));
+				const auto hr = mouseView->compositionController->SendMouseInput(eventKind,
 					virtualKeys, data, POINT{ x, y });
-				if (SUCCEEDED(hr) && trackedButton) {
-					inputTarget->syntheticMouseButtons.Observe(*trackedButton, buttonDown);
-				}
+				if (SUCCEEDED(hr)) mouseView->mouseButtons = buttons;
 			}
 
 #include "GameMessages.inl"
@@ -1497,7 +1477,7 @@ namespace osfui::wv2
 			{
 				decltype(gameMessages)::Item item;
 				std::size_t drained = 0;
-				while (drained < kGameMessagesPerDrain && gameMessages.TryPop(item)) {
+				while (!quit.load() && drained < kGameMessagesPerDrain && gameMessages.TryPop(item)) {
 					HandleGameMessage(item.value);
 					++drained;
 				}
@@ -1524,6 +1504,9 @@ namespace osfui::wv2
 					captureSession = nullptr;
 				}
 				captureCadenceHz = 0;
+				if (const auto error = captureTiming.Disable()) {
+					log.Warn(std::format("WGC timing policy restore failed ({})", error));
+				}
 				if (framePool) {
 					try { framePool.Close(); }
 					catch (const winrt::hresult_error& e) {
@@ -1534,7 +1517,7 @@ namespace osfui::wv2
 				}
 				captureItem = nullptr;
 				captureOpening = {};
-				ReleaseRing();
+				ring.Release();
 				for (auto& view : views) {
 					DestroyOneView(*view);
 				}
@@ -1557,6 +1540,10 @@ namespace osfui::wv2
 			}
 			int Run()
 			{
+				// Establish timing before constructing the dispatcher/compositor and
+				// browser processes. Applying it only after capture starts is too late
+				// to avoid coarse startup pacing. Visibility takes over once initialized.
+				EnableCaptureTiming();
 				winrt::init_apartment(winrt::apartment_type::single_threaded);
 				int exitCode = 0;
 				if (CreateWindows() && InitializeComposition()) {
@@ -1570,7 +1557,7 @@ namespace osfui::wv2
 							return false;
 						}
 						log.Info(std::format(
-							"game process exited (code 0x{:08X}) — shutting down", code));
+							"game process exited (code 0x{:08X}) - shutting down", code));
 						return true;
 					};
 					while (!quit.load()) {
@@ -1588,14 +1575,14 @@ namespace osfui::wv2
 							break;
 						}
 						if (pipeDead.load()) {
-							if (!captureGameExit()) log.Info("game pipe closed — shutting down");
+							if (!captureGameExit()) log.Info("game pipe closed - shutting down");
 							break;
 						}
 						DrainGameMessages();
+						if (quit.load()) break;
 						TickReveals();
 						MSG message{};
-						// Focus callbacks can post more window messages. Keep servicing native
-						// commands (especially focus revocation) even while that queue stays busy.
+						// Limit callback processing so native commands can still revoke focus.
 						for (std::size_t dispatched = 0; dispatched < 64 &&
 							::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++dispatched) {
 							::TranslateMessage(&message);
@@ -1608,10 +1595,16 @@ namespace osfui::wv2
 					exitCode = 5;
 				}
 
+				if (outbound.Failed() == PipeWriter::Failure::Overflow) {
+					log.Info("outbound pipe queue exceeded its message/byte limit - shutting down");
+				} else if (outbound.Failed() == PipeWriter::Failure::Write) {
+					log.Info("outbound pipe write failed: " + pipe.LastErrorText());
+				}
 				Send(msg::ToJson(msg::Bye{
 					.reason = !byeReason.empty() ? byeReason
 						: exitCode == 0          ? "shutdown"
 												 : "init-failed" }));
+				StopTransport(std::chrono::milliseconds{ 250 });
 				CloseWebResources();
 				if (dispatcher) {
 					try { dispatcher.ShutdownQueueAsync(); }
@@ -1624,7 +1617,7 @@ namespace osfui::wv2
 				rootVisual = nullptr;
 				compositor = nullptr;
 				captureDevice = nullptr;
-				produceFence.Reset();
+				ring.Detach();
 				context4.Reset();
 				context.Reset();
 				device5.Reset();
@@ -1637,8 +1630,6 @@ namespace osfui::wv2
 					::DestroyWindow(bootstrapWindow);
 					bootstrapWindow = nullptr;
 				}
-				pipe.Close();
-				if (reader.joinable()) reader.join();
 				log.Info(std::format("browser host exiting (code {})", exitCode));
 				return exitCode;
 			}
@@ -1677,6 +1668,13 @@ namespace osfui::wv2
 			return 4;
 		}
 
+		app.wakeEvent = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+		if (!app.wakeEvent) {
+			app.log.Error(std::format("CreateEvent(wake) failed (Win32 error {})", ::GetLastError()));
+			return 10;
+		}
+		app.outbound.Start();
+
 		LPWSTR webView2RuntimeVersionRaw = nullptr;
 		std::string webView2RuntimeVersion = "unknown";
 		if (SUCCEEDED(::GetAvailableCoreWebView2BrowserVersionString(nullptr, &webView2RuntimeVersionRaw)) &&
@@ -1684,22 +1682,18 @@ namespace osfui::wv2
 			webView2RuntimeVersion = ToUtf8(webView2RuntimeVersionRaw);
 			::CoTaskMemFree(webView2RuntimeVersionRaw);
 		} else {
-			PromptInstallWebView2Runtime(app.log);
+			app.log.Warn("WebView2 Runtime version unavailable; environment creation will report the failure to OSF Settings.");
 		}
-		if (!app.Send(osfui::wv2::msg::ToJson(osfui::wv2::msg::Hello{
+		if (!app.Send(osfui::browser::msg::ToJson(osfui::browser::msg::Hello{
 				.protocolVersion = kBrowserHostProtocolVersion,
 				.runtimeVersion = webView2RuntimeVersion,
+                .backend = "webview2",
 			}))) {
-			app.log.Error("hello write failed: " + app.pipe.LastErrorText());
+			app.log.Error("hello could not be queued");
 			return 7;
 		}
-		app.log.Info("hello sent (WebView2 Runtime " + webView2RuntimeVersion + ")");
+		app.log.Info("hello queued (WebView2 Runtime " + webView2RuntimeVersion + ")");
 
-		app.wakeEvent = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
-		if (!app.wakeEvent) {
-			app.log.Error(std::format("CreateEvent(wake) failed (Win32 error {})", ::GetLastError()));
-			return 10;
-		}
 		app.reader = std::thread([&app] { app.ReaderMain(); });
 		int code = 10;
 		try {
@@ -1707,13 +1701,10 @@ namespace osfui::wv2
 		} catch (const winrt::hresult_error& e) {
 			app.log.Error("unhandled browser-host failure: " + ToUtf8(e.message()));
 		}
-		// Run() normally stops the reader itself; this also covers the exception path.
+		// Run() normally stops both transport threads; this also covers the exception path.
 		app.quit.store(true);
 		::SetEvent(app.wakeEvent);
-		app.pipe.Close();
-		if (app.reader.joinable()) {
-			app.reader.join();
-		}
+		app.StopTransport();
 		return code;
 	}
 }

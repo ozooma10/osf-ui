@@ -43,7 +43,24 @@ int main()
 	const auto root = MakeRoot();
 	const auto path = root / "demo.mod" / "terminal" / "manifest.json";
 
-	// No "id" field: identity comes from the folder path alone.
+#if !OSFUI_WORLD_VIEWS
+	// Release builds hold world views back: the kind is refused and "fullscreen" is an ignored key, as in 2.0.
+	CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"}}));
+	auto menu = OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"fullscreen",true}});
+	CHECK(menu && menu->kind == OSFUI::ViewKind::Menu && !menu->fullscreen);
+#else
+	auto world = OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"}});
+    CHECK(world && world->kind == OSFUI::ViewKind::Surface && !world->capturesInput && !world->pausesGame && !world->fullscreen);
+    // Deprecated "texture" from older generators is accepted and ignored, whatever its value.
+    CHECK(OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"texture","textures/osfui/feeds/test.dds"}}));
+    auto fullscreen = OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"texture","x"},{"fullscreen",true}});
+    CHECK(fullscreen && fullscreen->fullscreen);
+    CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"fullscreen",true}}));
+    CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"width",4097}}));
+    CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"launcher",true}}));
+#endif
+
+    // No "id" field: identity comes from the folder path alone.
 	Write(path, R"({
 		"manifestVersion": 1,
 		"title": "Cargo terminal"
@@ -110,6 +127,15 @@ int main()
 	manifest = OSFUI::ViewManifest::Load(path);
 	CHECK(manifest);
 	CHECK(manifest && manifest->entry == "index.html?mode=compact#inventory");
+	for (const auto* entry : { "./index.html", ".\\index.html" }) {
+		manifest = OSFUI::ViewManifest::Parse(path, {{"manifestVersion", 1}, {"entry", entry}});
+		CHECK(manifest && manifest->entry == "index.html");
+	}
+	manifest = OSFUI::ViewManifest::Parse(path, {{"manifestVersion", 1}, {"entry", "ui\\./page.html?next=a/../b#./section"}});
+	CHECK(manifest && manifest->entry == "ui/page.html?next=a/../b#./section");
+	for (const auto* entry : { "ui/../index.html", "..\\index.html?q=1", "/ui/index.html" }) {
+		CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion", 1}, {"entry", entry}}));
+	}
 
 	Write(path, R"({ "kind": "hud" })");
 	CHECK(!OSFUI::ViewManifest::Load(path));
@@ -118,8 +144,7 @@ int main()
 	Write(path, R"({ "manifestVersion": 1, "kind": "future" })");
 	CHECK(!OSFUI::ViewManifest::Load(path));
 
-	// A Unicode install path is valid; identity folders must survive URL parsing
-	// unchanged. Exercise the real discovery loop so one bad folder cannot abort it.
+	// Unicode install paths are valid and survive URL parsing; one bad folder cannot abort discovery.
 	const auto viewsRoot = root / u8"\u6a21\u7ec4" / "views";
 	const auto addView = [&](const std::filesystem::path& a_mod, const std::filesystem::path& a_view) {
 		const auto manifestPath = viewsRoot / a_mod / a_view / "manifest.json";
@@ -157,8 +182,7 @@ int main()
 
 	const auto brokenPath = addView("broken", "main");
 	Write(brokenPath, "{ broken JSON");
-	// Both diagnostics paths must format Unicode filenames without throwing,
-	// including the parse-error catch block.
+	// Both diagnostics paths, including the parse-error catch, format Unicode filenames without throwing.
 	CHECK(!OSFUI::Json::ParseFile(brokenPath));
 	CHECK(!OSFUI::Json::ParseFile(viewsRoot / u8"\u4e0d\u5b58\u5728.json"));
 	CHECK(REX::test::Entries().back().find(OSFUI::Utf8Path(viewsRoot)) != std::string::npos);

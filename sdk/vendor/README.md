@@ -1,8 +1,7 @@
 # OSF Settings SDK (vendored)
 
-Exact copies of the OSF Settings SDK at commit
-[`ed635f25996308c6112a26890207ab0186ccb663`](https://github.com/ozooma10/osf-settings-slim/commit/ed635f25996308c6112a26890207ab0186ccb663)
-(shared status codes and service clients, 2026-09-29):
+These five headers come from the September 29, 2026 OSF Settings SDK.
+[Upstream revision `ed635f2`](https://github.com/ozooma10/osf-settings-slim/commit/ed635f25996308c6112a26890207ab0186ccb663)
 
 | Header | ABI |
 | --- | --- |
@@ -12,28 +11,28 @@ Exact copies of the OSF Settings SDK at commit
 | `OSFSettings_Diagnostics.h` | diagnostics 1.0 |
 | `OSFSettings_Launcher.h` | launcher 1.0 (optional) |
 
-Include as `"vendor/OSFSettings.h"`; `sdk/` is on the include path. Copy these files unchanged when updating. OSF Settings owns their implementation; OSF UI owns the legacy adapter.
+Use `#include "vendor/OSFSettings.h"` with `sdk/` on the include path. Copy the
+headers unchanged when updating. OSF Settings implements these interfaces. OSF UI
+owns the legacy adapter.
 
-## OSF UI 2.0 release pairing
+## OSF UI 2.1 release pairing
 
-The companion dependency is OSF Settings **1.0.0**. The source baseline selected
-for release testing is
-[`a7ffa1860beab086414c02d1037b283c20031f29`](https://github.com/ozooma10/osf-settings-slim/commit/a7ffa1860beab086414c02d1037b283c20031f29),
-whose SDK matches these five headers byte for byte. This identifies the source
-candidate, not a published Settings release or completed in-game acceptance.
+Both browser editions require **OSF Settings 1.2.0 or a compatible newer release**.
+The October 22 candidate record pins the production 1.2.0 archive built from
+`a8e3226c`. Its five SDK headers match these copies after line-ending normalization.
+[October 22 candidate record](../../packaging/release-2.1.md)
 
-Settings and diagnostics ABI 1.0 are required by the runtime; providers ABI 1.0
-supports legacy settings. Launcher ABI 1.0 supplies the `OpenFn` request ID and
-`Complete` after-close handoff used by launcher views. Launcher acquisition is
-optional for direct view opens, but the companion release must provide it for the
-advertised launcher behavior.
+The runtime requires settings and diagnostics ABI 1.0. With launcher ABI 1.0,
+OSF UI receives a request ID through `OpenFn` and passes `Complete` a callback
+that opens the view after Settings closes.
+Direct view opens work without the launcher. Launcher results use the shared
+`OSFSettings::API::Status` codes, including `UnknownLauncher` and `UnknownLaunchRequest`.
 
-Launcher results use the shared `OSFSettings::API::Status` codes, including
-`UnknownLauncher` and `UnknownLaunchRequest`.
+The October 19 candidates used Settings 1.1.2 at `6de2876b`.
 
-Earlier development DLLs also advertised product version 1.0.0 and ABI 1.0 with
-different layouts. Those builds are unsupported: the version numbers alone cannot
-identify a matching development pair. Use this source baseline during testing and
-the companion release artifact at publication. Record both candidate checksums
-for game acceptance; any replacement must preserve these interfaces or update the
-pairing and repeat the affected checks.
+### Historical 2.0 pairing
+
+OSF UI 2.0 release testing selected the five headers from Settings 1.0.0 at
+`a7ffa18`. Earlier development DLLs reused the same product and ABI versions
+with different layouts. Use the pinned revision to identify that pairing.
+[Upstream Settings 1.0.0 revision](https://github.com/ozooma10/osf-settings-slim/commit/a7ffa1860beab086414c02d1037b283c20031f29)

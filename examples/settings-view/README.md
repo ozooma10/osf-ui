@@ -20,14 +20,3 @@ xmake install -P examples/settings-view -o out/settings-view-example -y "OSF UI 
 ```
 
 Install the staged output as its own MO2 mod next to OSF UI and OSF Settings, enable it, start Starfield, and press F6. The example uses the production package's shared `osfui.js`; the schema must be present before launch.
-
-## Acceptance
-
-1. With **Show details** off, F6 opens the panel without details.
-2. Close, enable the setting in OSF Settings, reopen: details appear.
-3. Rebind the hotkey, restart, use the new binding.
-4. Gameplay hotkeys are blocked while the panel captures input and work again after closing.
-5. Cause a browser-host failure: input releases, an OSF UI Mod Issue appears, and it clears on recovery.
-6. With no view requested, no WebView helper starts. OSF Settings stays usable without WebView2; requesting a view reports a failure.
-
-`tests/native` exercises this plugin against the vendored Settings SDK and UI's queued request path. It does not replace the in-game steps.

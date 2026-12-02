@@ -39,13 +39,25 @@ int main()
     {
         SettingsTest::Settings settings; SettingsTest::Diagnostics diagnostics;
         settings.values["developerMode"] = true;
+        settings.values["cefPrototype"] = true;
         Install(&settings, &diagnostics);
         OSFSettingsClient client;
         CHECK(client.Initialize());
         CHECK(client.DeveloperMode());
         settings.values["developerMode"] = false;
+        settings.values["cefPrototype"] = false;
         CHECK(client.DeveloperMode()); // Startup-only, no live subscription.
         CHECK(settings.reads == 1 && !settings.changed);
+    }
+    for (const auto status : {Status::UnknownSetting,Status::TypeMismatch,Status::NotReady,Status::InternalError}) {
+        SettingsTest::Settings settings; SettingsTest::Diagnostics diagnostics;
+        settings.values["developerMode"] = true;
+        settings.readStatus["developerMode"] = status;
+        Install(&settings,&diagnostics);
+        OSFSettingsClient client;
+        CHECK(client.Initialize()); // A failed startup read disables only that setting.
+        CHECK(!client.DeveloperMode());
+        CHECK(diagnostics.Has("settings.developerMode"));
     }
     {
         SettingsTest::Settings settings; SettingsTest::Diagnostics diagnostics;
@@ -159,9 +171,36 @@ int main()
         CHECK(!diagnostics.Has("startup.renderer"));
         const std::string longId(200, 'x');
         client.ReportFailure(longId, "test", "Long identity");
-        CHECK(diagnostics.Has(longId)); // Slim does not impose the former 64-byte limit.
+        CHECK(diagnostics.Has(longId));
         client.ClearFailure(longId);
         CHECK(!diagnostics.Has(longId));
+    }
+    {
+        OSFUI::OSFSettingsClient client;
+        SettingsTest::Settings rendererSettings;
+        SettingsTest::Diagnostics rendererDiagnostics;
+        Install(&rendererSettings, &rendererDiagnostics);
+        const auto& diagnostics = rendererDiagnostics;
+        CHECK(client.Initialize());
+        client.ReportFailure("runtime.renderer", "webview.renderer-failed", "Browser stopped",
+            {{"stage", "capture-ring"}, {"detail", "texture CreateSharedHandle failed"},
+             {"errorCode", 0x8007000Eu}, {"retrying", true}});
+        CHECK(diagnostics.Get("runtime.renderer").title.find("CreateSharedHandle") != std::string::npos);
+        CHECK(diagnostics.Get("runtime.renderer").title.find("8007000E") != std::string::npos);
+        CHECK(diagnostics.Get("runtime.renderer").nextSteps.find("restarting") != std::string::npos);
+        client.ReportFailure("runtime.renderer", "webview.renderer-failed", "Browser stopped",
+            {{"detail", "Capture failed"}, {"exhausted", true}});
+        CHECK(diagnostics.Get("runtime.renderer").nextSteps.find("three attempts") != std::string::npos);
+        CHECK(diagnostics.Get("runtime.renderer").nextSteps.find("Open a view to retry") != std::string::npos);
+        client.ReportFailure("runtime.renderer", "webview.renderer-failed", "Browser stopped",
+            {{"stage", "environment"}, {"errorCode", 0x80070002u}});
+        CHECK(diagnostics.Get("runtime.renderer").title == "Microsoft Edge WebView2 Runtime is missing");
+        CHECK(diagnostics.Get("runtime.renderer").nextSteps.find("Install") != std::string::npos);
+        client.ReportFailure("runtime.renderer", "webview.renderer-failed", "Browser stopped",
+            {{"stage", "game-device"}, {"detail", "Starfield's graphics device is unavailable"}});
+        CHECK(diagnostics.Get("runtime.renderer").nextSteps.find("Restart Starfield") != std::string::npos);
+        client.ClearFailure("runtime.renderer");
+        CHECK(!diagnostics.Has("runtime.renderer"));
     }
     return g_failures;
 }

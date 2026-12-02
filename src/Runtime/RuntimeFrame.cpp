@@ -16,7 +16,7 @@ namespace OSFUI
 		if (m_engineIntegrationPending.exchange(false, std::memory_order_acq_rel)) {
 			InitializeEngineIntegration();
 		}
-		// The only menu admission gate; evaluated once per update.
+		// Check once per update whether menus can open.
 		const bool suspend = !m_inputCapture.MenuEventsAvailable() || MenuEventSink::TransitionOpen() || !m_browserHostRecovery.IsAvailable();
 		if (m_presentation.SetSuspended(suspend) && suspend) {
 			FailPendingOpen("The game is changing menus.");
@@ -25,9 +25,10 @@ namespace OSFUI
 
 	void Runtime::ProcessBackendState(const API::Papyrus::PendingBatch& a_papyrus, const std::vector<API::BridgeApi::ViewStateOp>& a_bridgeState)
 	{
-		// Retain owner state before the first WebView exists; its greeting will replay it.
+		// Save state even before a view exists; replay it when the page connects.
 		if (a_papyrus.sessionReset) {
 			m_retainedState.ClearSessionScoped();
+			m_surfaces.FinishInteraction("game-load");
 		}
 		for (const auto& state : a_papyrus.states) {
 			m_retainedState.Set(state.mod, state.key, state.value, true);
@@ -47,7 +48,7 @@ namespace OSFUI
 	void Runtime::ProcessBackendMessages(const API::Papyrus::PendingBatch& a_papyrus)
 	{
 		if (m_bridge) {
-			// Reject before this batch's replies so an old-session answer queued after the reset finds its token gone.
+			// Cancel old requests before processing replies from the previous game session.
 			if (a_papyrus.sessionReset) {
 				m_bridge->RejectAll("game-load", "the request was canceled by a game load");
 			}
@@ -73,17 +74,21 @@ namespace OSFUI
 	{
 		// Open/Close only queue UI messages, so one menuArray scan holds for this whole pass.
 		const bool focusMenuInEngine = FocusMenu::IsOpenInEngine();
-		m_inputCapture.ReconcileFocusMenu(m_presentation.DesiredCapture(), focusMenuInEngine, m_nowSeconds);
-		m_inputCapture.ReconcileBrowserFocus(m_renderer.get(), m_visible.load(), m_presentation.ActiveMenu().has_value(), focusMenuInEngine);
-		m_inputCapture.ReconcileControlLayer(m_presentation.DesiredCapture(), IsInputCaptured());
-		SimPause::Apply(m_presentation.DesiredPause());
-		FreeCursor::Apply(m_presentation.DesiredCapture());
+		const bool surface = static_cast<bool>(m_surfaces.InputRenderer());
+		const bool fullscreen = m_surfaces.FullscreenActive();
+		const bool capture = m_presentation.DesiredCapture() || surface;
+		m_inputCapture.ReconcileFocusMenu(capture, focusMenuInEngine, m_nowSeconds);
+		m_inputCapture.ReconcileBrowserFocus(InputRenderer().get(), m_visible.load() || surface, m_presentation.ActiveMenu().has_value() || surface, focusMenuInEngine);
+		m_inputCapture.ReconcileControlLayer(capture, IsInputCaptured());
+		// A fullscreen surface behaves like a pausing menu.
+		SimPause::Apply(m_presentation.DesiredPause() || fullscreen);
+		FreeCursor::Apply(m_presentation.DesiredCapture() || fullscreen);
+		if (m_compositor) m_compositor->SetFullscreenSource(m_surfaces.FullscreenFrames());
 	}
 
 	void Runtime::CommitPresentation()
 	{
-		// Legacy ready callbacks may publish state while this batch is prepared.
-		// Consume only that state: callback-enqueued requests belong to the next batch.
+		// Legacy ready callbacks may publish state mid-batch; requests they enqueue belong to the next batch.
 		ApplyNativeState(API::BridgeApi::Get().TakePendingState());
 		DrivePendingOpen();
 		ApplyViewPresentationPolicy();
@@ -102,13 +107,21 @@ namespace OSFUI
 		// Install pending native endpoints before incoming pages can call them.
 		API::BridgeApi::Get().PumpRuntimeCallbacks();
 		if (m_renderer) m_renderer->DrainNotifications();
+		m_surfaces.Update(m_dataLoaded);
+		if (m_surfaces.TakeInstancesChanged()) UpdateDevViewReloadMods();
+		if (m_surfaces.TakeCatalogChanged()) BroadcastViewsData();
+	}
+
+	void Runtime::UpdateBridgeAvailability()
+	{
+		const bool overlayAvailable = m_browserHostRecovery.IsAvailable() && m_presentation.HasInstantiatedViews();
+		API::BridgeApi::Get().SetBridgeAvailability(overlayAvailable || m_surfaces.HasAvailableViews());
 	}
 
 	void Runtime::ProcessRendererFrame()
 	{
 		if (!m_renderer) return;
 		DriveDevTools();
-		PumpDevViewReload();
 		if (const auto clientSize = OverlayInputHook::GameWindowClientSize()) {
 			OnOutputResized(clientSize->width, clientSize->height);
 		}
@@ -126,30 +139,34 @@ namespace OSFUI
 	void Runtime::Update()
 	{
 		if (!m_osfSettings.Available()) return;
+		// Other window hooks can swallow focus messages. Repair the browser gate before Back or input is routed.
+		OnGameWindowActivation(OverlayInputHook::IsGameWindowActive());
 		const auto now = std::chrono::steady_clock::now();
 		m_nowSeconds = std::chrono::duration<double>(now.time_since_epoch()).count();
 		ProcessLifecycleWork();
-		// Browser handlers enqueue alongside native calls and hotkeys. Drain them
-		// before taking the single finite request batch for this update.
+		// Drain browser handlers before taking this update's single request batch.
 		ProcessRendererNotifications();
 		auto bridgeBatch = API::BridgeApi::Get().TakePendingBatch();
 		auto papyrusBatch = API::Papyrus::TakePendingBatch();
-		// Apply captured state before legacy ready callbacks can publish newer values.
-		// Messages still follow view registration.
+		// State before legacy ready callbacks can publish newer values; messages after view registration.
 		ProcessBackendState(papyrusBatch, bridgeBatch.state);
 		DrainViewRegistrations(bridgeBatch.viewRegistrations);
 		ProcessBackendMessages(papyrusBatch);
 		ApplyPresentationRequests(bridgeBatch.presentation);
-		// Observe queued host responses before deadlines; restart only after its
-		// notification callbacks have returned. Recovery only prepares hidden views.
+		// After notifications drain, before deadlines. Recovery only prepares hidden views.
 		if (m_renderer) {
 			DriveBrowserHostRecovery();
 			DriveRecovery();
 		}
+		// Reload ends document-owned input before capture/focus reconciliation.
+		PumpDevViewReload();
+		UpdateSurfaceInteraction();
 		CommitPresentation();
 		RouteGamepadInput();
+		DrainSurfacePointer();
 		ProcessRendererFrame();
-		// Native, Papyrus and browser queues get to settle requests before timeout checks.
+		UpdateBridgeAvailability();
+		// Process queued replies before checking timeouts.
 		if (m_bridge) m_bridge->Tick(now);
 		m_relativePointer.Drain();
 		if (!m_lastShownView.empty()) {

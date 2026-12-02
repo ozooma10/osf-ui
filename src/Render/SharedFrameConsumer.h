@@ -7,7 +7,8 @@
 
 namespace OSFUI
 {
-	// One owner shared by the transport and compositor. No pipe writes or GPU waits under this lock. Ring handles wait here until all old reads complete.
+	// Shared by transport and compositor. Never write pipes or wait for the GPU under this lock.
+	// Hold new ring handles here until old GPU reads finish.
 	class SharedFrameConsumer
 	{
 	public:
@@ -43,10 +44,10 @@ namespace OSFUI
 			std::scoped_lock lock(m_mutex);
 			return m_state.PreparationReady(a_generation, a_produced, a_width, a_height);
 		}
-		SharedFrameState::PublishResult Publish(std::uint32_t a_slot, std::uint64_t a_serial, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_epoch)
+		SharedFrameState::PublishResult Publish(std::uint32_t a_slot, std::uint64_t a_serial, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_epoch, bool a_complete = true)
 		{
 			std::scoped_lock lock(m_mutex);
-			return m_state.Publish(a_slot, a_serial, a_width, a_height, a_epoch);
+			return m_state.Publish(a_slot, a_serial, a_width, a_height, a_epoch, a_complete);
 		}
 		std::optional<FrameBufferView> Latest() const
 		{
@@ -61,6 +62,12 @@ namespace OSFUI
 			return result;
 		}
 		bool HasRecorded() const { return m_hasRecorded.load(std::memory_order_acquire); }
+		void DiscardRecorded(std::uintptr_t a_list)
+		{
+			std::scoped_lock lock(m_mutex);
+			m_state.DiscardRecorded(a_list);
+			m_hasRecorded.store(m_state.HasRecorded(), std::memory_order_release);
+		}
 		bool HasRecorded(std::span<const std::uintptr_t> a_lists) const
 		{
 			std::scoped_lock lock(m_mutex);

@@ -9,11 +9,27 @@
 #include "Input/HardwareCursor.h"
 #include "Input/MenuEventSink.h"
 #include "Core/Paths.h"
-#include "Render/WebView2HostWebRenderer.h"
+#include "Render/BrowserHostClient.h"
 #include "Render/SharedFrameConsumer.h"
+#include "BrowserRetryableFailure.h"
+#include "Composite/EngineD3D12.h"
+#include "Composite/D3D12Prologue.h"
 
 namespace OSFUI
 {
+	namespace
+	{
+		bool GameGraphicsHealthy()
+		{
+			const auto engine = LocateEngineD3D12();
+			if (!engine) return false;
+			const bool healthy = SUCCEEDED(engine.device->GetDeviceRemovedReason());
+			engine.directQueue->Release();
+			engine.device->Release();
+			return healthy;
+		}
+	}
+
 	Runtime& Runtime::Get()
 	{
 		static Runtime* const instance = new Runtime;
@@ -33,18 +49,19 @@ namespace OSFUI
 		}
 
 		API::BridgeApi::Get().SetViewCatalog(discoveredViewIds);
+		m_surfaces.Configure(m_views.All());
 	}
 
 	bool Runtime::InitializeRenderer()
 	{
-		auto renderer = std::make_unique<WebView2HostWebRenderer>();
+        auto renderer = std::make_unique<BrowserHostClient>();
 
 		const auto initialWidth = kDefaultViewWidth;
 		const auto initialHeight = kDefaultViewHeight;
 
 		m_pointerInput.Initialize({ initialWidth, initialHeight });
 
-		WebView2HostConfig rendererConfig{
+		BrowserHostConfig rendererConfig{
 			.width = initialWidth,
 			.height = initialHeight,
 			.devMode = m_developerMode,
@@ -53,7 +70,7 @@ namespace OSFUI
 		};
 
 		if (!renderer->Initialize(rendererConfig)) {
-			REX::ERROR("Runtime: WebView2 renderer failed to initialize");
+			REX::ERROR("Runtime: browser renderer failed to initialize");
 			return false;
 		}
 
@@ -63,11 +80,11 @@ namespace OSFUI
 
 	void Runtime::WireRendererLifecycleCallbacks()
 	{
-		m_renderer->SetLoadHandler([this](const WebView2HostWebRenderer::LoadEvent& a_e) {
+		m_renderer->SetLoadHandler([this](const BrowserHostClient::LoadEvent& a_e) {
 			OnViewLoad(a_e.viewId, a_e.failed, a_e.url, a_e.description, a_e.errorCode);
 		});
 
-		m_renderer->SetFailureHandler([this](const WebView2HostWebRenderer::FailureEvent& a_e) {
+		m_renderer->SetFailureHandler([this](const BrowserHostClient::FailureEvent& a_e) {
 			OnRendererFailure(a_e);
 		});
 
@@ -85,6 +102,7 @@ namespace OSFUI
 	{
 		if (m_bridge) return;
 		auto bridge = std::make_unique<MessageBridge>([this](std::string_view a_viewId, std::string_view a_json) {
+			if (m_surfaces.Send(a_viewId, a_json)) return;
 			if (m_renderer) {
 				m_renderer->SendMessageToWeb(a_viewId, a_json);
 			}
@@ -148,9 +166,12 @@ namespace OSFUI
 	bool Runtime::InitializeWebRuntime()
 	{
 		if (!InitializeRenderer()) {
-			m_osfSettings.ReportFailure("startup.renderer", "webview.renderer-init", "WebView2 renderer failed to initialize");
+			m_osfSettings.ReportFailure("startup.renderer", "webview.renderer-init", "OSF UI browser renderer failed to initialize; check the installed edition and its complete browser payload");
 			return false;
 		}
+		m_surfaces.Initialize(*m_bridge, m_developerMode, [this] { return m_osfSettings.Language(); },
+			[this](std::string_view view) { m_viewInputGrants.ResetPage(view); });
+		m_surfaces.SetCursorHandler([](std::uint32_t a_id) { HardwareCursor::SetSystemCursorId(a_id); });
 		WireRendererLifecycleCallbacks();
 		InitializeCompositor();
 		m_renderer->SetWebMessageHandler([this](std::string_view a_viewId, std::string_view a_json) {
@@ -161,7 +182,9 @@ namespace OSFUI
 		});
 		if (m_developerMode && !m_devViewReload) {
 			m_devViewReload = std::make_unique<DevViewReloadWorker>(Paths::ViewsDir(), [this](std::string_view a_mod) {
-				return m_renderer && m_renderer->RefreshModFiles(a_mod);
+				const bool overlay = m_renderer && m_renderer->RefreshModFiles(a_mod);
+				const bool surfaces = m_surfaces.RefreshModFiles(a_mod);
+				return overlay && surfaces;
 			});
 			UpdateDevViewReloadMods();
 		}
@@ -180,6 +203,7 @@ namespace OSFUI
 		REX::DEBUG("Runtime: consuming kPostPostDataLoad work on the post-menu-advance runtime tick");
 		if (m_renderer) m_renderer->PrepareViewFiles();
 		API::Papyrus::Install();
+		m_dataLoaded = true;
 		if (!m_inputCapture.Initialize()) {
 			m_osfSettings.ReportFailure("startup.input", "input.unavailable", "Game UI input integration failed");
 		}
@@ -210,7 +234,7 @@ namespace OSFUI
 	{
 		for (const auto& operation : a_requests) {
 			if (const auto* pointer = std::get_if<ViewRequestQueue::RelativePointerRequest>(&operation)) {
-				// Pointer ownership observes all preceding presentation requests.
+				// Apply earlier open/close requests before changing pointer capture.
 				CommitPresentation();
 				ApplyRelativePointerRequest(*pointer);
 				continue;
@@ -295,6 +319,7 @@ namespace OSFUI
 			return false;
 		}
 		a_id = manifest->id;
+		if (manifest->kind == ViewKind::Surface) return false;
 		if (a_requestId && (manifest->kind != ViewKind::Menu || m_presentation.Suspended())) return false;
 		if (manifest->kind == ViewKind::Menu && MenuEventSink::TransitionOpen()) return false;
 		if (!m_compositor) {
@@ -340,7 +365,7 @@ namespace OSFUI
 			return true;
 		}
 
-		// Creation stays hidden until CommitPresentation applies this intent.
+		// Keep the view hidden until CommitPresentation.
 
 		if (!InstantiateView(*manifest, a_reason)) return false;
 
@@ -348,6 +373,8 @@ namespace OSFUI
 			m_viewOpens.QueueHud(a_id);
 			return true;
 		}
+		// HUD updates and refused opens leave the surface's input owner intact.
+		m_surfaces.FinishInteraction("overlay-opened");
 		FailPendingOpen("Another interface was opened.");
 		m_viewOpens.QueueMenu(a_id, m_nowSeconds + 30.0, a_requestId);
 		REX::INFO("Runtime: menu open requested view='{}' request={}", a_id, a_requestId);
@@ -386,7 +413,7 @@ namespace OSFUI
 				pending->phase = ViewOpenCoordinator::Phase::Ready;
 				REX::INFO("Runtime: menu frame prepared view='{}' request={}", pending->view, pending->requestId);
 				if (pending->requestId) {
-					// Settings may have been dismissed while loading. A rejected completion owns no handoff.
+					// Settings may have closed while loading; only open if it accepts completion.
 					if (!m_osfSettings.CompleteLaunch(pending->requestId, true)) {
 						FailPendingOpen("The launcher request is no longer waiting.");
 					} else {
@@ -396,7 +423,7 @@ namespace OSFUI
 				return;
 			}
 		}
-		// Bound loading and frame retention even when Settings disappears after accepting completion.
+		// Time out even if Settings disappears after accepting completion.
 		if (m_nowSeconds >= pending->deadline) {
 			FailPendingOpen("The interface did not open within 30 seconds.");
 		}
@@ -406,8 +433,7 @@ namespace OSFUI
 	{
 		const auto opening = m_viewOpens.TakeReadyMenu(a_view, a_requestId);
 		if (!opening) return;
-		// Settings queues this ordinary open from removal. Runtime consumes it only
-		// after the native message pump, including the resulting CursorMenu hides.
+		// Run after Settings and CursorMenu have processed their close messages.
 		m_renderer->Frames()->EndPreparation(true);
 		m_presentation.Open(opening->view);
 		m_presentation.Invalidate();
@@ -449,7 +475,7 @@ namespace OSFUI
 			return;
 		}
 		for (const auto& id : a_ids) {
-			// Do not re-register instantiated views and discard their page state.
+			// Re-registering would discard page state.
 			if (m_presentation.IsInstantiated(id)) {
 				REX::DEBUG("Runtime: plugin RegisterView('{}') — already instantiated, left untouched", id);
 				continue;
@@ -462,7 +488,6 @@ namespace OSFUI
 			if (HudAutoStartEligible(*m)) {
 				PrepareViewOpen(id, "via plugin RegisterView openOnStart");
 			} else {
-				// Discovery catalogues the view; registration validates intent without creating the page.
 				REX::DEBUG("Runtime: plugin RegisterView('{}') accepted; creation deferred until first open", id);
 			}
 		}
@@ -482,6 +507,7 @@ namespace OSFUI
 
 		// Block OSF hotkeys before publishing browser visibility or input capture.
 		ReconcileInputSuppression();
+		m_inputCapture.PublishCapture(m_presentation.DesiredCapture() || static_cast<bool>(m_surfaces.InputRenderer()));
 		if (!m_presentation.TakeChanged()) {
 			ReconcileFrameState();
 			return;
@@ -500,8 +526,7 @@ namespace OSFUI
 			m_renderer->SetViewOrder(layer.id, layer.z);
 		}
 		const auto active = m_presentation.ActiveMenu();
-		// Pending menus render without taking input. The target changes only after
-		// an ordinary open commits the prepared menu.
+		// Pending menus render without input; the target changes once an ordinary open commits.
 		if (active) {
 			m_renderer->SetInputTargetView(*active);
 		}
@@ -520,7 +545,7 @@ namespace OSFUI
 
 		const bool desiredCapture = m_presentation.DesiredCapture();
 		m_relativePointer.ReconcileOwner(desiredCapture && active ? *active : std::string_view{});
-		m_inputCapture.PublishCapture(desiredCapture);
+		m_inputCapture.PublishCapture(desiredCapture || static_cast<bool>(m_surfaces.InputRenderer()));
 
 		const bool visible = m_presentation.DesiredVisible();
 		const bool wasVisible = m_visible.exchange(visible);
@@ -530,10 +555,12 @@ namespace OSFUI
 		if (!visible) {
 			m_renderer->SetPointerInputEnabled(true);
 		}
-		if (m_compositor && !prepare) {
+		if (m_compositor) {
 			if (visible && !wasVisible) {
+				// A HUD can become visible while its menu is still preparing. Keep
+				// the reveal pending so the committed frame also restores pointer input.
 				m_viewReveal.Arm();
-			} else {
+			} else if (!prepare) {
 				if (!visible) {
 					m_viewReveal.Cancel();  // closed while a reveal was still pending
 				}
@@ -552,7 +579,7 @@ namespace OSFUI
 			}
 		}
 
-		// Engine capture and pause are settled before notifying native owners.
+		// Apply input capture and pause before notifying plugins.
 		ReconcileFrameState();
 		const std::string shown = (visible && active) ? *active : std::string();
 		if (shown != m_lastShownView) {
@@ -587,16 +614,26 @@ namespace OSFUI
 
 	void Runtime::DriveBrowserHostRecovery()
 	{
+		if (m_renderer && m_renderer->RestartPending()) {
+			m_browserHostRecovery.DeferResponseWait(m_nowSeconds);
+			return;
+		}
 		m_browserHostRecovery.ObserveHealth(m_nowSeconds);
 		if (m_browserHostRecovery.ExpireResponseWait(m_nowSeconds)) {
 			REX::ERROR("Runtime: replacement browser host produced no load response in {:.0f}s", BrowserHostRecovery::kResponseTimeoutSeconds);
 			if (m_browserHostRecovery.PhaseValue() ==
 				BrowserHostRecovery::Phase::Exhausted) {
 				REX::ERROR("Runtime: automatic browser-host recovery exhausted; the next explicit menu open will start a fresh retry cycle");
+				m_osfSettings.ReportFailure("runtime.renderer", "webview.renderer-failed", "The OSF UI browser did not recover",
+					{ { "detail", "The replacement browser did not finish loading." }, { "exhausted", true } });
 			}
 		}
 
 		if (!m_browserHostRecovery.BeginDueAttempt(m_nowSeconds)) {
+			return;
+		}
+		if (!GameGraphicsHealthy()) {
+			OnRendererFailure({ .stage = "game-device", .description = "Starfield's graphics device is unavailable; restarting the browser cannot repair it." });
 			return;
 		}
 
@@ -615,7 +652,7 @@ namespace OSFUI
 
 		m_relativePointer.Cancel();
 		m_viewRecovery.ClearAll();
-		m_viewInputGrants.ResetAll();
+		// NavigateView resets each reloaded page; healthy surface hosts retain their grants.
 		m_pointerInput.DiscardMouseMove();
 		m_viewReveal.Cancel();
 		m_inputCapture.ResetBrowserFocus();
@@ -636,20 +673,21 @@ namespace OSFUI
 		REX::INFO("Runtime: replayed {} instantiated view(s) to the replacement browser host; menus stay closed and requested HUDs await load", reloaded);
 	}
 
-	void Runtime::OnRendererFailure(const WebView2HostWebRenderer::FailureEvent& a_event)
+	void Runtime::OnRendererFailure(const BrowserHostClient::FailureEvent& a_event)
 	{
 		FailPendingOpen("The interface renderer failed.");
-		const bool retryableBrowserHostLoss =
-			a_event.stage == "host-connection" && m_renderer;
-		if (!m_browserHostRecovery.OnFailure(m_nowSeconds, retryableBrowserHostLoss)) {
+		const bool retryable = m_renderer && osfui::browser::IsRetryableFailure(a_event.stage, a_event.errorCode);
+		if (!m_browserHostRecovery.OnFailure(m_nowSeconds, retryable)) {
 			return;
 		}
-		API::BridgeApi::Get().SetBridgeAvailability(false);
+		UpdateBridgeAvailability();
 		m_osfSettings.ReportFailure("runtime.renderer", "webview.renderer-failed",
 			"The OSF UI browser stopped working",
-			{ { "view", a_event.viewId }, { "stage", a_event.stage }, { "detail", a_event.description }, { "errorCode", a_event.errorCode } });
-		if (retryableBrowserHostLoss) {
-			REX::ERROR("Runtime: browser-host connection failed for view '{}' (0x{:08X}): {} - closing the overlay; bounded browser-host recovery is scheduled", a_event.viewId, a_event.errorCode, a_event.description);
+			{ { "view", a_event.viewId }, { "stage", a_event.stage }, { "detail", a_event.description }, { "errorCode", a_event.errorCode },
+				{ "retrying", retryable && m_browserHostRecovery.PhaseValue() != BrowserHostRecovery::Phase::Exhausted },
+				{ "exhausted", m_browserHostRecovery.PhaseValue() == BrowserHostRecovery::Phase::Exhausted } });
+		if (retryable) {
+			REX::ERROR("Runtime: browser host failed at '{}' for view '{}' (0x{:08X}): {} - closing the overlay; bounded browser-host recovery applies", a_event.stage, a_event.viewId, a_event.errorCode, a_event.description);
 			if (m_browserHostRecovery.PhaseValue() ==
 				BrowserHostRecovery::Phase::Exhausted) {
 				REX::ERROR("Runtime: automatic browser-host recovery exhausted; the next explicit menu open will start a fresh retry cycle");
@@ -661,7 +699,7 @@ namespace OSFUI
 
 		m_presentation.CloseActiveMenu();
 		m_presentation.SetSuspended(true);
-		// Failure is an immediate release boundary, with no new opens or state drain.
+		// Release input immediately on failure; stop opening views and draining state.
 		ApplyViewPresentationPolicy();
 	}
 
@@ -736,3 +774,14 @@ namespace OSFUI
 	}
 
 }
+
+// Held back from releases with world views (see kWorldViewsEnabled); absent, World Screens disables itself.
+#if defined(OSFUI_WORLD_VIEWS) && OSFUI_WORLD_VIEWS
+extern "C" __declspec(dllexport) void* OSFUI_RequestSurfaces(std::uint32_t version, std::uint32_t* actual) noexcept
+{
+	if (actual) *actual = 0;
+	if (!OSFUI::API::Supports(OSFUI::API::Surfaces::kVersion, version)) return nullptr;
+	if (actual) *actual = OSFUI::API::Surfaces::kVersion;
+	return static_cast<OSFUI::API::Surfaces::IService*>(&OSFUI::Runtime::Get().Surfaces());
+}
+#endif

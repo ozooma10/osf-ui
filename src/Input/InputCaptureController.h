@@ -5,10 +5,9 @@
 namespace OSFUI
 {
 	class OSFSettingsClient;
-	class WebView2HostWebRenderer;
+	class BrowserHostClient;
 
-	// Runtime engine integration and focus bookkeeping. Only CaptureRequested
-	// is queried by WndProc; Runtime retains presentation and failure policy.
+	// Runtime owns capture state; WndProc reads only CaptureRequested.
 	class InputCaptureController
 	{
 	public:
@@ -22,7 +21,7 @@ namespace OSFUI
 		void ReconcileFocusMenu(bool a_wantsCapture, bool a_engineOpen, double a_now);
 		void PublishCapture(bool a_wantsCapture);
 		bool CaptureRequested() const;
-		void ReconcileBrowserFocus(WebView2HostWebRenderer* a_renderer, bool a_visible, bool a_hasActiveMenu, bool a_focusMenuInEngine);
+		void ReconcileBrowserFocus(BrowserHostClient* a_renderer, bool a_visible, bool a_hasActiveMenu, bool a_focusMenuInEngine);
 		void ResetBrowserFocus();
 		void ReconcileControlLayer(bool a_wantsCapture, bool a_inputCaptured);
 
@@ -39,6 +38,7 @@ namespace OSFUI
 		bool m_focusMenuOpen{ false };
 		double m_focusMenuMismatchSince{ -1.0 };
 		bool m_browserFocusGranted{ false };
+		BrowserHostClient* m_browserFocusRenderer{}; // Compared only; never dereferenced.
 		std::atomic_bool m_captureRequested{ false };  // runtime -> WndProc
 	};
 }

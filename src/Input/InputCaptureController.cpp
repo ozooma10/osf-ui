@@ -6,7 +6,7 @@
 #include "Input/FocusMenu.h"
 #include "Input/MenuEventSink.h"
 #include "Input/OverlayInputHook.h"
-#include "Render/WebView2HostWebRenderer.h"
+#include "Render/BrowserHostClient.h"
 
 namespace OSFUI
 {
@@ -69,7 +69,7 @@ namespace OSFUI
 			return;
 		}
 		REX::WARN("FocusMenu: engine state diverged from requested (want {}, engine {}) for {:.1f}s; re-sending {} (watchdog)", wantOpen ? "open" : "closed", wantOpen ? "closed" : "open", a_now - m_focusMenuMismatchSince, wantOpen ? "kShow" : "kHide");
-		m_focusMenuMismatchSince = -1.0;  // re-arm: another full window before the next retry
+		m_focusMenuMismatchSince = -1.0;  // re-arm the grace window
 		if (wantOpen) {
 			FocusMenu::Open();
 		} else {
@@ -78,14 +78,14 @@ namespace OSFUI
 	}
 
 	void InputCaptureController::ReconcileBrowserFocus(
-		WebView2HostWebRenderer* a_renderer, bool a_visible, bool a_hasActiveMenu, bool a_focusMenuInEngine)
+		BrowserHostClient* a_renderer, bool a_visible, bool a_hasActiveMenu, bool a_focusMenuInEngine)
 	{
 		if (!a_renderer) {
 			return;
 		}
+		if (m_browserFocusRenderer != a_renderer) { m_browserFocusRenderer=a_renderer; m_browserFocusGranted=false; }
 		const bool wantsCapture = a_visible && CaptureRequested() && a_hasActiveMenu;
-		// Grant browser input only after the menu stack admits the input-owning
-		// sentinel. In forwarded mode this grant does not transfer OS focus.
+		// Grant only once the engine admits FocusMenu. In forwarded mode this doesn't move OS focus.
 		const bool want = wantsCapture && a_focusMenuInEngine;
 		if (want == m_browserFocusGranted) {
 			return;

@@ -1,7 +1,7 @@
 """Inspect the actual staged artifacts, not version strings or source exports.
 
 Loads a candidate DLL in a disposable subprocess and calls only API acquisition
-and the frozen bridge's version slot. Never calls SFSEPlugin_Load or game APIs.
+and the frozen bridge's version slots. Never calls SFSEPlugin_Load or game APIs.
 The small PEX reader deliberately accepts only a native-only Starfield script.
 Format reference: https://github.com/Orvid/Champollion/blob/main/Pex/FileReader.cpp
 """
@@ -29,6 +29,8 @@ def probe_dll(path):
     actual = ctypes.c_uint32()
     pointer = modern(0x20000, ctypes.byref(actual))
     require(pointer and actual.value == 0x20000, f"modern API 2.0 missing: {actual.value:#x}")
+    # World views are held back until World Screens is published (xmake option world_views).
+    require(not hasattr(dll, "OSFUI_RequestSurfaces"), "release core must not export OSFUI_RequestSurfaces")
     legacy = dll.OSFUI_RequestBridge
     legacy.argtypes = [ctypes.c_uint32]
     legacy.restype = ctypes.c_void_p
@@ -40,7 +42,33 @@ def probe_dll(path):
     vtable = ctypes.cast(bridge, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
     version = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(vtable[0])(bridge)
     require(version == 0x10008, f"legacy vtable reports {version:#x}")
-    print(json.dumps({"modern_api": "2.0", "legacy_bridge": "1.0-1.8", "legacy_vtable": "1.8"}))
+    parts = [ctypes.c_uint32() for _ in range(3)]
+    signature = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, *([ctypes.POINTER(ctypes.c_uint32)] * 3))
+    signature(vtable[1])(bridge, *(ctypes.byref(part) for part in parts))
+    release = tuple(part.value for part in parts)
+    # Independently compare the actual virtual call with the DLL's PE resource.
+    version_api = ctypes.WinDLL('version')
+    version_api.GetFileVersionInfoSizeW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p]
+    version_api.GetFileVersionInfoW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    version_api.VerQueryValueW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32)]
+    size = version_api.GetFileVersionInfoSizeW(str(path.resolve()), None)
+    require(size > 0, 'DLL version resource missing')
+    data = ctypes.create_string_buffer(size)
+    require(version_api.GetFileVersionInfoW(str(path.resolve()), 0, size, data), 'Cannot read DLL version resource')
+    info, length = ctypes.c_void_p(), ctypes.c_uint32()
+    require(version_api.VerQueryValueW(data, '\\', ctypes.byref(info), ctypes.byref(length)) and length.value >= 52,
+            'DLL fixed version resource missing')
+    fixed = ctypes.cast(info, ctypes.POINTER(ctypes.c_uint32))
+    require(fixed[0] == 0xFEEF04BD, 'Invalid DLL fixed version signature')
+    resource_release = (fixed[2] >> 16, fixed[2] & 0xFFFF, fixed[3] >> 16)
+    require(release == resource_release, f'legacy release query {release} differs from DLL version {resource_release}')
+    require(version_api.VerQueryValueW(data, r'\StringFileInfo\040904b0\FileDescription',
+                                      ctypes.byref(info), ctypes.byref(length)), 'DLL edition identity missing')
+    description = ctypes.wstring_at(info.value)
+    edition = re.fullmatch(r'Web Interface Framework for Starfield \((webview2|cef)\)', description)
+    require(edition, f'Invalid DLL edition identity: {description}')
+    print(json.dumps({"modern_api": "2.0", "legacy_bridge": "1.0-1.8", "legacy_vtable": "1.8",
+                      "release": '.'.join(map(str, release)), "backend": edition.group(1)}))
 
 
 class NativePex:
@@ -140,6 +168,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('data', type=Path, nargs='?')
     parser.add_argument('--probe-dll', type=Path)
+    parser.add_argument('--expected-backend', choices=['webview2', 'cef'])
     args = parser.parse_args()
     if args.probe_dll:
         probe_dll(args.probe_dll)
@@ -148,10 +177,15 @@ def main():
     dll = args.data / 'SFSE/Plugins/OSFUI.dll'
     child = subprocess.run([sys.executable, __file__, '--probe-dll', str(dll)], capture_output=True, text=True, timeout=20)
     require(child.returncode == 0, f'DLL acquisition probe failed ({child.returncode}): {child.stdout} {child.stderr}')
+    backend = json.loads(child.stdout)['backend']
+    if args.expected_backend:
+        require(backend == args.expected_backend, f'DLL selects {backend}, expected {args.expected_backend}')
     print(child.stdout.strip())
     count = check_pex(args.data / 'Scripts/OSFUI.pex', args.data / 'Scripts/Source/OSFUI.psc')
     print(f'{count} compiled Global Native signatures verified, including modern and legacy contracts')
-    for path in [dll, args.data / 'Scripts/OSFUI.pex', args.data / 'SFSE/Plugins/OSF/UI/bin/osfui_webview2_host.exe']:
+    ui = args.data / 'SFSE/Plugins/OSF/UI'
+    host = ui / ('bin/cef/osfui_cef_host.dll' if backend == 'cef' else 'bin/osfui_webview2_host.exe')
+    for path in [dll, args.data / 'Scripts/OSFUI.pex', host]:
         print(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(args.data)}')
 
 

@@ -4,12 +4,17 @@
 #define NOMINMAX
 #include <Windows.h>
 
+#include <array>
+#include <initializer_list>
 #include <limits>
 
-namespace osfui::wv2
+namespace osfui::webview2
 {
 	namespace
 	{
+		const unsigned char kBridgeCore[] = {
+#include "bridge-core.js.h"
+		};
 		const unsigned char kBridgeShim[] = {
 #include "bridge-shim.js.h"
 		};
@@ -19,8 +24,14 @@ namespace osfui::wv2
 		const unsigned char kNetworkGuard[] = {
 #include "network-guard.js.h"
 		};
+		const unsigned char kMouseInput[] = {
+#include "mouse-input.js.h"
+		};
 		const unsigned char kFormControls[] = {
 #include "form-controls.js.h"
+		};
+		const unsigned char kPerformanceOverlay[] = {
+#include "performance-overlay.js.h"
 		};
 
 		template <std::size_t N>
@@ -37,20 +48,37 @@ namespace osfui::wv2
 			}
 			return result;
 		}
+
+		[[nodiscard]] std::wstring Concat(std::initializer_list<std::wstring> a_parts)
+		{
+			std::wstring result;
+			for (const auto& part : a_parts) {
+				if (part.empty()) return {};
+				result += part;
+			}
+			return result;
+		}
 	}
 
-	const std::wstring& GetEmbeddedScript(const EmbeddedScript a_script)
+	const std::wstring& GetFormControlsScript()
 	{
 		static const auto controls = LoadScript(kFormControls);
-		static const auto bridge = controls + LoadScript(kBridgeShim);
-		static const auto legacyBridge = bridge + LoadScript(kLegacyTransport);
-		static const auto network = LoadScript(kNetworkGuard);
-		switch (a_script) {
-		case EmbeddedScript::BridgeShim:   return bridge;
-		case EmbeddedScript::LegacyBridgeShim: return legacyBridge;
-		case EmbeddedScript::NetworkGuard: return network;
-		case EmbeddedScript::FormControls: return controls;
-		}
-		return bridge;
+		return controls;
+	}
+
+	const std::wstring& GetDocumentScript(const bool a_legacy, const bool a_devMode)
+	{
+		static const auto frameScripts = Concat({ LoadScript(kNetworkGuard), LoadScript(kMouseInput) });
+		// The shared bridge core is a function expression; bridge-shim.js supplies its call arguments.
+		static const auto bridge = Concat({ GetFormControlsScript(), LoadScript(kBridgeCore), LoadScript(kBridgeShim) });
+		static const auto legacy = LoadScript(kLegacyTransport);
+		static const auto performance = LoadScript(kPerformanceOverlay);
+		static const std::array<std::wstring, 4> scripts{
+			Concat({ frameScripts, bridge }),
+			Concat({ frameScripts, bridge, legacy }),
+			Concat({ frameScripts, bridge, performance }),
+			Concat({ frameScripts, bridge, legacy, performance }),
+		};
+		return scripts[(a_legacy ? 1 : 0) + (a_devMode ? 2 : 0)];
 	}
 }

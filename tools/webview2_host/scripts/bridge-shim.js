@@ -1,31 +1,6 @@
-(() => {
-						const bridge = window.osfui = window.osfui || {};
-						const pending = [];
-						let onMessage = typeof bridge.onMessage === 'function' ?
-							bridge.onMessage : null;
-						Object.defineProperty(bridge, 'onMessage', {
-							configurable: true,
-							get: () => onMessage,
-							set: (fn) => {
-								onMessage = fn;
-								if (typeof fn === 'function')
-									pending.splice(0).forEach((json) => fn(json));
-							}
-						});
-						bridge.postMessage = (json) => chrome.webview.postMessage(String(json));
-						if (!window.chrome || !chrome.webview) return;
-						chrome.webview.addEventListener('message', (event) => {
-							const json = typeof event.data === 'string' ?
-								event.data : JSON.stringify(event.data);
-							try {
-								const m = JSON.parse(json);
-								const visibility = m && m.kind === 'event' && m.name === 'ui.visibility';
-								if (visibility && m.payload && m.payload.visible === false) {
-									const el = document.activeElement;
-									if (el && el !== document.body && typeof el.blur === 'function') el.blur();
-								}
-							} catch (_) {}
-							if (typeof onMessage === 'function') onMessage(json);
-							else pending.push(json);
-						});
-					})();
+// WebView2 transport: the call arguments for tools/browser_shared/bridge-core.js.
+(json => chrome.webview.postMessage(json), receive => {
+  if (!window.chrome || !chrome.webview) return;
+  chrome.webview.addEventListener('message', event =>
+    receive(typeof event.data === 'string' ? event.data : JSON.stringify(event.data)));
+});

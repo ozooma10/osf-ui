@@ -9,6 +9,7 @@
 #include <fstream>
 #include <span>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace OSFUI::ViewCache
@@ -17,7 +18,7 @@ namespace OSFUI::ViewCache
 	{
 		constexpr std::uint64_t kFnvOffset = 1469598103934665603ull;
 		constexpr std::uint64_t kFnvPrime = 1099511628211ull;
-		// 2: generations are identified by file metadata instead of file content.
+		// Bump to invalidate existing caches.
 		constexpr std::uint64_t kCacheFormat = 2;
 
 		struct FileStamp
@@ -52,6 +53,14 @@ namespace OSFUI::ViewCache
 		{
 			a_error = Utf8Path(a_path.filename()) + ": " + a_ec.message();
 			return false;
+		}
+
+		// Drops a directory's marker first so a partially deleted entry is never reused as complete.
+		void RemoveEntry(const std::filesystem::path& a_path, std::error_code& a_ec)
+		{
+			a_ec.clear();
+			if (std::filesystem::is_directory(a_path, a_ec)) std::filesystem::remove(a_path / kCompleteMarker, a_ec);
+			if (!a_ec) std::filesystem::remove_all(a_path, a_ec);
 		}
 
 		bool SnapshotTree(const std::filesystem::path& a_source,
@@ -140,7 +149,7 @@ namespace OSFUI::ViewCache
 			return out.good();
 		}
 
-		// Keep the old entry until the new snapshot is complete, and restore it if publication fails.
+		// The old entry survives until the new one is published, and is restored on failure.
 		bool ReplaceEntry(const std::filesystem::path& a_staging, const std::filesystem::path& a_destination,
 			std::string& a_error)
 		{
@@ -179,7 +188,7 @@ namespace OSFUI::ViewCache
 			return out.empty() ? "unknown" : out;
 		}
 
-		// Streamed (the copy path already proven under USVFS) so a size change since the snapshot is caught.
+		// Streaming catches size changes since the snapshot, including through USVFS.
 		bool CopyCachedFile(const FileStamp& a_file, const std::filesystem::path& a_destination, std::string& a_error)
 		{
 			std::ifstream source(a_file.source, std::ios::binary);
@@ -234,8 +243,7 @@ namespace OSFUI::ViewCache
 					return Fail(a_error, a_destination / relative, ec);
 				}
 			}
-			// Every parent was created above. Keep small trees serial; bound large-tree
-			// copying so per-file opens/closes can overlap without flooding disk/USVFS.
+			// Limit copy workers to avoid flooding USVFS.
 			constexpr std::size_t kParallelCopyThreshold = 32;
 			const std::size_t workerCount = a_snapshot.files.size() >= kParallelCopyThreshold ? 4 : 1;
 			std::atomic_size_t next{ 0 };
@@ -346,7 +354,7 @@ namespace OSFUI::ViewCache
 			return std::nullopt;
 		}
 		prepared.copyMs = elapsedMs(copyStarted);
-		// A file added, removed or rewritten during the copy changes the metadata; never publish a mixed tree under the old name.
+		// Never publish a tree that changed mid-copy under the old name.
 		const auto verifyStarted = Clock::now();
 		const auto after = FingerprintTree(a_source, a_salt, a_error);
 		prepared.verifyMs = elapsedMs(verifyStarted);
@@ -449,8 +457,14 @@ namespace OSFUI::ViewCache
 			}
 			prepared.entries.push_back({ Utf8Path(name), file });
 		}
-		// Removing a mod must also remove its browser-visible files. Only this owned cache root is pruned.
+		// Every prepared entry was just verified or published at this exact path.
+		// Avoid opening both filesystem objects for every preceding mod during
+		// cleanup. Keep the identity fallback for case-only renames and aliases.
+		std::unordered_set<std::filesystem::path> preparedPaths;
+		preparedPaths.reserve(prepared.entries.size());
+		for (const auto& mod : prepared.entries) preparedPaths.insert(mod.cache.generation);
 		for (std::filesystem::directory_iterator it(prepared.root, ec), end; !ec && it != end; it.increment(ec)) {
+			if (preparedPaths.contains(it->path())) continue;
 			bool keep = false;
 			for (const auto& mod : prepared.entries) {
 				// File identity also handles case-only mod renames on Windows.
@@ -459,12 +473,27 @@ namespace OSFUI::ViewCache
 				if (keep) break;
 			}
 			if (keep) continue;
-			std::filesystem::remove_all(it->path(), ec);
-			if (ec) break;
-			++prepared.removed;
+			// A stale entry held open (e.g. by an editor or scanner) must not block this session's views.
+			std::error_code removeEc;
+			RemoveEntry(it->path(), removeEc);
+			if (removeEc) ++prepared.failed;
+			else ++prepared.removed;
 		}
 		if (ec) { Fail(a_error, prepared.root, ec); return std::nullopt; }
 		return prepared;
+	}
+
+	void RemoveTree(const std::filesystem::path& a_root, std::error_code& a_ec)
+	{
+		a_ec.clear();
+		if (!std::filesystem::exists(a_root, a_ec) || a_ec) return;
+		// Finish invalidation before deleting assets; any locked marker leaves all assets intact.
+		for (std::filesystem::recursive_directory_iterator it(a_root, a_ec), end;
+			 !a_ec && it != end; it.increment(a_ec)) {
+			if (it->path().filename() == kCompleteMarker) std::filesystem::remove(it->path(), a_ec);
+			if (a_ec) return;
+		}
+		if (!a_ec) std::filesystem::remove_all(a_root, a_ec);
 	}
 
 	ScavengeResult Scavenge(const std::filesystem::path& a_cacheRoot, const std::filesystem::path& a_keep)
@@ -483,8 +512,9 @@ namespace OSFUI::ViewCache
 			if (!a_keep.empty() && it->path().lexically_normal() == a_keep.lexically_normal()) {
 				continue;
 			}
+			// Drop the marker first so a partially deleted generation is never reused as complete.
 			std::error_code removeEc;
-			std::filesystem::remove_all(it->path(), removeEc);
+			RemoveEntry(it->path(), removeEc);
 			if (removeEc) {
 				++result.failed;
 			} else {

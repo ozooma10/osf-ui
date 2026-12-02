@@ -12,8 +12,8 @@
 
 namespace OSFUI
 {
-	// All access is serialized by SharedFrameConsumer. Pending/current own a selection reference; recorded reads own references until GPU completion.
-	// A retired frame is one held only by reads. Its final release creates one host acknowledgement. Neither metadata snapshots nor submission release it.
+	// SharedFrameConsumer locks all access. Keep pending/current frames and frames still used by the GPU.
+	// Acknowledge a frame only after its last GPU read and selection reference are gone.
 	class SharedFrameState
 	{
 	public:
@@ -45,6 +45,7 @@ namespace OSFUI
 		{
 			if (m_epoch != a_epoch || !a_acceptFrames) {
 				m_pending.reset();
+				m_afterPrepared.reset();
 				m_latest.reset();
 				if (m_preparation != Preparation::Rendering) m_current.reset();
 			}
@@ -57,16 +58,17 @@ namespace OSFUI
 		{
 			m_preparation = Preparation::Rendering;
 			m_pending.reset();
+			m_afterPrepared.reset();
 			m_latest.reset();
 		}
 		void EndPreparation(bool a_commit)
 		{
 			if (!a_commit) {
 				m_pending.reset();
+				m_afterPrepared.reset();
 				m_latest.reset();
 			}
-			// Record still checks the active ring and producer fence before adopting
-			// this frame. Keep it pinned until that first draw, even after handoff.
+			// Hold the frame until Record checks the ring and producer fence on the first draw.
 			m_preparation = a_commit ? Preparation::Committed : Preparation::None;
 		}
 		bool PreparationReady(std::uint64_t a_generation, std::uint64_t a_produced, std::uint32_t a_width, std::uint32_t a_height) const
@@ -84,31 +86,38 @@ namespace OSFUI
 			}
 		}
 
-		PublishResult Publish(std::uint32_t a_slot, std::uint64_t a_serial, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_epoch)
+		PublishResult Publish(std::uint32_t a_slot, std::uint64_t a_serial, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_epoch, bool a_complete = true)
 		{
 			if (!m_generation || a_slot >= m_generation->slotCount || !a_serial) return PublishResult::Invalid;
 			if (a_serial <= m_generation->lastSerial) return PublishResult::Discarded;
 			const auto held = [&](const auto& a_frame) {
 				return a_frame && a_frame->generation == m_generation && a_frame->view.sharedSlot == a_slot;
 			};
-			if (held(m_pending) || held(m_current) || std::ranges::any_of(m_reads, [&](const Read& a_read) { return held(a_read.frame); })) {
+			if (held(m_pending) || held(m_afterPrepared) || held(m_current) || std::ranges::any_of(m_reads, [&](const Read& a_read) { return held(a_read.frame); })) {
 				return PublishResult::Invalid;
 			}
 			m_generation->lastSerial = a_serial;
 			if (!m_acceptFrames || a_epoch != m_epoch || a_width != m_generation->width || a_height != m_generation->height ||
-				(m_preparation != Preparation::None && m_pending)) {
+				(!a_complete && m_preparation != Preparation::None)) {
 				m_generation->released[a_slot] = a_serial;
 				return PublishResult::Discarded;
 			}
 			const FrameBufferView view{ a_width, a_height, m_generation->id, a_serial, a_slot };
+			if (m_preparation != Preparation::None && m_pending) {
+				// Pin the prepared frame for the launch handshake, but retain the
+				// newest following capture. A static page may never repaint after
+				// Settings closes; discarding it can leave the initial blank forever.
+				m_afterPrepared = std::make_shared<Frame>(view, m_generation);
+				return PublishResult::Accepted;
+			}
 			m_pending = std::make_shared<Frame>(view, m_generation);
-			m_latest = view;
+			if (a_complete) m_latest = view;
 			return PublishResult::Accepted;
 		}
 
 		std::optional<FrameBufferView> Latest() const { return m_latest; }
 
-		// Reserve a read before the caller writes any GPU commands. Failure leaves selection unchanged. A list can read several frames; each is retained.
+		// Reserve every frame read before recording GPU commands; failure keeps the current selection.
 		std::optional<FrameBufferView> Record(std::uintptr_t a_list, std::uint64_t a_activeGeneration, std::uint64_t a_produced)
 		{
 			if (!m_visible || !a_list) return std::nullopt;
@@ -123,6 +132,8 @@ namespace OSFUI
 			if (promote) {
 				m_current = std::exchange(m_pending, {});
 				m_preparation = Preparation::None;
+				m_pending = std::exchange(m_afterPrepared, {});
+				if (m_pending) m_latest = m_pending->view;
 			}
 			return m_current->view;
 		}
@@ -138,7 +149,13 @@ namespace OSFUI
 			return std::ranges::any_of(m_reads, [](const Read& a_read) { return a_read.list != 0; });
 		}
 
-		// queue == 0 means the completion signal failed: retain those reads until teardown, never turn an unknown GPU completion into a host release.
+		// A failed Close prevents this command list from reaching the queue.
+		void DiscardRecorded(std::uintptr_t a_list)
+		{
+			std::erase_if(m_reads, [&](const Read& read) { return read.list && read.list == a_list; });
+		}
+
+		// queue == 0 means the completion signal failed. Keep those reads until teardown.
 		void Submitted(std::span<const std::uintptr_t> a_lists, std::uintptr_t a_queue, std::uint64_t a_value)
 		{
 			for (auto& read : m_reads) {
@@ -191,11 +208,12 @@ namespace OSFUI
 		void Invalidate()
 		{
 			m_pending.reset();
+			m_afterPrepared.reset();
 			m_current.reset();
 			m_latest.reset();
 		}
 		std::shared_ptr<Generation> m_generation;
-		std::shared_ptr<Frame> m_pending, m_current;
+		std::shared_ptr<Frame> m_pending, m_current, m_afterPrepared;
 		std::vector<Read> m_reads;
 		std::optional<FrameBufferView> m_latest;
 		std::uint64_t m_epoch{ 0 };

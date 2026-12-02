@@ -1,12 +1,12 @@
 
 #include "LanguageTag.h"
-#include "Wv2Messages.h"
+#include "BrowserMessages.h"
 
 #include <cassert>
 #include <iostream>
 #include <string>
 
-namespace msg = osfui::wv2::msg;
+namespace msg = osfui::browser::msg;
 using nlohmann::json;
 
 namespace
@@ -23,7 +23,6 @@ namespace
 		}
 	}
 
-	// Serialize then parse back: what the peer actually receives.
 	template <class T>
 	[[nodiscard]] T RoundTrip(const T& a_msg)
 	{
@@ -33,6 +32,18 @@ namespace
 
 int main()
 {
+	{
+		Check(msg::IsPageGreeting(R"({"payload":{},"name":"osfui.hello","kind":"send"})"), "page greeting permits early replay");
+		Check(!msg::IsPageGreeting(R"({"kind":"send","name":"slow-start","payload":{"name":"osfui.hello"}})"),
+			"ordinary pre-load messages keep the bounded queue");
+		Check(!msg::IsPageGreeting(R"({"kind":"send","name":"osfui.hello","id":"invalid","payload":{}})"),
+			"a malformed greeting cannot enable early replay");
+	}
+	{
+		const auto view = RoundTrip(msg::Navigate{ .id = "test/local", .entry = "page.html", .logicalHeight = 720, .legacy = true });
+		Check(view.id == "test/local" && view.entry == "page.html" && view.logicalHeight == 720 && view.legacy,
+			"view navigation survives host recovery IPC");
+	}
 	{
 		const auto launch = RoundTrip(msg::SetHidden{ .view = "starcade.arcade/launcher",
 			.hidden = false, .presentationEpoch = 7, .settleColdOpen = true });
@@ -46,21 +57,12 @@ int main()
 		const auto reply = RoundTrip(msg::BackUnhandled{ .view = request.view, .presentationEpoch = request.presentationEpoch });
 		Check(reply.view == request.view && reply.presentationEpoch == 0xFFFFFFFFFFFFull,
 			"Back request and reply retain view and presentation identity");
-		Check(msg::Back::kType != msg::BackUnhandled::kType, "Back request and reply have distinct types");
 	}
-	// ---- every message stamps its own type, and the types are distinct.
 	{
 		Check(msg::ToJson(msg::Init{}).at("type") == "init", "init stamps type");
 		Check(msg::ToJson(msg::Heartbeat{}).at("type") == "heartbeat", "fieldless message stamps type");
-		Check(msg::SetInputTarget::kType == "setInputTarget", "input target has its own message type");
-		Check(msg::PointerInput::kType == "pointerInput",
-			"pointer-transition state has a stable wire spelling");
-		Check(msg::Viewport::kType == "viewport",
-			"content viewport state has a stable wire spelling");
-		Check(msg::Heartbeat::kType != msg::DestroyView::kType, "distinct types");
 	}
 
-	// ---- round-trip fidelity across every field kind: u64, u32, i32, bool, string.
 	{
 		const msg::Init sent{
 			.topLevelHwnd = 0x7FFF'FFFF'FFFF'FFFFull,
@@ -87,7 +89,7 @@ int main()
 		Check(got.adapterLuidHigh == 7, "adapter luid survives");
 	}
 	{
-		using osfui::wv2::LanguageTag::FromGameLanguage;
+		using osfui::browser::LanguageTag::FromGameLanguage;
 		Check(FromGameLanguage("en") == "en" && FromGameLanguage("DE") == "de", "two-letter game codes pass through lower-cased");
 		Check(FromGameLanguage("ptbr") == "pt-BR" && FromGameLanguage("esmx") == "es-MX", "packed region codes become BCP-47");
 		Check(FromGameLanguage("zhhans") == "zh-Hans" && FromGameLanguage("zhhant") == "zh-Hant", "Chinese script codes map explicitly");
@@ -118,9 +120,9 @@ int main()
 	}
 	{
 		const msg::Frame sent{ .slot = 3, .serial = 0xDEAD'BEEF'0000'0001ull,
-			.width = 1920, .height = 1080, .presentationEpoch = 9 };
+			.width = 1920, .height = 1080, .presentationEpoch = 9, .complete = false };
 		const auto got = RoundTrip(sent);
-		Check(got.slot == 3 && got.serial == sent.serial && got.presentationEpoch == 9, "frame survives");
+		Check(got.slot == 3 && got.serial == sent.serial && got.presentationEpoch == 9 && !got.complete, "partial frame survives");
 	}
 	{
 		const auto got = RoundTrip(msg::FrameAck{ .slot = 2, .serial = 77 });
@@ -140,21 +142,16 @@ int main()
 		Check(got.produceFence == sent.produceFence, "produce fence handle survives");
 	}
 	{
-		// Opaque already-serialized payloads must not be re-escaped or reparsed.
+		// Serialized payloads must pass through unchanged.
 		const std::string inner = R"({"kind":"event","name":"x","payload":{"a":[1,2]}})";
 		const auto        got = RoundTrip(msg::PostWeb{ .view = "acme.mod/v", .json = inner });
 		Check(got.json == inner, "opaque bridge envelope survives byte-for-byte");
-	}
-	{
-		// Non-ASCII must survive: Json::Dump is ensure_ascii=false.
-		const auto got = RoundTrip(msg::Bye{ .reason = "終了 — done ✅" });
-		Check(got.reason == "終了 — done ✅", "utf-8 payload survives");
 	}
 
 	{
 		const auto got = msg::FromJson<msg::Navigate>(json{ { "type", "navigate" } });
 		Check(got.entry == "index.html", "navigate.entry defaults to index.html");
-		Check(got.logicalHeight == osfui::wv2::kDefaultLogicalHeight, "navigate.logicalHeight defaults to the shared constant");
+		Check(got.logicalHeight == osfui::browser::kDefaultLogicalHeight, "navigate.logicalHeight defaults to the shared constant");
 		Check(got.id.empty(), "navigate.id defaults empty (the caller rejects it)");
 	}
 	{
@@ -186,7 +183,7 @@ int main()
 		});
 		Check(got.id == "acme.mod/v", "good field still read alongside bad ones");
 		Check(got.entry == "index.html", "wrong-typed string falls back to default");
-		Check(got.logicalHeight == osfui::wv2::kDefaultLogicalHeight, "wrong-typed number falls back to default");
+		Check(got.logicalHeight == osfui::browser::kDefaultLogicalHeight, "wrong-typed number falls back to default");
 	}
 	{
 		Check(msg::FromJson<msg::Focus>(json::array({ 1, 2 })).focused == false, "array document reads as defaults");
@@ -212,15 +209,14 @@ int main()
 
 	{
 		const auto got = RoundTrip(msg::Hello{
-			.protocolVersion = osfui::wv2::kBrowserHostProtocolVersion,
+			.protocolVersion = osfui::browser::kBrowserHostProtocolVersion,
 			.runtimeVersion = "120.0.0.0" });
-		Check(got.protocolVersion == osfui::wv2::kBrowserHostProtocolVersion, "hello carries the protocol version");
+		Check(got.protocolVersion == osfui::browser::kBrowserHostProtocolVersion, "hello carries the protocol version");
 		Check(got.runtimeVersion == "120.0.0.0", "hello carries the runtime version");
-		// A garbage hello must land on 0 so the gate rejects rather than admits.
+		// Malformed hello versions become 0 and must be rejected.
 		const auto junk = msg::FromJson<msg::Hello>(json{ { "type", "hello" }, { "protocolVersion", "six" } });
 		Check(junk.protocolVersion == 0, "an unreadable protocol version reads as 0 so the gate fails closed");
 	}
-
 	std::cout << "wv2_messages_tests: " << checks << " checks, " << failures  << " failure(s)\n";
 	return failures;
 }

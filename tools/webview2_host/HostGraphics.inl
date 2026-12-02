@@ -36,20 +36,30 @@
 					static_cast<UINT>(std::size(levels)), D3D11_SDK_VERSION,
 					&device, &actual, &context);
 				if (FAILED(hr)) {
-					log.Error(std::format("D3D11CreateDevice failed (0x{:08X})", static_cast<unsigned>(hr)));
+					FailHost("graphics-init", hr, "D3D11CreateDevice failed");
 					return false;
 				}
-				if (FAILED(device.As(&device5)) || FAILED(context.As(&context4))) {
-					log.Error("ID3D11Device5/DeviceContext4 unavailable (need Win10 1703+) — no shared-fence transport");
+				if (const auto query = device.As(&device5); FAILED(query)) {
+					FailHost("graphics-init", query, "ID3D11Device5 unavailable for shared-fence transport");
+					return false;
+				}
+				if (const auto query = context.As(&context4); FAILED(query)) {
+					FailHost("graphics-init", query, "ID3D11DeviceContext4 unavailable for shared-fence transport");
 					return false;
 				}
 				ComPtr<IDXGIDevice> dxgi;
-				if (FAILED(device.As(&dxgi))) return false;
+				if (const auto query = device.As(&dxgi); FAILED(query)) {
+					FailHost("graphics-init", query, "IDXGIDevice unavailable for capture");
+					return false;
+				}
 				ComPtr<IDXGIAdapter> actualAdapter;
 				DXGI_ADAPTER_DESC actualDesc{};
-				if (FAILED(dxgi->GetAdapter(&actualAdapter)) ||
-					FAILED(actualAdapter->GetDesc(&actualDesc))) {
-					log.Error("could not identify the D3D11 capture adapter");
+				if (const auto query = dxgi->GetAdapter(&actualAdapter); FAILED(query)) {
+					FailHost("graphics-init", query, "could not get the D3D11 capture adapter");
+					return false;
+				}
+				if (const auto query = actualAdapter->GetDesc(&actualDesc); FAILED(query)) {
+					FailHost("graphics-init", query, "could not identify the D3D11 capture adapter");
 					return false;
 				}
 				graphicsAdapterLuid = actualDesc.AdapterLuid;
@@ -61,12 +71,15 @@
 				winrt::com_ptr<::IInspectable> inspectable;
 				hr = ::CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(), inspectable.put());
 				if (FAILED(hr)) {
-					log.Error(std::format("CreateDirect3D11DeviceFromDXGIDevice failed (0x{:08X})",
-						static_cast<unsigned>(hr)));
+					FailHost("graphics-init", hr, "CreateDirect3D11DeviceFromDXGIDevice failed");
 					return false;
 				}
 				captureDevice = inspectable.as<
 					winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice>();
+				ring.Attach(device5, context4, gameProcess, graphicsAdapterLuid,
+					[this](const json& a_msg, std::unique_ptr<PipeWriter::HandleBatch> a_handles) {
+						return Send(a_msg, std::move(a_handles));
+					});
 				return true;
 			}
 
@@ -109,141 +122,15 @@
 				return true;
 			}
 
-			void ReleaseRing()
-			{
-				for (auto& slot : ring) {
-					if (slot.localHandle) {
-						::CloseHandle(slot.localHandle);
-						slot.localHandle = nullptr;
-					}
-					slot.texture.Reset();
-					slot.lastSerial = 0;
-				}
-				ringWidth = ringHeight = 0;
-				ringWrite = 0;
-			}
-
-			bool EnsureProduceFence()
-			{
-				if (!produceFence) {
-					const auto hr = device5->CreateFence(0, D3D11_FENCE_FLAG_SHARED,
-						IID_PPV_ARGS(&produceFence));
-					if (FAILED(hr)) {
-						log.Error(std::format("CreateFence(produce) failed (0x{:08X})",
-							static_cast<unsigned>(hr)));
-						return false;
-					}
-				}
-				return true;
-			}
-
-			[[nodiscard]] HANDLE DuplicateToGame(HANDLE a_local)
-			{
-				HANDLE remote = nullptr;
-				if (!::DuplicateHandle(::GetCurrentProcess(), a_local, gameProcess,
-						&remote, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-					log.Error(std::format("DuplicateHandle into game failed ({})", ::GetLastError()));
-					return nullptr;
-				}
-				return remote;
-			}
-
 			// Host STA. Returns false when the ring could not be built.
 			bool EnsureRing(std::uint32_t a_width, std::uint32_t a_height)
 			{
-				if (ring[0].texture && ringWidth == a_width && ringHeight == a_height) {
-					return true;
-				}
-				ReleaseRing();
-				if (!EnsureProduceFence()) return false;
-
-				D3D11_TEXTURE2D_DESC desc{};
-				desc.Width = a_width;
-				desc.Height = a_height;
-				desc.MipLevels = 1;
-				desc.ArraySize = 1;
-				desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-				desc.SampleDesc.Count = 1;
-				desc.Usage = D3D11_USAGE_DEFAULT;
-				desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-				desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-				// No keyed-mutex fallback: the game reads slots without AcquireSync, so a keyed-mutex ring would be read unsynchronized. Fail cleanly instead.
-				if (const auto hr = device->CreateTexture2D(&desc, nullptr, &ring[0].texture); FAILED(hr)) {
-					log.Error(std::format("shared texture creation failed (0x{:08X})", static_cast<unsigned>(hr)));
+				const bool rebuild = ring.Width() != a_width || ring.Height() != a_height;
+				if (const auto error = ring.Ensure(a_width, a_height)) {
+					if (!error->sendFailed) FailHost("capture-ring", error->code, error->operation);
 					return false;
 				}
-				for (std::uint32_t i = 1; i < kRingSlots; ++i) {
-					if (FAILED(device->CreateTexture2D(&desc, nullptr, &ring[i].texture))) {
-						log.Error("shared texture ring creation failed");
-						ReleaseRing();
-						return false;
-					}
-				}
-				for (auto& slot : ring) {
-					ComPtr<IDXGIResource1> resource;
-					if (FAILED(slot.texture.As(&resource)) || FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &slot.localHandle))) {
-						log.Error("CreateSharedHandle failed");
-						ReleaseRing();
-						return false;
-					}
-				}
-				ringWidth = a_width;
-				ringHeight = a_height;
-				ringWrite = 0;
-
-				// Duplicate everything into the game and announce the new ring.
-				std::vector<std::uint64_t> slots;
-				slots.reserve(kRingSlots);
-				std::vector<HANDLE> remoteHandles;
-				remoteHandles.reserve(kRingSlots + 1);
-				const auto closeUnannouncedHandles = [&] {
-					for (const auto remote : remoteHandles) {
-						HANDLE local = nullptr;
-						if (::DuplicateHandle(gameProcess, remote, ::GetCurrentProcess(), &local,
-							0, FALSE, DUPLICATE_CLOSE_SOURCE)) {
-							::CloseHandle(local);
-						}
-					}
-				};
-				for (auto& slot : ring) {
-					const auto remote = DuplicateToGame(slot.localHandle);
-					if (!remote) {
-						closeUnannouncedHandles();
-						ReleaseRing();
-						return false;
-					}
-					remoteHandles.push_back(remote);
-					slots.push_back(reinterpret_cast<std::uint64_t>(remote));
-				}
-				HANDLE produceLocal = nullptr;
-				if (FAILED(produceFence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr,
-						&produceLocal))) {
-					log.Error("produce fence CreateSharedHandle failed");
-					closeUnannouncedHandles();
-					ReleaseRing();
-					return false;
-				}
-				const auto produceRemote = DuplicateToGame(produceLocal);
-				::CloseHandle(produceLocal);
-				if (!produceRemote) {
-					closeUnannouncedHandles();
-					ReleaseRing();
-					return false;
-				}
-				remoteHandles.push_back(produceRemote);
-				if (!Send(msg::ToJson(msg::Textures{
-					.width = a_width,
-					.height = a_height,
-					.slots = std::move(slots),
-					.produceFence = reinterpret_cast<std::uint64_t>(produceRemote),
-					.adapterLuidLow = graphicsAdapterLuid.LowPart,
-					.adapterLuidHigh = static_cast<std::uint32_t>(graphicsAdapterLuid.HighPart),
-				}))) {
-					closeUnannouncedHandles();
-					ReleaseRing();
-					return false;
-				}
-				log.InfoFwd(std::format("shared texture ring ready {}x{} ({} slots)", a_width, a_height, kRingSlots));
+				if (rebuild) log.InfoFwd(std::format("shared texture ring ready {}x{} ({} slots)", a_width, a_height, kRingSlots));
 				return true;
 			}
 
@@ -254,15 +141,17 @@
 				pendingCaptureEpoch = 0; // a newer capture supersedes any queued pixels
 				if (TryPublishFrame(a_source, a_width, a_height, a_presentationEpoch)) return;
 				if (captureClosing) return;
-				// WGC's pool will recycle a_source. Keep one private copy so the final
-				// frame can be retried after cold-open settling or a slot acknowledgement.
+				// WGC reuses a_source; copy it so the final frame can be retried when a slot is free.
 				D3D11_TEXTURE2D_DESC desc{};
 				if (pendingCapture) pendingCapture->GetDesc(&desc);
 				if (desc.Width != a_width || desc.Height != a_height) pendingCapture.Reset();
 				if (!pendingCapture) {
 					a_source->GetDesc(&desc);
 					desc.MiscFlags = 0;
-					if (FAILED(device->CreateTexture2D(&desc, nullptr, &pendingCapture))) return;
+					if (const auto hr = device->CreateTexture2D(&desc, nullptr, &pendingCapture); FAILED(hr)) {
+						FailHost("capture-frame", hr, "pending capture texture creation failed");
+						return;
+					}
 				}
 				context->CopyResource(pendingCapture.Get(), a_source);
 				pendingCaptureEpoch = a_presentationEpoch;
@@ -271,7 +160,7 @@
 			void RetryPendingCapture()
 			{
 				if (!pendingCapture || !pendingCaptureEpoch) return;
-				if (pendingCaptureEpoch != presentationEpoch || !captureHasVisibleView) {
+				if (pendingCaptureEpoch != presentationEpoch || !captureVisibility.presented) {
 					pendingCaptureEpoch = 0;
 					return;
 				}
@@ -286,7 +175,7 @@
 				}
 			}
 
-			// Acknowledgement means the consumer has stopped using the slot and every GPU read has completed. Current stays reserved.
+			// An ack releases a slot after all GPU reads finish. Keep the current slot reserved.
 			bool TryPublishFrame(ID3D11Texture2D* a_source, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_presentationEpoch)
 			{
 				if (captureClosing) return false;
@@ -295,51 +184,37 @@
 						::GetTickCount64() < captureOpening.settleUntil)) return false;
 				if (!EnsureRing(a_width, a_height)) return false;
 
-				auto writableSlot = kRingSlots;
-				for (std::uint32_t offset = 0; offset < kRingSlots; ++offset) {
-					const auto candidate = (ringWrite + offset) % kRingSlots;
-					if (ring[candidate].lastSerial == 0 ||
-						ackedSerials[candidate] >= ring[candidate].lastSerial) {
-						writableSlot = candidate;
-						break;
-					}
-				}
-				if (writableSlot == kRingSlots) {
+				const auto writableSlot = ring.Acquire();
+				if (!writableSlot) {
 					++consumeLagDrops;
 					if (consumeLagDrops == 1 || consumeLagDrops % 300 == 0) {
 						log.Info(std::format("capture backpressure (all {} slots reserved, {} deferrals); retaining latest capture", kRingSlots, consumeLagDrops));
 					}
 					return false;
 				}
-				auto& slot = ring[writableSlot];
-
-				if (slot.texture.Get() != a_source) {
-					context->CopyResource(slot.texture.Get(), a_source);
+				// A republish of the latest slot can land back in that same slot.
+				if (auto* slot = ring.Texture(*writableSlot); slot != a_source) {
+					context->CopyResource(slot, a_source);
 				}
 
-				const auto serial = ++frameSerial;
-				if (const auto hr = context4->Signal(produceFence.Get(), serial); FAILED(hr)) {
-					FailHost("capture-signal", hr, "could not signal the shared frame fence");
+				if (const auto error = ring.Publish(*writableSlot, a_presentationEpoch, captureVisibility.complete)) {
+					if (!error->sendFailed) FailHost("capture-signal", error->code, error->operation);
 					return false;
 				}
-				slot.lastSerial = serial;
-				lastSlot = writableSlot;
-				ringWrite = (writableSlot + 1) % kRingSlots;
-				context->Flush();
-				if (!Send(msg::ToJson(msg::Frame{ .slot = lastSlot, .serial = serial,
-					.width = a_width, .height = a_height,
-					.presentationEpoch = a_presentationEpoch }))) return false;
-				if (serial == 1) {
+				lastFrameComplete = captureVisibility.complete;
+				if (ring.Serial() == 1) {
 					log.InfoFwd(std::format("first frame published ({}x{})", a_width, a_height));
 				}
 				if (!captureOpening.view.empty()) {
-					if (auto* view = FindView(captureOpening.view)) view->captureWarm = true;
-					captureOpening = {};
+					if (auto* view = FindView(captureOpening.view); view && view->visual && view->visual.IsVisible()) {
+						view->captureWarm = true;
+						captureOpening = {};
+					}
 				}
 				return true;
 			}
 
-			// The game allocates epochs monotonically, but reveals and viewport changes complete out of order here.
+			// Epochs increase in the game, but show and resize operations can finish out of order here.
 			bool AdvancePresentation(std::uint64_t a_epoch)
 			{
 				if (a_epoch <= presentationEpoch) return false;
@@ -360,7 +235,7 @@
 			bool AdvanceChangedPresentation(std::uint64_t a_epoch)
 			{
 				if (a_epoch <= presentationEpoch) return false;
-				// STA serialization prevents races, but queued pixels still belong to the old layout. Discard them before assigning the new epoch, even when capture dimensions are unchanged.
+				// Discard the old layout's pixels even if the new layout has the same dimensions.
 				if (framePool) {
 					try {
 						framePool.Recreate(captureDevice, winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, winrt::Windows::Graphics::SizeInt32{ static_cast<std::int32_t>(width), static_cast<std::int32_t>(height) });
@@ -389,11 +264,11 @@
 
 			void RepublishLatest()
 			{
-				if (!captureOpening.view.empty()) return; // opening requires a fresh capture, never an old ring frame
-				if (!ring[0].texture || ring[lastSlot].lastSerial == 0) return;
-				// Copying from a held slot is read-only. If the source itself is free, publication can reuse its pixels without a self-copy.
-				// A full ring keeps these pixels as the pending capture, retried on the next acknowledgement.
-				PublishFrame(ring[lastSlot].texture.Get(), ringWidth, ringHeight, presentationEpoch);
+				if (!captureVisibility.presented || !lastFrameComplete || !captureOpening.view.empty()) return; // a reveal needs fresh pixels
+				auto* latest = ring.Latest();
+				if (!latest) return;
+				// Reading a held slot is safe; wait for an ack if no output slot is free.
+				PublishFrame(latest, ring.Width(), ring.Height(), presentationEpoch);
 			}
 
 			View* FindView(std::string_view a_id)
@@ -412,10 +287,11 @@
 				return nullptr;
 			}
 
-			View& CreateView(const std::string& a_id)
+			View& CreateView(const std::string& a_id, bool a_legacy)
 			{
 				auto owned = std::make_unique<View>();
 				owned->id = a_id;
+				owned->legacy = a_legacy;
 				owned->generation = nextViewGeneration++;
 				const auto slash = a_id.find('/');
 				owned->modId = ToWide(a_id.substr(0, slash));

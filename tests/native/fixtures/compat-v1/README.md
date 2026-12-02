@@ -20,6 +20,6 @@ path. The appended 1.8 slot matches `sdk/OSFUI_API.h` at commit `bd89c384`.
 `X-2357's Settled Systems Stock Exchange/SFSE/Plugins/OSFUI/settings/x2357.ssse.json`.
 SHA-256: `0510404c0584bc61d71b35c5b59457e018855062dd85e6da6bbab72ad811341b`.
 Its `openExchange` setting defaults to F7. No competing modern schema is supplied.
-Consumer PEX/JavaScript hashes, recovered call shapes and acceptance limits are
-recorded in `docs/ssse-compatibility-validation.md`. The consumer scripts are not
-redistributed; the optional JavaScript integration test reads the installed file.
+The [native compatibility tests](../../compat_v1_tests.cpp) exercise the fixture.
+The [optional Stock Exchange integration test](../../ssse_consumer_web_tests.cjs)
+reads the JavaScript from an installed copy of the mod.

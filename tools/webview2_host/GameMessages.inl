@@ -15,11 +15,10 @@
 				devMode = a_msg.devMode;
 				language = a_msg.language;
 				log.InfoFwd("input mode: forwarded CDP; native focus remains in Starfield");
-				if (userData.empty()) {
+				if (!userData.is_absolute()) {
 					FailHost("init", E_INVALIDARG, "init without userDataDir");
 					return;
 				}
-				// The game sends its adapter in every init; it never starts the host without one.
 				const LUID gameAdapter{ .LowPart = a_msg.adapterLuidLow, .HighPart = static_cast<LONG>(a_msg.adapterLuidHigh) };
 				if (!InitializeGraphics(gameAdapter)) {
 					RequestQuit("graphics-init-failed");
@@ -44,13 +43,24 @@
 					return;
 				}
 				auto* view = FindView(a_msg.id);
-				if (!view) view = &CreateView(a_msg.id);
-				view->logicalHeight = (std::max)(1u, a_msg.logicalHeight);
-				view->legacy = a_msg.legacy;
-				ApplyScale(*view);
+				if (view && view->legacy != a_msg.legacy) {
+					FailHost("navigation-policy", E_ACCESSDENIED, "changed view trust role", a_msg.id);
+					return;
+				}
+				const auto mod = ToWide(OSFUI::Ids::ModOf(a_msg.id));
+				const auto name = ToWide(a_msg.id.substr(a_msg.id.find('/') + 1));
 				std::string entry = a_msg.entry;
 				std::ranges::replace(entry, '\\', '/');
-				view->pendingNavigate = L"https://" + std::wstring(kViewHost) + L"/" + view->modId + L"/" + view->viewName + L"/" + ToWide(entry);
+				const auto uri = L"https://" + std::wstring(kViewHost) + L"/" + mod + L"/" + name + L"/" + ToWide(entry);
+				if (!IsAllowedContentDocument(uri, mod, name)) {
+					Send(msg::ToJson(msg::LoadEvent{ .view = a_msg.id, .failed = true,
+						.description = "Navigation blocked by content policy", .code = E_ACCESSDENIED }));
+					return;
+				}
+				if (!view) view = &CreateView(a_msg.id, a_msg.legacy);
+				view->logicalHeight = (std::max)(1u, a_msg.logicalHeight);
+				ApplyScale(*view);
+				view->pendingNavigate = uri;
 				if (view->webView) DrainQueuedViewWork(*view);
 				else RequestController(*view);
 			}
@@ -128,33 +138,19 @@
 			void HandleFrameAck(const json& a_msg)
 			{
 				const auto ack = msg::FromJson<msg::FrameAck>(a_msg);
-				if (ack.slot >= kRingSlots) {
+				if (!ring.Acknowledge(ack.slot, ack.serial)) {
 					log.Warn(std::format("ignoring frame acknowledgement for invalid slot {}", ack.slot));
 					return;
 				}
-				auto& completed = ackedSerials[ack.slot];
-				completed = (std::max)(completed, ack.serial);
 				RetryPendingCapture();
 			}
 
 			void HandlePostWeb(const json& a_msg)
 			{
 				if (auto* view = ResolveView(a_msg)) {
-					constexpr std::size_t kMaxQueuedPostWeb = 64;
-					constexpr std::size_t kMaxQueuedPostWebBytes = 8u * 1024u * 1024u;
-					auto payload = msg::FromJson<msg::PostWeb>(a_msg).json;
-					if (payload.size() > kMaxQueuedPostWebBytes) return;
-					while (view->queuedPostWeb.size() >= kMaxQueuedPostWeb ||
-						view->queuedPostWebBytes + payload.size() > kMaxQueuedPostWebBytes) {
-						view->queuedPostWebBytes -= view->queuedPostWeb.front().size();
-						view->queuedPostWeb.pop_front();
-						if (!view->queuedPostWebOverflowWarned) {
-							view->queuedPostWebOverflowWarned = true;
-							log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest", view->id, kMaxQueuedPostWeb, kMaxQueuedPostWebBytes));
-						}
-					}
-					view->queuedPostWebBytes += payload.size();
-					view->queuedPostWeb.push_back(std::move(payload));
+					if (view->queuedPostWeb.Push(msg::FromJson<msg::PostWeb>(a_msg).json) == PendingMessages::PushResult::FirstDrop)
+						log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest",
+							view->id, PendingMessages::maxCount, PendingMessages::maxBytes));
 					DrainQueuedViewWork(*view);
 				}
 			}
@@ -165,7 +161,8 @@
 					log.Warn("openDevTools ignored outside devMode");
 					return;
 				}
-				if (auto* view = ResolveView(a_msg); view && view->webView) {
+				auto* view = ResolveView(a_msg);
+				if (view && view->webView) {
 					const auto hr = view->webView->OpenDevToolsWindow();
 					if (FAILED(hr)) {
 						log.Warn(std::format(

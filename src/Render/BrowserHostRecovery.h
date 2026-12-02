@@ -5,7 +5,6 @@
 
 namespace OSFUI
 {
-	// Runtime failure state and retry timing; transport ownership stays in the renderer.
 	class BrowserHostRecovery
 	{
 	public:
@@ -22,6 +21,8 @@ namespace OSFUI
 		static constexpr std::uint32_t kMaxAttempts = 3;
 		static constexpr double        kResponseTimeoutSeconds = 30.0;
 
+		// Retryability is classified by osfui::browser::IsRetryableFailure (BrowserRetryableFailure.h).
+
 		void Reset()
 		{
 			m_phase = Phase::Idle;
@@ -32,7 +33,7 @@ namespace OSFUI
 			m_failureHandled = false;
 		}
 
-		// A load proves responsiveness, not stability. Keep the retry budget until the host stays healthy.
+		// A successful load does not reset retries; wait until the host stays healthy.
 		void OnResponse(double a_now)
 		{
 			if (!CanAcceptResponse()) return;
@@ -46,10 +47,10 @@ namespace OSFUI
 			if (m_phase == Phase::Healthy && a_now >= m_healthyUntil) Reset();
 		}
 
-		// First failure per host wins. Return whether Runtime should apply failure cleanup/reporting.
+		// Ignore duplicates. A permanent error overrides a disconnect, regardless of arrival order.
 		[[nodiscard]] bool OnFailure(double a_now, bool a_retryable)
 		{
-			if (m_failureHandled) {
+			if (m_failureHandled && (a_retryable || m_phase == Phase::Disabled)) {
 				return false;
 			}
 			m_failureHandled = true;
@@ -82,6 +83,14 @@ namespace OSFUI
 			}
 			Schedule(a_now);
 			return true;
+		}
+
+		// A retiring helper cannot produce a replacement response. Keep the
+		// attempt budget intact and give startup its full timeout after retirement.
+		void DeferResponseWait(double a_now)
+		{
+			if (m_phase == Phase::AwaitingResponse)
+				m_responseDeadline = a_now + kResponseTimeoutSeconds;
 		}
 
 		// Manual retry resets the exhausted budget but does not reopen the overlay.
