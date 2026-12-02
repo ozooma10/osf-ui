@@ -1,3 +1,4 @@
+// UNRELEASED: World Screens is not published and needs a core built with world views (see OSFUI_Surfaces.h).
 // Optional OSF UI - World Screens extension. Acquire after SFSE kPostPostLoad.
 #pragma once
 #include "OSFUI_Surfaces.h"

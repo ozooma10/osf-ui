@@ -38,12 +38,20 @@ namespace OSFUI
 		}
 		// Unknown keys are INFO-only for forward compatibility.
 		if (Log::DebugEnabled()) {
-			Json::ReportUnknownKeys(*json,
-				{ "manifestVersion", "mod", "title", "description", "debugOnly", "entry", "launcher",
-					"width", "height", "transparent", "kind", "fullscreen",
-					"texture", // deprecated: World Screens derives it from the view ID; ignored
-					"capturesInput", "pausesGame", "openOnStart", "order" },
-				"ViewManifest: [content] " + Utf8Path(a_path), /*a_warn=*/false);
+			const auto source = "ViewManifest: [content] " + Utf8Path(a_path);
+			if constexpr (kWorldViewsEnabled) {
+				Json::ReportUnknownKeys(*json,
+					{ "manifestVersion", "mod", "title", "description", "debugOnly", "entry", "launcher",
+						"width", "height", "transparent", "kind", "fullscreen",
+						"texture", // deprecated: World Screens derives it from the view ID; ignored
+						"capturesInput", "pausesGame", "openOnStart", "order" },
+					source, /*a_warn=*/false);
+			} else {
+				Json::ReportUnknownKeys(*json,
+					{ "manifestVersion", "mod", "title", "description", "debugOnly", "entry", "launcher",
+						"width", "height", "transparent", "kind", "capturesInput", "pausesGame", "openOnStart", "order" },
+					source, /*a_warn=*/false);
+			}
 		}
 
 		ViewManifest manifest;
@@ -63,19 +71,23 @@ namespace OSFUI
 			Json::Get(*json, "height", manifest.height), 1, 16384));
 
 		const auto kindStr = Json::Get(*json, "kind", "menu");
-		if (kindStr != "menu" && kindStr != "hud" && kindStr != "world") {
-			REX::ERROR("ViewManifest: [content] {} kind '{}' must be 'menu', 'hud', or 'world'", Utf8Path(a_path), kindStr);
+		const bool world = kWorldViewsEnabled && kindStr == "world";
+		if (kindStr != "menu" && kindStr != "hud" && !world) {
+			REX::ERROR("ViewManifest: [content] {} kind '{}' must be {}", Utf8Path(a_path), kindStr,
+				kWorldViewsEnabled ? "'menu', 'hud', or 'world'" : "'menu' or 'hud'");
 			return std::nullopt;
 		}
-		manifest.kind = kindStr == "world" ? ViewKind::Surface : (kindStr == "hud" ? ViewKind::Hud : ViewKind::Menu);
-		if (manifest.kind == ViewKind::Surface && (manifest.width > 4096 || manifest.height > 4096)) {
-            REX::ERROR("ViewManifest: [content] '{}' world views require dimensions at most 4096", manifest.id);
-            return std::nullopt;
-        }
-		manifest.fullscreen = Json::Get(*json, "fullscreen", false);
-		if (manifest.fullscreen && manifest.kind != ViewKind::Surface) {
-			REX::ERROR("ViewManifest: [content] {} fullscreen applies only to world views", Utf8Path(a_path));
-			return std::nullopt;
+		manifest.kind = world ? ViewKind::Surface : (kindStr == "hud" ? ViewKind::Hud : ViewKind::Menu);
+		if constexpr (kWorldViewsEnabled) {
+			if (manifest.kind == ViewKind::Surface && (manifest.width > 4096 || manifest.height > 4096)) {
+				REX::ERROR("ViewManifest: [content] '{}' world views require dimensions at most 4096", manifest.id);
+				return std::nullopt;
+			}
+			manifest.fullscreen = Json::Get(*json, "fullscreen", false);
+			if (manifest.fullscreen && manifest.kind != ViewKind::Surface) {
+				REX::ERROR("ViewManifest: [content] {} fullscreen applies only to world views", Utf8Path(a_path));
+				return std::nullopt;
+			}
 		}
 		manifest.capturesInput = Json::Get(*json, "capturesInput", manifest.capturesInput);
 		manifest.pausesGame = Json::Get(*json, "pausesGame", manifest.pausesGame);

@@ -43,6 +43,12 @@ int main()
 	const auto root = MakeRoot();
 	const auto path = root / "demo.mod" / "terminal" / "manifest.json";
 
+#if !OSFUI_WORLD_VIEWS
+	// Release builds hold world views back: the kind is refused and "fullscreen" is an ignored key, as in 2.0.
+	CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"}}));
+	auto menu = OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"fullscreen",true}});
+	CHECK(menu && menu->kind == OSFUI::ViewKind::Menu && !menu->fullscreen);
+#else
 	auto world = OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"}});
     CHECK(world && world->kind == OSFUI::ViewKind::Surface && !world->capturesInput && !world->pausesGame && !world->fullscreen);
     // Deprecated "texture" from older generators is accepted and ignored, whatever its value.
@@ -52,6 +58,7 @@ int main()
     CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"fullscreen",true}}));
     CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"width",4097}}));
     CHECK(!OSFUI::ViewManifest::Parse(path, {{"manifestVersion",1},{"kind","world"},{"launcher",true}}));
+#endif
 
     // No "id" field: identity comes from the folder path alone.
 	Write(path, R"({

@@ -9,6 +9,14 @@ namespace OSFUI
 	inline constexpr std::uint32_t kDefaultViewWidth{ 1600 };
 	inline constexpr std::uint32_t kDefaultViewHeight{ 900 };
 
+	// World views (kind "world") and the Surfaces export are held back from releases until
+	// World Screens is published. `xmake f --world_views=y` builds them; unspecified builds leave them off.
+#if defined(OSFUI_WORLD_VIEWS) && OSFUI_WORLD_VIEWS
+	inline constexpr bool kWorldViewsEnabled = true;
+#else
+	inline constexpr bool kWorldViewsEnabled = false;
+#endif
+
 	// Menus may own input/pause; HUDs render over gameplay without capture.
 	enum class ViewKind : std::uint8_t
 	{

@@ -775,6 +775,8 @@ namespace OSFUI
 
 }
 
+// Held back from releases with world views (see kWorldViewsEnabled); absent, World Screens disables itself.
+#if defined(OSFUI_WORLD_VIEWS) && OSFUI_WORLD_VIEWS
 extern "C" __declspec(dllexport) void* OSFUI_RequestSurfaces(std::uint32_t version, std::uint32_t* actual) noexcept
 {
 	if (actual) *actual = 0;
@@ -782,3 +784,4 @@ extern "C" __declspec(dllexport) void* OSFUI_RequestSurfaces(std::uint32_t versi
 	if (actual) *actual = OSFUI::API::Surfaces::kVersion;
 	return static_cast<OSFUI::API::Surfaces::IService*>(&OSFUI::Runtime::Get().Surfaces());
 }
+#endif

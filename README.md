@@ -31,6 +31,8 @@ Both editions require SFSE, Address Library, and OSF Settings 1.2.0 or a compati
 in-world displays in a separate DLL and package. It shares this repository and uses
 core's browser and input services. The extension is an unpublished development build;
 it requires the matching core source revision. Ordinary core installs do not include it.
+Release builds of core also leave out the world views it needs (manifest `kind: "world"`
+and the `OSFUI_RequestSurfaces` export); build core with `xmake f --world_views=y` to use it.
 
 ## Build and test
 

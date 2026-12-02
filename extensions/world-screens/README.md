@@ -6,7 +6,9 @@ Optional extension for material-backed web displays in Starfield. Development ve
 Install one OSF UI backend edition, then this extension and a content mod that provides
 screens. **Use OSF UI from the same source revision as World Screens.** The extension
 requests the `OSFUI_RequestSurfaces` ABI 1.0 at startup and disables itself when
-the interface is missing or incompatible.
+the interface is missing or incompatible. Released OSF UI builds (2.1 included) do not
+export it; build core with `xmake f --world_views=y`, which also enables `kind: "world"`
+manifests and the `fullscreen` field.
 
 This extension has one backend-independent DLL, `SFSE/Plugins/OSFUIWorldScreens.dll`.
 It uses the browser backend selected by the installed OSF UI edition. It ships its own

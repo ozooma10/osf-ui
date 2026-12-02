@@ -19,6 +19,14 @@ option("browser_backend")
     set_description("Browser edition: webview2 (recommended default), cef (bundled-runtime alternative)")
 option_end()
 
+-- Unreleased: world views (manifest kind "world") and the OSFUI_RequestSurfaces export that
+-- World Screens needs. Off in release packages until the extension is published.
+option("world_views")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build world views and the Surfaces export for the unpublished World Screens extension")
+option_end()
+
 target("osfui-cef-host")
     set_kind("phony")
     set_default(false)
@@ -93,6 +101,7 @@ target("OSF UI")
     -- Keep the binary basename independent of the MO2 folder name.
     set_basename("OSFUI")
     add_defines("OSFUI_BROWSER_CEF=" .. (get_config("browser_backend") == "cef" and "1" or "0"))
+    add_defines("OSFUI_WORLD_VIEWS=" .. (get_config("world_views") and "1" or "0"))
     add_rules("commonlibsf.plugin", {
         name = "OSF UI",
         author = "ozooma10",
@@ -226,7 +235,8 @@ for _, suite in ipairs({
     {"shared_frame_state"},
     {"texture_ring_slots"},
     {"view_cache", {"src/Views/ViewCache.cpp"}},
-    {"view_manifest", manifest},
+    {"view_manifest", manifest, {defines = {"OSFUI_WORLD_VIEWS=1"}}},
+    {"view_manifest", manifest, {defines = {"OSFUI_WORLD_VIEWS=0"}, variant = "release"}},
     {"view_open_coordinator", {"src/Views/ViewOpenCoordinator.cpp"}},
     {"view_presentation_controller", {"src/Views/ViewPresentationController.cpp"}},
     {"view_request_queue", {"src/Views/ViewRequestQueue.cpp"}},
@@ -239,7 +249,8 @@ for _, suite in ipairs({
     {"wv2_messages", {"src/Core/Json.cpp"}},
     {"wv2_pipe", {"tools/browser_shared/BrowserPipe.cpp"}, {syslinks = {"advapi32"}}},
 }) do
-    native_test("osfui-" .. suite[1]:gsub("_", "-") .. "-tests",
+    local variant = suite[3] and suite[3].variant
+    native_test("osfui-" .. suite[1]:gsub("_", "-") .. (variant and ("-" .. variant) or "") .. "-tests",
         join({"tests/native/" .. suite[1] .. "_tests.cpp"}, suite[2] or {}), suite[3])
 end
 
@@ -255,7 +266,7 @@ for _, backend in ipairs({"webview2", "cef"}) do
         "src/Views/ViewRequestQueue.cpp", "src/Views/ViewLoadTracker.cpp", "src/Views/ViewRecoveryTracker.cpp",
         "src/API/BridgeApi.cpp", "src/Bridge/MessageBridge.cpp", "src/Bridge/RetainedStateStore.cpp",
         "src/Dependency/OSFSettingsClient.cpp", "src/Core/Json.cpp"}, {
-        defines = {"OSFUI_BROWSER_CEF=" .. (backend == "cef" and "1" or "0")}, args = {backend},
+        defines = {"OSFUI_BROWSER_CEF=" .. (backend == "cef" and "1" or "0"), "OSFUI_WORLD_VIEWS=1"}, args = {backend},
         scenarios = {"normal", "hud-menu-reopen", "developer-mode", "stale-selection", "missing-settings",
             "renderer-init-failure", "input-hook-failure", "focus-menu-failure", "menu-events-failure",
             "suppression-failure", "recovery", "game-device-failure", "surfaces", "surface-input", "surface-fullscreen",

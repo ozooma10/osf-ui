@@ -67,7 +67,7 @@ try {
             Assert-SourceUnchanged
             # Keep both backend object/dependency caches across packaging runs.
             $nativeOutput = Join-Path $RepoRoot "build/package/native/$edition"
-            xmake f -P $RepoRoot -F (Join-Path $RepoRoot 'xmake.lua') -o $nativeOutput -m $Mode "--browser_backend=$edition" -y
+            xmake f -P $RepoRoot -F (Join-Path $RepoRoot 'xmake.lua') -o $nativeOutput -m $Mode "--browser_backend=$edition" '--world_views=n' -y
             if ($LASTEXITCODE) { throw 'XMake configuration failed' }
             if (-not $SkipBuild) {
                 xmake build -P $RepoRoot -F (Join-Path $RepoRoot 'xmake.lua') -j4 -y 'OSF UI'

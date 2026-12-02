@@ -120,11 +120,7 @@ export interface ViewManifestV1 {
   width?: number;
   height?: number;
   transparent?: boolean;
-  kind?: "menu" | "hud" | "world";
-  /** @deprecated Ignored. World Screens derives the texture identity from the view ID. */
-  texture?: string;
-  /** World only: permits fullscreen interactions with cursor input and game pause. Defaults to false. */
-  fullscreen?: boolean;
+  kind?: "menu" | "hud";
   capturesInput?: boolean;
   pausesGame?: boolean;
   openOnStart?: boolean;

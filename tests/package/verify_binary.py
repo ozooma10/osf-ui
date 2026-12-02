@@ -29,6 +29,8 @@ def probe_dll(path):
     actual = ctypes.c_uint32()
     pointer = modern(0x20000, ctypes.byref(actual))
     require(pointer and actual.value == 0x20000, f"modern API 2.0 missing: {actual.value:#x}")
+    # World views are held back until World Screens is published (xmake option world_views).
+    require(not hasattr(dll, "OSFUI_RequestSurfaces"), "release core must not export OSFUI_RequestSurfaces")
     legacy = dll.OSFUI_RequestBridge
     legacy.argtypes = [ctypes.c_uint32]
     legacy.restype = ctypes.c_void_p

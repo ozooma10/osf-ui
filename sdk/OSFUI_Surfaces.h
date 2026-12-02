@@ -1,3 +1,5 @@
+// UNRELEASED: released OSFUI.dll builds (2.1 included) do not export this; RequestInterface returns
+// nullptr there. Only cores built with `xmake f --world_views=y` provide it.
 // Optional extension services supplied by OSFUI.dll. No STL or ownership transfer across the ABI.
 #pragma once
 #include "OSFUI.h"
