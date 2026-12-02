@@ -119,6 +119,8 @@ namespace OSFUI
     }
     void SurfaceService::Update(bool dataLoaded)
     {
+        // Release cores export no Surfaces API and parse no world views: no tick, no entries.
+        if constexpr (!kWorldViewsEnabled) return;
         API::Surfaces::Tick tick; void* context;
         { std::scoped_lock lock(m_mutex); tick=m_tick; context=m_tickContext; }
         if (tick) tick(context, dataLoaded);
@@ -258,7 +260,12 @@ namespace OSFUI
         return std::pair{static_cast<std::uint32_t>(packed >> 32), static_cast<std::uint32_t>(packed)};
     }
     std::shared_ptr<SurfaceFrames> SurfaceService::FullscreenFrames() const
-    { std::scoped_lock lock(m_mutex); return m_fullscreenFrames; }
+    {
+        // Frames are set only while a fullscreen interaction is started, on this same tick thread.
+        if (!FullscreenActive()) return nullptr;
+        std::scoped_lock lock(m_mutex);
+        return m_fullscreenFrames;
+    }
     void SurfaceService::FinishInteraction(const char* reason)
     {
         auto previous=m_input.exchange(nullptr);

@@ -4,6 +4,7 @@
 #include "Render/BrowserHostRecovery.h"
 #include "Surfaces/SurfaceFrames.h"
 #include "Bridge/MessageBridge.h"
+#include "Views/ViewManifest.h"
 #include <future>
 #include <mutex>
 
@@ -23,10 +24,20 @@ namespace OSFUI
         void CancelInteraction() { m_cancelRequested = m_interactionToken.load(); }
         void RequestBack(); // WndProc-safe; dispatched on the runtime tick.
         void FinishInteraction(const char* reason);
-        std::shared_ptr<BrowserHostClient> InputRenderer() const { return m_input.load(); }
+        // Release cores have no world views, so no surface can take input or go fullscreen.
+        // The constant lets callers' surface branches, including the WndProc's, compile out.
+        std::shared_ptr<BrowserHostClient> InputRenderer() const
+        {
+            if constexpr (!kWorldViewsEnabled) return nullptr;
+            else return m_input.load();
+        }
         std::optional<std::string> InputView() const;
         // Started Fullscreen interaction, if any. Size is the surface's pixel size (WndProc-safe).
-        bool FullscreenActive() const { return m_fullscreenSize.load() != 0; }
+        bool FullscreenActive() const
+        {
+            if constexpr (!kWorldViewsEnabled) return false;
+            else return m_fullscreenSize.load() != 0;
+        }
         std::optional<std::pair<std::uint32_t, std::uint32_t>> FullscreenSize() const;
         std::shared_ptr<SurfaceFrames> FullscreenFrames() const;
         // Receives cursor shapes from the fullscreen surface's browser.

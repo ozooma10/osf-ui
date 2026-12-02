@@ -654,6 +654,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 
 	void D3D12Compositor::SetFullscreenSource(std::shared_ptr<SurfaceFrames> a_source)
 	{
+		// Called every tick. Only this thread writes fullscreenRequested, so skip the draw
+		// lock (held by the render thread while recording) when nothing is or was attached.
+		if (!a_source && !m_impl->fullscreenRequested.load()) return;
 		std::scoped_lock ring(m_impl->sharedRing.drawMutex);
 		if ((!m_impl->fullscreen && !a_source) || (m_impl->fullscreen && m_impl->fullscreen->frames == a_source)) return;
 		m_impl->fullscreenRequested.store(a_source != nullptr);
