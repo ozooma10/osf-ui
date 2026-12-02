@@ -1,8 +1,7 @@
 # Making content for OSF UI
 
-OSF UI lets a Starfield mod show an HTML page in the game, as a menu or as a HUD
-layer, and talk to it from Papyrus or from an SFSE plugin. This guide walks through
-building one, end to end. The exact signatures live in the reference files:
+OSF UI lets a Starfield mod show an HTML page in the game, and talk to it from Papyrus or from an SFSE plugin. This guide walks through
+building one, end to end.
 
 | Reference | Covers |
 | --- | --- |
@@ -11,9 +10,7 @@ building one, end to end. The exact signatures live in the reference files:
 | [OSFUI.h](../sdk/OSFUI.h) | The C++ API for SFSE plugins |
 | [manifest.schema.json](schema/manifest.schema.json) | `manifest.json` fields (point your editor's `$schema` at it) |
 
-OSF UI does not handle settings, hotkeys, or the mod menu. Those belong to
-[OSF Settings](https://github.com/ozooma10/osf-settings-slim), which players
-install alongside OSF UI. See [Settings and hotkeys](#settings-and-hotkeys).
+OSF UI does not handle settings, hotkeys, or the mod menu. Those belong to [OSF Settings](https://github.com/ozooma10/osf-settings-slim), which players install alongside OSF UI. See [Settings and hotkeys](#settings-and-hotkeys).
 
 ## Pick a shape
 
