@@ -208,6 +208,14 @@ namespace OSFUI::WorldTexture
 				original(device, resource, desc, handle);
 				return;
 			}
+			// Most engine SRVs carry no lease and come from no named texture creation. Skip the
+			// locks for those; ExecuteThunk holds queueMutex across whole engine submissions.
+			const auto asset = EngineTextureIdentity::CurrentAsset();
+			UINT       leaseBytes = 0;
+			if (!asset && FAILED(resource->GetPrivateData(kOutputLeaseGuid, &leaseBytes, nullptr))) {
+				original(device, resource, desc, handle);
+				return;
+			}
 			// Both locks follow the queue -> state order used by ExecuteThunk.
 			// Initialization is ordered before any descriptor can expose Output.
 			std::scoped_lock queueLock(state.queueMutex);
@@ -215,7 +223,6 @@ namespace OSFUI::WorldTexture
 			OutputLease*     lease = nullptr;
 			UINT             bytes = sizeof(lease);
 			resource->GetPrivateData(kOutputLeaseGuid, &bytes, &lease);
-			const auto asset = EngineTextureIdentity::CurrentAsset();
 			if (lease && asset && lease->asset != *asset) {
 				REX::ERROR("WorldTexture: resource reused for a different asset; refusing conflicting binding");
 				lease->Release();
