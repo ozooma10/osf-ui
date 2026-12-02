@@ -26,11 +26,19 @@ namespace OSFUI
         std::array<Copy, 3> copies;
         API::Surfaces::FrameStatus status;
 
+        // Failure is sticky for this lease; report its cause once instead of failing silently.
+        void Fail(const char* what)
+        {
+            if (!status.failed) REX::ERROR("SurfaceFrames: frame copies stopped ({})", what);
+            status.failed = true;
+            status.ready = false;
+        }
+
         std::optional<FrameBufferView> Poll()
         {
             status.idle = true;
             const auto completed = fence ? fence->GetCompletedValue() : 0;
-            if (completed == UINT64_MAX) { status.failed = true; status.ready = false; }
+            if (completed == UINT64_MAX) Fail("copy fence lost: device removed");
             for (auto& copy : copies) {
                 if (!copy.completion) continue;
                 if (completed != UINT64_MAX && copy.completion != UINT64_MAX && copy.completion <= completed) {
@@ -73,7 +81,7 @@ namespace OSFUI
                     ok = SUCCEEDED(device->OpenSharedHandle(announced->slotHandles[i], IID_PPV_ARGS(&ring[i])));
                 if (ok) ok = SUCCEEDED(device->OpenSharedHandle(announced->produceFence, IID_PPV_ARGS(&producer)));
                 SharedFrameConsumer::CloseHandles(*announced);
-                if (!ok) { status.failed = true; return false; }
+                if (!ok) { Fail("could not open the browser's shared ring"); return false; }
             }
             return producer != nullptr;
         }
@@ -100,12 +108,12 @@ namespace OSFUI
             const auto desc = output->GetDesc();
             if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Width != latest->width || desc.Height != latest->height ||
                 desc.MipLevels != 1 || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 || (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) return status;
-            if (latest->sharedSlot >= ring.size() || !ring[latest->sharedSlot]) { status.failed = true; status.ready = false; return status; }
+            if (latest->sharedSlot >= ring.size() || !ring[latest->sharedSlot]) { Fail("frame names a missing ring slot"); return status; }
             const auto sourceDesc = ring[latest->sharedSlot]->GetDesc();
             if (sourceDesc.Dimension != desc.Dimension || sourceDesc.Width != desc.Width || sourceDesc.Height != desc.Height ||
                 sourceDesc.MipLevels != 1 || sourceDesc.DepthOrArraySize != 1 || sourceDesc.SampleDesc.Count != 1 ||
                 (sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) {
-                status.failed = true; status.ready = false; return status;
+                Fail("ring texture does not match the destination"); return status;
             }
             ComPtr<ID3D12Device> outputDevice;
             if (FAILED(output->GetDevice(IID_PPV_ARGS(&outputDevice))) || outputDevice.Get() != device.Get()) return status;
@@ -113,7 +121,7 @@ namespace OSFUI
             auto available = std::ranges::find_if(copies, [](const Copy& copy) { return !copy.completion; });
             if (available == copies.end()) return status;
             auto& copy = *available;
-            if (FAILED(copy.allocator->Reset()) || FAILED(copy.list->Reset(copy.allocator.Get(), nullptr))) { status.failed = true; return status; }
+            if (FAILED(copy.allocator->Reset()) || FAILED(copy.list->Reset(copy.allocator.Get(), nullptr))) { Fail("copy command list reset failed"); return status; }
             const auto listId = reinterpret_cast<std::uintptr_t>(copy.list.Get());
             auto frame = frames->Record(listId, generation, produced);
             if (!frame) { copy.list->Close(); return status; }
@@ -126,8 +134,7 @@ namespace OSFUI
             copy.list->ResourceBarrier(2, after);
             if (FAILED(copy.list->Close())) {
                 frames->DiscardRecorded(listId);
-                status.failed = true;
-                status.ready = false;
+                Fail("copy command list close failed");
                 return status;
             }
             copy.output = output;
@@ -140,7 +147,7 @@ namespace OSFUI
             queue->ExecuteCommandLists(1, lists);
             const auto value = ++nextFence;
             if (FAILED(queue->Signal(fence.Get(), value))) {
-                frames->Submitted(ids, 0, 0); status.failed = true; status.ready = false;
+                frames->Submitted(ids, 0, 0); Fail("copy completion signal failed");
             } else {
                 copy.completion = value;
                 frames->Submitted(ids, reinterpret_cast<std::uintptr_t>(fence.Get()), value);

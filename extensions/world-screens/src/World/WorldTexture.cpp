@@ -28,8 +28,6 @@ namespace OSFUI::WorldTexture
 		using ExecuteFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 		constexpr std::size_t kCreateSrvSlot = 18;
 		constexpr std::size_t kExecuteSlot = 10;
-		constexpr std::size_t kCopyContexts = 3;
-		constexpr std::size_t kNoSurface = (std::numeric_limits<std::size_t>::max)();
 		constexpr auto        kShaderState = static_cast<D3D12_RESOURCE_STATES>(
 			static_cast<unsigned>(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) | static_cast<unsigned>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
 		constexpr auto           kFenceFailure = (std::numeric_limits<std::uint64_t>::max)();
@@ -112,7 +110,6 @@ namespace OSFUI::WorldTexture
 		struct Surface
 		{
 			SurfaceDesc             view;
-			std::uint64_t           lastCompletion{ 0 };
 			std::shared_ptr<Output> output;
 			WorldAssets::Key        asset;
 			bool                    evictRequested{ false };
@@ -144,7 +141,6 @@ namespace OSFUI::WorldTexture
 			MemoryAccounting                             memory;
 			std::uint64_t                                nextOutput{ 1 };
 			std::size_t                                  count{ 0 };
-			std::size_t                                  nextSurface{ 0 };
 			EngineD3D12                                  engine;
 			ID3D12Fence*                                 completionFence{ nullptr };
 			API::Surfaces::IService* service{};
@@ -375,14 +371,6 @@ namespace OSFUI::WorldTexture
 			SafeRelease(a_state.engine.device);
 		}
 
-		bool CreateResources(State& state)
-		{
-			auto* device = state.engine.device;
-			if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state.completionFence))))
-				return false;
-			return true;
-		}
-
 		std::shared_ptr<Output> AllocateOutput(State& state, std::size_t index)
 		{
 			auto& surface = state.surfaces[index];
@@ -506,8 +494,8 @@ namespace OSFUI::WorldTexture
 		state.engine = LocateEngineD3D12();
 		if (!state.engine)
 			return false;
-		if (!CreateResources(state)) {
-			REX::ERROR("WorldTexture: GPU resource creation failed");
+		if (FAILED(state.engine.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state.completionFence)))) {
+			REX::ERROR("WorldTexture: completion fence creation failed");
 			ReleaseUninstalled(state);
 			state.hooksAttempted = true;
 			return false;
@@ -531,7 +519,7 @@ namespace OSFUI::WorldTexture
 			return false;
 		}
 		state.installed = true;
-		REX::INFO("WorldTexture: installed for {} surfaces (named material textures, {} GPU copy contexts)", state.count, kCopyContexts);
+		REX::INFO("WorldTexture: installed for {} surfaces (named material textures; frame copies by OSF UI core)", state.count);
 		return true;
 	}
 
