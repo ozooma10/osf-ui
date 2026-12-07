@@ -575,12 +575,16 @@ void SurfaceReloadLifecycle()
     CHECK(std::ranges::find(env.reloadMods,"acme") != env.reloadMods.end());
     CHECK(env.refreshMod);
     // Refresh the separate loose-file mirrors before announcing completion.
-    CHECK(env.refreshMod("worldonly"));
+    env.refreshUnchangedOnInitial = true;
+    CHECK(env.refreshMod("worldonly", true) == DevViewFiles::RefreshResult::Unchanged);
+    env.refreshedMods.clear();
+    CHECK(env.refreshMod("worldonly", false) == DevViewFiles::RefreshResult::Refreshed);
     CHECK((env.refreshedMods == std::vector<std::pair<std::string,std::string>>{
         {"","worldonly"},{"surface-worldonly!screen","worldonly"}}));
     env.refreshFailsHost = "surface-worldonly!screen";
-    CHECK(!env.refreshMod("worldonly"));
+    CHECK(env.refreshMod("worldonly", false) == DevViewFiles::RefreshResult::Failed);
     env.refreshFailsHost.clear();
+    env.refreshUnchangedOnInitial = false;
     CHECK(std::ranges::count(env.navigations,"worldonly/screen") == 1);
     std::vector<API::Surfaces::Phase> phases;
     const auto callback=+[](std::uint64_t,API::Surfaces::Phase phase,const char*,void* context) noexcept {
@@ -610,7 +614,7 @@ void SurfaceReloadLifecycle()
     env.gamepad.buttons=XInputButton::kB; runtime().Update(); runtime().Update();
     CheckReleased(); env.gamepad={};
     CHECK((phases == std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended}));
-    env.refreshedMods.clear(); CHECK(env.refreshMod("acme"));
+    env.refreshedMods.clear(); CHECK(env.refreshMod("acme", false) == DevViewFiles::RefreshResult::Refreshed);
     CHECK((env.refreshedMods == std::vector<std::pair<std::string,std::string>>{
         {"","acme"},{"surface-acme!screen","acme"}}));
     env.reloadCompleted={"acme"}; runtime().Update();
@@ -655,7 +659,7 @@ void SurfaceReloadLifecycle()
         service.Update(true);
         CHECK(env.rendererInitializations == initialized);
     };
-    CHECK(service.RefreshModFiles("worldonly"));
+    CHECK(service.RefreshModFiles("worldonly", false) == DevViewFiles::RefreshResult::Refreshed);
     env.duringRefreshMod={};
     const auto worldNavigations=std::ranges::count(env.navigations,"worldonly/screen");
     service.Release(replacementWorld); runtime().Update();
@@ -668,7 +672,7 @@ void SurfaceReloadLifecycle()
     // Failed refreshes release every pin and remain retryable on the worker.
     const auto mixedNavigations=std::ranges::count(env.navigations,"acme/screen");
     env.duringRefreshMod=[](std::string_view) { throw std::runtime_error("injected refresh failure"); };
-    CHECK(!service.RefreshModFiles("acme"));
+    CHECK(service.RefreshModFiles("acme", false) == DevViewFiles::RefreshResult::Failed);
     env.duringRefreshMod={};
     CHECK(std::ranges::count(env.navigations,"acme/screen") == mixedNavigations);
     service.Release(mixed); runtime().Update();
@@ -860,13 +864,116 @@ void SurfaceFullscreenLifecycle()
     service.Release(tv); runtime().Update();
 }
 
+void DevPendingOpenReload()
+{
+    // Direct cold first-open: a dev reload arriving during Loading must not cancel activation.
+    env.preparedFrameReady = false;
+    runtime().EnqueueOpenView("devmenu/panel");
+    runtime().Update();
+    CHECK(std::ranges::count(env.navigations, "devmenu/panel") == 1);
+    CHECK(!runtime().IsInputCaptured());
+    CHECK(std::ranges::find(env.reloadMods, "devmenu") != env.reloadMods.end());
+
+    env.reloadCompleted = { "devmenu" };
+    runtime().Update();
+    CHECK(std::ranges::count(env.navigations, "devmenu/panel") == 2);
+    CHECK(!runtime().IsInputCaptured());
+
+    QueueLoad("devmenu/panel");
+    env.preparedFrameReady = true;
+    runtime().Update();
+    CHECK(runtime().IsInputCaptured() && env.inputTarget == "devmenu/panel");
+    runtime().EnqueueCloseView("devmenu/panel");
+    runtime().Update();
+    CheckReleased();
+
+    // Direct reopen: a dev reload arriving during Rendering resets preparation and still opens.
+    env.preparedFrameReady = false;
+    runtime().EnqueueOpenView("devmenu/panel");
+    runtime().Update();
+    CHECK(!env.hidden.at("devmenu/panel") && !runtime().IsInputCaptured());
+    env.reloadCompleted = { "devmenu" };
+    runtime().Update();
+    CHECK(std::ranges::count(env.navigations, "devmenu/panel") == 3);
+    CHECK(env.hidden.at("devmenu/panel") && !runtime().IsInputCaptured());
+    QueueLoad("devmenu/panel");
+    runtime().Update();
+    CHECK(!env.hidden.at("devmenu/panel") && !runtime().IsInputCaptured());
+    env.preparedFrameReady = true;
+    runtime().Update();
+    CHECK(runtime().IsInputCaptured() && env.inputTarget == "devmenu/panel");
+    runtime().EnqueueCloseView("devmenu/panel");
+    runtime().Update();
+    CheckReleased();
+
+    // Launcher open: a dev reload during Loading preserves the pending launcher request.
+    env.launcher.completions.clear();
+    env.preparedFrameReady = false;
+    api().ViewRequests().EnqueueLauncherOpen("devmenu/launcher", 41);
+    runtime().Update();
+    CHECK(std::ranges::count(env.navigations, "devmenu/launcher") == 1);
+    env.reloadCompleted = { "devmenu" };
+    runtime().Update();
+    CHECK(std::ranges::count(env.navigations, "devmenu/launcher") == 2);
+    CHECK(env.launcher.completions.empty());
+    QueueLoad("devmenu/launcher");
+    env.preparedFrameReady = true;
+    runtime().Update();
+    CHECK(env.launcher.completions.size() == 1);
+    CHECK(env.launcher.completions[0].requestId == 41 && env.launcher.completions[0].ready);
+    env.launcher.completions[0].afterClose("devmenu", "devmenu/launcher", 41, env.launcher.completions[0].context);
+    runtime().Update();
+    CHECK(runtime().IsInputCaptured() && env.inputTarget == "devmenu/launcher");
+    runtime().EnqueueCloseView("devmenu/launcher");
+    runtime().Update();
+    CheckReleased();
+
+    // Launcher open: a dev reload during Ready (after Settings accepted completion) opens directly once reloaded.
+    env.launcher.completions.clear();
+    env.preparedFrameReady = true;
+    api().ViewRequests().EnqueueLauncherOpen("devmenu/launcher", 42);
+    runtime().Update();
+    CHECK(env.launcher.completions.size() == 1 && env.launcher.completions[0].ready);
+    env.reloadCompleted = { "devmenu" };
+    runtime().Update();
+    CHECK(std::ranges::count(env.navigations, "devmenu/launcher") == 3);
+    CHECK(!runtime().IsInputCaptured());
+    env.launcher.completions[0].afterClose("devmenu", "devmenu/launcher", 42, env.launcher.completions[0].context);
+    runtime().Update();
+    CHECK(env.launcher.completions.size() == 1 && !runtime().IsInputCaptured());
+    QueueLoad("devmenu/launcher");
+    env.preparedFrameReady = true;
+    runtime().Update();
+    CHECK(env.launcher.completions.size() == 1);
+    CHECK(runtime().IsInputCaptured() && env.inputTarget == "devmenu/launcher");
+    runtime().EnqueueCloseView("devmenu/launcher");
+    runtime().Update();
+    CheckReleased();
+
+    // A failed reload during a pending open still fails cleanly instead of hanging.
+    env.launcher.completions.clear();
+    env.preparedFrameReady = false;
+    api().ViewRequests().EnqueueLauncherOpen("devmenu/launcher", 43);
+    runtime().Update();
+    env.reloadCompleted = { "devmenu" };
+    runtime().Update();
+    env.notifications.push_back([] {
+        env.hosts.at("").load({ .viewId = "devmenu/launcher", .failed = true,
+            .url = "https://local/index.html", .description = "ERR_FILE_NOT_FOUND", .errorCode = -6 });
+    });
+    runtime().Update();
+    CHECK(env.launcher.completions.size() == 1);
+    CHECK(env.launcher.completions[0].requestId == 43 && !env.launcher.completions[0].ready);
+    CHECK(env.launcher.completions[0].reason == "ERR_FILE_NOT_FOUND");
+}
+
 int main(int argc, char** argv)
 {
     // One scenario per process: Runtime and BridgeApi deliberately have process lifetimes.
     const std::string_view scenario = argc > 1 ? argv[1] : "normal";
     expectedCef = argc > 2 && std::string_view(argv[2]) == "cef";
     FixtureFiles files;
-    SettingsTest::Install(&env.settings, &env.diagnostics);
+    SettingsTest::Install(&env.settings, &env.diagnostics, &env.launcher);
     if (scenario == "stale-selection") {
         // Files left by older editions cannot override the compiled backend.
         std::ofstream(env.dataDir / "backend.json") << (expectedCef
@@ -884,8 +991,11 @@ int main(int argc, char** argv)
         NormalLifecycle();
     }
     else if (scenario == "developer-mode") {
+        FixtureFiles::Write("devmenu/panel", R"({"manifestVersion":1,"kind":"menu"})");
+        FixtureFiles::Write("devmenu/launcher", R"({"manifestVersion":1,"kind":"menu","launcher":true})");
         env.settings.values["developerMode"] = true;
         NormalLifecycle();
+        DevPendingOpenReload();
     }
     else if (scenario == "missing-settings" || scenario == "renderer-init-failure") StartupFailure(scenario);
     else if (scenario == "input-hook-failure" || scenario == "focus-menu-failure" || scenario == "menu-events-failure") InputFailure(scenario);

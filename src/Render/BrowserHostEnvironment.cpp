@@ -255,6 +255,7 @@ namespace OSFUI
 		m_mappedViewsRoot = m_viewsRoot;
 		m_mappedLegacyViewsRoot = m_legacyViewsRoot;
 		m_usesDevViewsMirror = false;
+		m_mirroredModFingerprints.clear();
 
 		const auto localRoot = LocalOsfuiDir();
 		const auto legacyCache = localRoot / "legacy-views-cache";
@@ -289,6 +290,17 @@ namespace OSFUI
 			RemoveUnusedCopy(legacyCache);
 		}
 		if (m_devMode) {
+			std::unordered_map<std::string, std::uint64_t, StringUtil::FoldedHash, StringUtil::FoldedEqual> mirroredFingerprints;
+			std::error_code dirEc;
+			for (std::filesystem::directory_iterator it(
+				     m_viewsRoot, std::filesystem::directory_options::skip_permission_denied, dirEc), end;
+				 !dirEc && it != end; it.increment(dirEc)) {
+				std::error_code entryEc;
+				if (!it->is_directory(entryEc) || entryEc) continue;
+				if (const auto fp = DevViewFiles::Fingerprint(it->path())) {
+					mirroredFingerprints.emplace(Utf8Path(it->path().filename()), *fp);
+				}
+			}
 			std::string error;
 			if (!DevViewFiles::ReplaceTree(m_viewsRoot, devMirror, error)) {
 				REX::ERROR("BrowserHostClient: developer views mirror failed ({})", error);
@@ -296,6 +308,7 @@ namespace OSFUI
 			}
 			m_mappedViewsRoot = devMirror;
 			m_usesDevViewsMirror = true;
+			m_mirroredModFingerprints = std::move(mirroredFingerprints);
 			REX::INFO("BrowserHostClient: USVFS developer views mirrored to {}", ToUtf8(devMirror.native()));
 			return true;  // The normal views cache stays for reuse when dev mode is turned off.
 		}
@@ -307,21 +320,35 @@ namespace OSFUI
 		return true;
 	}
 
-	bool BrowserHostEnvironment::RefreshModFiles(std::string_view a_mod)
+	DevViewFiles::RefreshResult BrowserHostEnvironment::RefreshModFiles(std::string_view a_mod, bool a_initial)
 	{
 		std::scoped_lock mirrorLock(s_viewsMirrorMutex);
-		if (!m_usesDevViewsMirror) return true;
+		if (!m_usesDevViewsMirror) {
+			return a_initial ? DevViewFiles::RefreshResult::Unchanged : DevViewFiles::RefreshResult::Refreshed;
+		}
 
 		// Copy the whole mod folder because views can share assets.
 		const auto modFolder = std::filesystem::path(a_mod);
 		const auto source = m_viewsRoot / modFolder;
+		const auto sourceFingerprint = DevViewFiles::Fingerprint(source);
+		if (a_initial && sourceFingerprint) {
+			if (const auto it = m_mirroredModFingerprints.find(a_mod);
+				it != m_mirroredModFingerprints.end() && it->second == *sourceFingerprint) {
+				return DevViewFiles::RefreshResult::Unchanged;
+			}
+		}
 		const auto destination = m_mappedViewsRoot / modFolder;
 		std::string error;
 		if (!DevViewFiles::ReplaceTree(source, destination, error)) {
 			REX::WARN("BrowserHostClient: dev reload could not mirror '{}' ({})", a_mod, error);
-			return false;
+			return DevViewFiles::RefreshResult::Failed;
 		}
-		return true;
+		if (sourceFingerprint) {
+			m_mirroredModFingerprints[std::string(a_mod)] = *sourceFingerprint;
+		} else {
+			m_mirroredModFingerprints.erase(std::string(a_mod));
+		}
+		return DevViewFiles::RefreshResult::Refreshed;
 	}
 
 	bool BrowserHostEnvironment::PrepareHelpers()

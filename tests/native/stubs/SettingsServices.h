@@ -2,6 +2,7 @@
 
 #include "vendor/OSFSettings.h"
 #include "vendor/OSFSettings_Diagnostics.h"
+#include "vendor/OSFSettings_Launcher.h"
 #include <map>
 #include <set>
 #include <string>
@@ -128,10 +129,34 @@ namespace SettingsTest
         const Saved& Get(const std::string& id) const { return issues.at({"osfui", id}); }
     };
 
+    struct Launcher : OSFSettings::API::Launcher::ILauncher
+    {
+        struct Completion
+        {
+            std::uint64_t requestId{};
+            bool ready{};
+            OSFSettings::API::Launcher::OpenFn afterClose{};
+            void* context{};
+            std::string reason;
+        };
+        std::vector<Completion> completions;
+        Status completeStatus = Status::Ok;
+
+        Status Register(const OSFSettings::API::Launcher::Destination&) noexcept override { return Status::Ok; }
+        Status SetAvailable(const char*, const char*, bool, const char*) noexcept override { return Status::Ok; }
+        Status Complete(std::uint64_t requestId, OSFSettings::API::Launcher::OpenFn afterClose, void* context, const char* reason) noexcept override
+        {
+            completions.push_back({ requestId, afterClose != nullptr, afterClose, context, reason ? reason : "" });
+            return completeStatus;
+        }
+    };
+
     inline Settings* settings{};
     inline Diagnostics* diagnostics{};
+    inline Launcher* launcher{};
     inline std::uint32_t settingsVersion = kVersion;
     inline std::uint32_t diagnosticsVersion = kVersion;
+    inline std::uint32_t launcherVersion = OSFSettings::API::Launcher::kVersion;
     inline void* (*viewsAcquire)(std::uint32_t, std::uint32_t*) noexcept = nullptr;
 
     inline void* RequestSettings(std::uint32_t need, std::uint32_t* actual) noexcept
@@ -144,17 +169,24 @@ namespace SettingsTest
         *actual = diagnostics && Supports(diagnosticsVersion, need) ? diagnosticsVersion : 0;
         return *actual ? diagnostics : nullptr;
     }
-    inline void Install(Settings* provider, Diagnostics* reports)
+    inline void* RequestLauncher(std::uint32_t need, std::uint32_t* actual) noexcept
     {
-        settings = provider; diagnostics = reports;
+        *actual = launcher && Supports(launcherVersion, need) ? launcherVersion : 0;
+        return *actual ? launcher : nullptr;
+    }
+    inline void Install(Settings* provider, Diagnostics* reports, Launcher* launchers = nullptr)
+    {
+        settings = provider; diagnostics = reports; launcher = launchers;
         settingsVersion = kVersion; diagnosticsVersion = kVersion;
+        launcherVersion = OSFSettings::API::Launcher::kVersion;
         REX::W32::test::moduleLookup = [](const wchar_t* name) noexcept -> void* {
             if (std::wstring_view(name) == L"OSFUI.dll") return viewsAcquire ? &viewsAcquire : nullptr;
-            return settings || diagnostics ? &settings : nullptr;
+            return settings || diagnostics || launcher ? &settings : nullptr;
         };
         REX::W32::test::procLookup = [](void*, const char* name) noexcept -> void* {
             if (std::string_view(name) == "OSFSettings_RequestAPI") return reinterpret_cast<void*>(&RequestSettings);
             if (std::string_view(name) == "OSFSettings_RequestDiagnosticsAPI") return reinterpret_cast<void*>(&RequestDiagnostics);
+            if (std::string_view(name) == "OSFSettings_RequestLauncherAPI") return reinterpret_cast<void*>(&RequestLauncher);
             if (std::string_view(name) == "OSFUI_RequestAPI") return reinterpret_cast<void*>(viewsAcquire);
             return nullptr;
         };

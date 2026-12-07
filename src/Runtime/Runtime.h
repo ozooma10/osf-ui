@@ -106,6 +106,7 @@ namespace OSFUI
 		bool PrepareViewOpen(std::string_view a_id, std::string_view a_reason = "on demand", std::uint64_t a_requestId = 0);
 		void DrivePendingOpen();
 		void FailPendingOpen(std::string_view a_reason, std::string_view a_view = {});
+		void RestartPendingOpenForReload(std::string_view a_view);
 		void UpdatePendingOpen();
 		void OpenPreparedMenu(std::string_view a_view, std::uint64_t a_requestId = 0);
 		ViewOpenCoordinator::Readiness ViewOpenReadiness(std::string_view a_id) const;
@@ -116,7 +117,7 @@ namespace OSFUI
 
 		// View loading and per-view recovery (Views/RuntimeViews.cpp).
 		bool InstantiateView(const ViewManifest& a_manifest, std::string_view a_reason);
-		void NavigateView(const ViewManifest& a_manifest);
+		void NavigateView(const ViewManifest& a_manifest, bool a_preservePendingOpen = false);
 		void OnViewLoad(std::string_view a_viewId, bool a_failed, std::string_view a_url,
 			std::string_view a_description, int a_errorCode);
 		bool HudAutoStartEligible(const ViewManifest& a_manifest) const;

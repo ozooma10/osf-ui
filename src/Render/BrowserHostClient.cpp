@@ -778,9 +778,9 @@ namespace OSFUI
 			.logicalHeight = logicalHeight, .legacy = a_manifest.legacy }));
 	}
 
-	bool BrowserHostClient::RefreshModFiles(std::string_view a_mod)
+	DevViewFiles::RefreshResult BrowserHostClient::RefreshModFiles(std::string_view a_mod, bool a_initial)
 	{
-		return m_impl && m_impl->env.RefreshModFiles(a_mod);
+		return m_impl ? m_impl->env.RefreshModFiles(a_mod, a_initial) : DevViewFiles::RefreshResult::Failed;
 	}
 
 	void BrowserHostClient::SetInputTargetView(std::string_view a_id)

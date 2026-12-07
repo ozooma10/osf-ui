@@ -181,11 +181,22 @@ namespace OSFUI
 			API::BridgeApi::Get().ViewRequests().EnqueueBackUnhandled(std::string(a_viewId), a_epoch);
 		});
 		if (m_developerMode && !m_devViewReload) {
-			m_devViewReload = std::make_unique<DevViewReloadWorker>(Paths::ViewsDir(), [this](std::string_view a_mod) {
-				const bool overlay = m_renderer && m_renderer->RefreshModFiles(a_mod);
-				const bool surfaces = m_surfaces.RefreshModFiles(a_mod);
-				return overlay && surfaces;
-			});
+			m_devViewReload = std::make_unique<DevViewReloadWorker>(Paths::ViewsDir(),
+				[this](std::string_view a_mod, bool a_initial) {
+					const auto overlay = m_renderer
+						? m_renderer->RefreshModFiles(a_mod, a_initial)
+						: DevViewFiles::RefreshResult::Unchanged;
+					const auto surfaces = m_surfaces.RefreshModFiles(a_mod, a_initial);
+					if (overlay == DevViewFiles::RefreshResult::Failed ||
+						surfaces == DevViewFiles::RefreshResult::Failed) {
+						return DevViewFiles::RefreshResult::Failed;
+					}
+					if (overlay == DevViewFiles::RefreshResult::Refreshed ||
+						surfaces == DevViewFiles::RefreshResult::Refreshed) {
+						return DevViewFiles::RefreshResult::Refreshed;
+					}
+					return DevViewFiles::RefreshResult::Unchanged;
+				});
 			RefreshInstantiatedViews();
 		}
 		m_osfSettings.ClearFailure("startup.renderer");
@@ -396,6 +407,28 @@ namespace OSFUI
 		if (opening->requestId && opening->phase != ViewOpenCoordinator::Phase::Ready) {
 			m_osfSettings.CompleteLaunch(opening->requestId, false, a_reason);
 		}
+	}
+
+	void Runtime::RestartPendingOpenForReload(std::string_view a_view)
+	{
+		auto* pending = m_viewOpens.PendingMenu();
+		if (!pending || pending->view != a_view) return;
+		if (pending->phase != ViewOpenCoordinator::Phase::Loading) {
+			if (m_renderer) {
+				m_renderer->SetViewHidden(pending->view, true);
+				m_renderer->ResetPresentation();
+				m_renderer->Frames()->EndPreparation(false);
+			}
+			m_presentation.Invalidate();
+		}
+		if (pending->phase == ViewOpenCoordinator::Phase::Ready) {
+			// Settings already accepted completion; open directly once the reload prepares a frame.
+			pending->requestId = 0;
+		}
+		pending->phase = ViewOpenCoordinator::Phase::Loading;
+		pending->deadline = m_nowSeconds + 30.0;
+		REX::INFO("Runtime: preserving pending menu open across dev reload view='{}' request={}",
+			pending->view, pending->requestId);
 	}
 
 	void Runtime::UpdatePendingOpen()

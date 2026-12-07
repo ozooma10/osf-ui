@@ -23,6 +23,7 @@ namespace RuntimeTest
     {
         SettingsTest::Settings settings;
         SettingsTest::Diagnostics diagnostics;
+        SettingsTest::Launcher launcher;
         std::filesystem::path dataDir;
         bool rendererInitializes = true;
         bool rendererUsesCef = false;
@@ -81,9 +82,10 @@ namespace RuntimeTest
         std::map<std::string, std::string> viewHosts;
         std::vector<std::string> reloadMods, reloadCompleted;
         std::vector<std::pair<std::string,std::string>> refreshedMods;
-        std::function<bool(std::string_view)> refreshMod;
+        std::function<OSFUI::DevViewFiles::RefreshResult(std::string_view, bool)> refreshMod;
         std::function<void(std::string_view)> duringRefreshMod;
         std::string refreshFailsHost;
+        bool refreshUnchangedOnInitial = false;
         std::deque<std::function<void()>> notifications;
         OSFUI::API::Papyrus::PendingBatch papyrus;
     };

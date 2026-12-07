@@ -84,11 +84,16 @@ namespace OSFUI
         env.viewHosts[manifest.id] = m_impl->name;
         env.hidden[manifest.id] = true;
     }
-    bool BrowserHostClient::RefreshModFiles(std::string_view mod)
+    DevViewFiles::RefreshResult BrowserHostClient::RefreshModFiles(std::string_view mod, bool initial)
     {
         env.refreshedMods.emplace_back(m_impl->name,mod);
         if (env.duringRefreshMod) env.duringRefreshMod(m_impl->name);
-        return env.refreshFailsHost.empty() || m_impl->name != env.refreshFailsHost;
+        if (!env.refreshFailsHost.empty() && m_impl->name == env.refreshFailsHost) {
+            return DevViewFiles::RefreshResult::Failed;
+        }
+        return initial && env.refreshUnchangedOnInitial
+            ? DevViewFiles::RefreshResult::Unchanged
+            : DevViewFiles::RefreshResult::Refreshed;
     }
     void BrowserHostClient::SetInputTargetView(std::string_view id)
     {

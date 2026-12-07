@@ -9,14 +9,16 @@
 #include <thread>
 #include <vector>
 
+#include "Views/Dev/DevViewFiles.h"
+
 namespace OSFUI
 {
 	// Watches, debounces and mirrors off-thread; Runtime drains completions on Tick.
 	class DevViewReloadWorker
 	{
 	public:
-		// IDs are mod folders, not views.
-		using Refresh = std::function<bool(std::string_view)>;
+		// IDs are mod folders, not views. The bool marks the initial unwatched-period sync.
+		using Refresh = std::function<DevViewFiles::RefreshResult(std::string_view, bool)>;
 
 		DevViewReloadWorker(std::filesystem::path a_viewsRoot, Refresh a_refresh);
 		~DevViewReloadWorker();

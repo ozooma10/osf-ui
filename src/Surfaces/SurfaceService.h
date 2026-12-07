@@ -47,7 +47,7 @@ namespace OSFUI
         bool CatalogChanged() const { return m_catalogChanged; }
         bool TakeCatalogChanged() { return std::exchange(m_catalogChanged, false); }
         // File worker: pin entry ownership while refreshing its isolated mirror.
-        bool RefreshModFiles(std::string_view);
+        DevViewFiles::RefreshResult RefreshModFiles(std::string_view, bool a_initial = false);
         // Runtime tick: navigate only the surface documents whose files were refreshed.
         bool ReloadMod(std::string_view);
         bool HasAvailableViews() const;

@@ -72,6 +72,7 @@ namespace OSFUI
 			std::optional<std::uint64_t> fingerprint;
 			Clock::time_point rescanAt{}, changedAt{}, retryAt{};
 			bool pending{};
+			bool initialRefresh{};
 		};
 	}  // namespace
 
@@ -144,26 +145,30 @@ namespace OSFUI
 				}
 				if (!state.fingerprint) {
 					state.fingerprint = *fingerprint;
-					// The source may have changed while unwatched; refresh the mirror once.
+					// The source may have changed while unwatched; check the mirror once.
 					state.changedAt = now - kSettleTime;
 					state.pending = true;
+					state.initialRefresh = true;
 					continue;
 				}
 				if (*state.fingerprint != *fingerprint) {
 					state.fingerprint = *fingerprint;
 					state.changedAt = now;
 					state.pending = true;
+					state.initialRefresh = false;
 					continue;
 				}
 				if (!state.pending || now - state.changedAt < kSettleTime || now < state.retryAt) {
 					continue;
 				}
-				if (!m_refresh(mod)) {
+				const auto result = m_refresh(mod, state.initialRefresh);
+				if (result == DevViewFiles::RefreshResult::Failed) {
 					state.retryAt = now + kRetryDelay;
 					continue;
 				}
 				state.pending = false;
-				{
+				state.initialRefresh = false;
+				if (result == DevViewFiles::RefreshResult::Refreshed) {
 					std::scoped_lock lock(m_mutex);
 					m_completed.push_back(mod);
 				}

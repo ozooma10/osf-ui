@@ -87,10 +87,12 @@ namespace OSFUI
 		BroadcastViewsData();  // loadState loading -> failed
 	}
 
-	void Runtime::NavigateView(const ViewManifest& a_manifest)
+	void Runtime::NavigateView(const ViewManifest& a_manifest, bool a_preservePendingOpen)
 	{
 		const auto& id = a_manifest.id;
-		FailPendingOpen("The interface was reloaded.", id);
+		if (!a_preservePendingOpen) {
+			FailPendingOpen("The interface was reloaded.", id);
+		}
 		m_relativePointer.Cancel(id);
 		m_viewLoads.BeginLoad(id);
 		m_viewInputGrants.ResetPage(id);
@@ -195,7 +197,8 @@ namespace OSFUI
 			anyReloaded = m_surfaces.ReloadMod(mod) || anyReloaded;
 			for (const auto& manifest : m_views.All()) {
 				if (!m_presentation.IsInstantiated(manifest.id) || Ids::ModOf(manifest.id) != mod) continue;
-				NavigateView(manifest);
+				RestartPendingOpenForReload(manifest.id);
+				NavigateView(manifest, true);
 				anyReloaded = true;
 				REX::INFO("Runtime: dev reloaded loose view '{}'", manifest.id);
 			}

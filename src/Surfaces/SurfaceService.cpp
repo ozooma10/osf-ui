@@ -187,7 +187,7 @@ namespace OSFUI
     }
     bool SurfaceService::IsInstantiated(std::string_view id) const
     { return std::ranges::any_of(m_entries, [&](const auto& e) { return e->host && e->manifest.id == id; }); }
-    bool SurfaceService::RefreshModFiles(std::string_view mod)
+    DevViewFiles::RefreshResult SurfaceService::RefreshModFiles(std::string_view mod, bool a_initial)
     {
         // Do not retain host copies on the file worker: retirement's future must
         // represent the actual destructor, before a new host reuses its profile.
@@ -208,12 +208,20 @@ namespace OSFUI
                       pins.entries.push_back(e);
                       ++e->refreshPins;
                   } }
-            bool refreshed = true;
-            for (const auto& entry : pins.entries) if (!entry->host->RefreshModFiles(mod)) refreshed = false;
-            return refreshed;
+            auto result = DevViewFiles::RefreshResult::Unchanged;
+            for (const auto& entry : pins.entries) {
+                const auto hostResult = entry->host->RefreshModFiles(mod, a_initial);
+                if (hostResult == DevViewFiles::RefreshResult::Failed) {
+                    result = DevViewFiles::RefreshResult::Failed;
+                } else if (hostResult == DevViewFiles::RefreshResult::Refreshed &&
+                    result != DevViewFiles::RefreshResult::Failed) {
+                    result = DevViewFiles::RefreshResult::Refreshed;
+                }
+            }
+            return result;
         } catch (const std::exception& error) {
             REX::WARN("Surface developer reload could not refresh '{}' ({})", mod, error.what());
-            return false;
+            return DevViewFiles::RefreshResult::Failed;
         }
     }
     bool SurfaceService::ReloadMod(std::string_view mod)

@@ -8,6 +8,13 @@
 
 namespace OSFUI::DevViewFiles
 {
+	enum class RefreshResult
+	{
+		Failed,
+		Unchanged,
+		Refreshed,
+	};
+
 	// Fingerprint the mod's files, excluding restart-only manifests.
 	[[nodiscard]] std::optional<std::uint64_t> Fingerprint(const std::filesystem::path& a_viewDir);
 

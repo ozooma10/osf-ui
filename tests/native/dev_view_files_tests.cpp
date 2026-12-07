@@ -1,6 +1,7 @@
 #include "Views/Dev/DevViewFiles.h"
 #include "Views/Dev/DevViewReloadWorker.h"
 
+#undef NDEBUG
 #include <atomic>
 #include <cassert>
 #include <fstream>
@@ -25,14 +26,22 @@ namespace
 	void CheckWorker(const std::filesystem::path& root)
 	{
 		using namespace std::chrono_literals;
+		using RefreshResult = OSFUI::DevViewFiles::RefreshResult;
 		const auto mod = root / "widgets";
 		Write(mod / "panel" / "first.js", "one");
 		std::atomic_uint attempts{};
 		std::atomic_bool failNext{};
-		OSFUI::DevViewReloadWorker worker(root, [&](std::string_view name) {
+		std::atomic_bool sawInitial{};
+		std::atomic_bool sawNonInitial{};
+		OSFUI::DevViewReloadWorker worker(root, [&](std::string_view name, bool initial) {
 			assert(name == "widgets");
 			++attempts;
-			return !failNext.exchange(false);
+			if (initial) {
+				sawInitial = true;
+				return RefreshResult::Unchanged;
+			}
+			sawNonInitial = true;
+			return failNext.exchange(false) ? RefreshResult::Failed : RefreshResult::Refreshed;
 		});
 		const auto waitForReload = [&] {
 			const auto deadline = std::chrono::steady_clock::now() + 15s;
@@ -46,19 +55,30 @@ namespace
 			}
 			assert(false && "watcher did not reload a changed mod");
 		};
+		// An unchanged initial baseline sync must not emit a spurious reload.
 		worker.SetMods({"widgets"});
-		waitForReload();
+		{
+			const auto deadline = std::chrono::steady_clock::now() + 15s;
+			while (attempts == 0 && std::chrono::steady_clock::now() < deadline) {
+				std::this_thread::sleep_for(10ms);
+			}
+		}
+		assert(attempts == 1 && sawInitial && !sawNonInitial);
+		std::this_thread::sleep_for(400ms);
+		assert(worker.DrainCompleted().empty());
 		assert(attempts == 1);
+
 		Write(mod / "panel" / "manifest.json", "{}");
 		std::this_thread::sleep_for(750ms);
 		assert(attempts == 1);
+		assert(worker.DrainCompleted().empty());
 
 		// An atomic asset rename and a failed refresh must lead to one completion,
 		// even if the writer makes no further edits after the failure.
 		failNext = true;
 		std::filesystem::rename(mod / "panel" / "first.js", mod / "panel" / "second.js");
 		waitForReload();
-		assert(attempts == 3);
+		assert(attempts == 3 && sawNonInitial);
 
 		// Watches can stay attached to the old directory when a tool replaces it.
 		const auto replacement = root / "replacement";
@@ -69,6 +89,31 @@ namespace
 		std::filesystem::rename(mod / "fresh.js", mod / "updated.js");
 		waitForReload();
 		assert(attempts == 5);
+
+		// When the mirror actually changed while unwatched, the initial sync emits one reload.
+		const auto staleRoot = root / "stale";
+		Write(staleRoot / "widgets" / "panel" / "index.js", "updated-while-unwatched");
+		std::atomic_uint staleAttempts{};
+		OSFUI::DevViewReloadWorker staleWorker(staleRoot, [&](std::string_view name, bool initial) {
+			assert(name == "widgets" && initial);
+			++staleAttempts;
+			return RefreshResult::Refreshed;
+		});
+		staleWorker.SetMods({"widgets"});
+		{
+			const auto deadline = std::chrono::steady_clock::now() + 15s;
+			bool reloaded = false;
+			while (std::chrono::steady_clock::now() < deadline) {
+				const auto completed = staleWorker.DrainCompleted();
+				if (!completed.empty()) {
+					assert((completed == std::vector<std::string>{"widgets"}));
+					reloaded = true;
+					break;
+				}
+				std::this_thread::sleep_for(10ms);
+			}
+			assert(reloaded && staleAttempts == 1);
+		}
 	}
 }  // namespace
 

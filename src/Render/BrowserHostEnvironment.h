@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <future>
 #include <mutex>
@@ -9,7 +10,11 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
+
+#include "Core/StringUtil.h"
+#include "Views/Dev/DevViewFiles.h"
 
 namespace OSFUI
 {
@@ -31,7 +36,7 @@ namespace OSFUI
 		// Recovery call: clear a failed preparation so the next start retries it.
 		void ResetFailedViewFilesPreparation();
 		// Refresh a single mod folder in the USVFS developer mirror before navigation.
-		bool RefreshModFiles(std::string_view a_mod);
+		DevViewFiles::RefreshResult RefreshModFiles(std::string_view a_mod, bool a_initial = false);
 
 		// Worker-thread call: stage browser host and broker executables once per process.
 		bool PrepareHelpers();
@@ -68,6 +73,7 @@ namespace OSFUI
 		std::filesystem::path m_browserHostLog;
 
 		bool                     m_usesDevViewsMirror{ false };
+		std::unordered_map<std::string, std::uint64_t, StringUtil::FoldedHash, StringUtil::FoldedEqual> m_mirroredModFingerprints;
 		std::shared_future<bool> m_viewFilesPreparation;
 		std::jthread             m_runtimeCopiesPrune;
 

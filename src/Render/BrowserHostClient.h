@@ -4,6 +4,7 @@
 #include <functional>
 #include <optional>
 
+#include "Views/Dev/DevViewFiles.h"
 #include "Views/ViewManifest.h"
 #include "BrowserBackend.h"
 
@@ -67,7 +68,7 @@ namespace OSFUI
 		// Runtime-thread only: retirement has not yet been finalized by Update.
 		bool RestartPending() const;
 		void CreateOrNavigateView(const ViewManifest& a_manifest);
-		bool RefreshModFiles(std::string_view a_mod);
+		DevViewFiles::RefreshResult RefreshModFiles(std::string_view a_mod, bool a_initial = false);
 		void SetInputTargetView(std::string_view a_id);
 		void Resize(std::uint32_t a_width, std::uint32_t a_height);
 		void SetViewport(std::uint32_t a_width, std::uint32_t a_height);
