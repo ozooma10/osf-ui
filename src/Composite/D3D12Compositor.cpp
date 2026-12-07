@@ -356,10 +356,26 @@ namespace OSFUI
 			// Also retire completed reads while the tick thread is stalled.
 			PollCompletionsLocked();
 			const bool overlayRead = frames->HasRecorded(lists);
-			std::vector<SharedFrameConsumer*> surfaceReads;
+			constexpr std::size_t kInlineSurfaceReaders = 8;
+			std::array<SharedFrameConsumer*, kInlineSurfaceReaders> inlineSurfaceReads;
+			std::vector<SharedFrameConsumer*> spilledSurfaceReads;
+			std::size_t surfaceReadCount = 0;
 			for (const auto& reader : surfaceReaders) {
-				if (reader->frames->Consumer()->HasRecorded(lists)) surfaceReads.push_back(reader->frames->Consumer().get());
+				auto* consumer = reader->frames->Consumer().get();
+				if (!consumer->HasRecorded(lists)) continue;
+				if (surfaceReadCount < kInlineSurfaceReaders) {
+					inlineSurfaceReads[surfaceReadCount++] = consumer;
+				} else {
+					if (spilledSurfaceReads.empty()) {
+						spilledSurfaceReads.assign(inlineSurfaceReads.begin(), inlineSurfaceReads.end());
+					}
+					spilledSurfaceReads.push_back(consumer);
+					++surfaceReadCount;
+				}
 			}
+			const std::span<SharedFrameConsumer* const> surfaceReads = spilledSurfaceReads.empty()
+				? std::span<SharedFrameConsumer* const>{ inlineSurfaceReads.data(), surfaceReadCount }
+				: std::span<SharedFrameConsumer* const>{ spilledSurfaceReads.data(), spilledSurfaceReads.size() };
 			if (!overlayRead && surfaceReads.empty()) return;
 			auto timeline = std::ranges::find_if(timelines, [a_queue](const QueueTimeline& a_value) { return a_value.queue == a_queue; });
 			HRESULT hr = S_OK;

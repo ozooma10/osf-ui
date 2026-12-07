@@ -170,6 +170,13 @@ namespace OSFUI
 
 		void Send(const json& a_msg) { if (IsRunning()) EnqueueWire(Json::Dump(a_msg), CoalesceKey(a_msg), false); }
 
+		void SendMouse(const msg::Mouse& a_mouse)
+		{
+			if (!IsRunning()) return;
+			EnqueueWire(msg::Encode(a_mouse),
+				osfui::browser::GameMessageCoalesceKey(msg::Mouse::kType, a_mouse.kind), false);
+		}
+
 		// Queue the connection snapshot before any events. Requires stateMutex.
 		void SendOrQueue(const json& a_msg) { EnqueueWire(Json::Dump(a_msg), CoalesceKey(a_msg), true); }
 
@@ -959,25 +966,25 @@ namespace OSFUI
 
 	void BrowserHostClient::InjectMouseMove(int a_x, int a_y)
 	{
-		m_impl->Send(ToJson(msg::Mouse{ .kind = "move", .x = a_x, .y = a_y, .modifiers = HeldMouseModifiers() }));
+		m_impl->SendMouse(msg::Mouse{ .kind = "move", .x = a_x, .y = a_y, .modifiers = HeldMouseModifiers() });
 	}
 	void BrowserHostClient::InjectMouseButton(
 		int a_x, int a_y, int a_button, bool a_down)
 	{
-		m_impl->Send(ToJson(msg::Mouse{ .kind = "button", .x = a_x, .y = a_y,
-			.button = a_button, .down = a_down, .modifiers = HeldMouseModifiers() }));
+		m_impl->SendMouse(msg::Mouse{ .kind = "button", .x = a_x, .y = a_y,
+			.button = a_button, .down = a_down, .modifiers = HeldMouseModifiers() });
 	}
 	void BrowserHostClient::InjectMouseWheel(int a_x, int a_y, int a_wheelDelta)
 	{
-		m_impl->Send(ToJson(msg::Mouse{ .kind = "wheel", .x = a_x, .y = a_y,
-			.wheel = a_wheelDelta }));
+		m_impl->SendMouse(msg::Mouse{ .kind = "wheel", .x = a_x, .y = a_y,
+			.wheel = a_wheelDelta });
 	}
 
 	void BrowserHostClient::InjectPhysicalMouseWheel(
 		int a_x, int a_y, int a_wheelDelta)
 	{
-		m_impl->Send(ToJson(msg::Mouse{ .kind = "wheel", .x = a_x, .y = a_y,
-			.wheel = a_wheelDelta, .modifiers = HeldMouseModifiers() }));
+		m_impl->SendMouse(msg::Mouse{ .kind = "wheel", .x = a_x, .y = a_y,
+			.wheel = a_wheelDelta, .modifiers = HeldMouseModifiers() });
 	}
 
 	void BrowserHostClient::OpenDevTools(std::string_view a_viewId)

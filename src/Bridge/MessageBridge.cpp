@@ -25,9 +25,14 @@ namespace OSFUI
 		// Process-wide so a late answer can never settle a request on a recreated bridge.
 		std::atomic<std::uint64_t> g_nextDeferToken{ 1 };
 
+		[[nodiscard]] std::string_view BoundedEchoView(std::string_view a_s, std::size_t a_limit = kMaxEndpointNameLength)
+		{
+			return a_s.substr(0, StringUtil::Utf8TruncateLen(a_s, a_limit));
+		}
+
 		[[nodiscard]] std::string BoundedEcho(std::string_view a_s, std::size_t a_limit = kMaxEndpointNameLength)
 		{
-			return std::string{ a_s.substr(0, StringUtil::Utf8TruncateLen(a_s, a_limit)) };
+			return std::string{ BoundedEchoView(a_s, a_limit) };
 		}
 
 		[[nodiscard]] std::string OwnerQualifiedEndpoint(std::string_view a_sourceViewId, std::string_view a_name)
@@ -49,12 +54,6 @@ namespace OSFUI
 		private:
 			std::function<void()> m_fn;
 		};
-
-		// Callers limit a_s before parsing.
-		[[nodiscard]] std::string Quote(std::string_view a_s)
-		{
-			return Json::Dump(nlohmann::json(std::string(a_s)));
-		}
 
 		// Trace pushes here; replies are included in the request trace.
 		bool IsTracedState(std::string_view a_key)
@@ -585,11 +584,11 @@ namespace OSFUI
 
 	std::string MessageBridge::EncodeEvent(std::string_view a_name, std::string_view a_payloadJson)
 	{
-		const auto name = Quote(BoundedEcho(a_name, Ids::kMaxModIdLen + 1 + kMaxEndpointNameLength));
+		const auto name = BoundedEchoView(a_name, Ids::kMaxModIdLen + 1 + kMaxEndpointNameLength);
 		std::string message;
 		message.reserve(a_payloadJson.size() + name.size() + 40);
 		message += R"({"kind":"event","name":)";
-		message += name;
+		Json::AppendEscapedString(message, name);
 		message += R"(,"payload":)";
 		message += a_payloadJson.empty() ? std::string_view{ "{}" } : a_payloadJson;
 		message += '}';
@@ -598,14 +597,14 @@ namespace OSFUI
 
 	std::string MessageBridge::EncodeState(std::string_view a_mod, std::string_view a_key, std::string_view a_valueJson)
 	{
-		const auto mod = Quote(BoundedEcho(a_mod));
-		const auto key = Quote(BoundedEcho(a_key));
+		const auto mod = BoundedEchoView(a_mod);
+		const auto key = BoundedEchoView(a_key);
 		std::string message;
 		message.reserve(a_valueJson.size() + mod.size() + key.size() + 48);
 		message += R"({"kind":"state","mod":)";
-		message += mod;
+		Json::AppendEscapedString(message, mod);
 		message += R"(,"key":)";
-		message += key;
+		Json::AppendEscapedString(message, key);
 		message += R"(,"value":)";
 		message += a_valueJson.empty() ? std::string_view{ "null" } : a_valueJson;
 		message += '}';
@@ -614,11 +613,10 @@ namespace OSFUI
 
 	std::string MessageBridge::EncodeReply(std::string_view a_requestId, std::string_view a_payloadJson)
 	{
-		const auto id = Quote(a_requestId);
 		std::string message;
-		message.reserve(a_payloadJson.size() + id.size() + 40);
+		message.reserve(a_payloadJson.size() + a_requestId.size() + 40);
 		message += R"({"kind":"reply","id":)";
-		message += id;
+		Json::AppendEscapedString(message, a_requestId);
 		message += R"(,"payload":)";
 		message += a_payloadJson.empty() ? std::string_view{ "{}" } : a_payloadJson;
 		message += '}';
@@ -627,18 +625,17 @@ namespace OSFUI
 
 	std::string MessageBridge::EncodeError(std::string_view a_requestId, std::string_view a_code, std::string_view a_message)
 	{
-		const auto id = Quote(a_requestId);
-		const auto code = Quote(BoundedEcho(a_code));
-		// Truncate on a UTF-8 codepoint boundary before dump().
-		const auto message = Quote(BoundedEcho(a_message));
+		const auto code = BoundedEchoView(a_code);
+		// Truncate on a UTF-8 codepoint boundary before escaping.
+		const auto message = BoundedEchoView(a_message);
 		std::string out;
-		out.reserve(id.size() + code.size() + message.size() + 56);
+		out.reserve(a_requestId.size() + code.size() + message.size() + 56);
 		out += R"({"kind":"error","id":)";
-		out += id;
+		Json::AppendEscapedString(out, a_requestId);
 		out += R"(,"payload":{"code":)";
-		out += code;
+		Json::AppendEscapedString(out, code);
 		out += R"(,"message":)";
-		out += message;
+		Json::AppendEscapedString(out, message);
 		out += "}}";
 		return out;
 	}

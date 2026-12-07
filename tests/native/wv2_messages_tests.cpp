@@ -45,6 +45,12 @@ int main()
 			"direct webMessage encoding matches generic JSON encoding for escapes and UTF-8");
 		Check(msg::EncodePostWeb("", "") == msg::ToJson(msg::PostWeb{}).dump(),
 			"direct postWeb encoding matches empty payload");
+		const msg::Mouse move{ .kind = "move", .x = -12, .y = 987, .modifiers = 12 };
+		const msg::Mouse button{ .kind = "button", .x = 50, .y = 60, .button = 2, .down = true, .modifiers = 4 };
+		const msg::Mouse wheel{ .kind = "wheel", .x = 50, .y = 60, .wheel = -120, .modifiers = 8 };
+		Check(msg::Encode(move) == msg::ToJson(move).dump(), "direct mouse move encoding matches generic JSON encoding");
+		Check(msg::Encode(button) == msg::ToJson(button).dump(), "direct mouse button encoding matches generic JSON encoding");
+		Check(msg::Encode(wheel) == msg::ToJson(wheel).dump(), "direct mouse wheel encoding matches generic JSON encoding");
 	}
 	{
 		Check(msg::IsPageGreeting(R"({"payload":{},"name":"osfui.hello","kind":"send"})"), "page greeting permits early replay");

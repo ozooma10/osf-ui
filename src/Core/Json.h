@@ -22,6 +22,67 @@ namespace OSFUI::Json
 		return a_value.dump(a_indent, ' ', /*ensure_ascii=*/false, Value::error_handler_t::replace);
 	}
 
+	// Appends a_text as a JSON string literal (with surrounding quotes).
+	// Matches Dump(Value(a_text)) byte-for-byte, including U+FFFD replacement on invalid UTF-8.
+	inline void AppendEscapedString(std::string& a_out, std::string_view a_text)
+	{
+		const std::size_t startSize = a_out.size();
+		a_out.reserve(startSize + a_text.size() + 2);
+		a_out.push_back('"');
+		const char* data = a_text.data();
+		const std::size_t size = a_text.size();
+		std::size_t runStart = 0;
+		for (std::size_t i = 0; i < size; ++i) {
+			const auto c = static_cast<unsigned char>(data[i]);
+			if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\') continue;
+			if (c >= 0x80) {
+				const auto isCont = [&](std::size_t idx) {
+					return idx < size && (static_cast<unsigned char>(data[idx]) & 0xC0) == 0x80;
+				};
+				bool valid = false;
+				std::size_t extra = 0;
+				if (c >= 0xC2 && c <= 0xDF && isCont(i + 1)) {
+					valid = true;
+					extra = 1;
+				} else if (c >= 0xE0 && c <= 0xEF && isCont(i + 1) && isCont(i + 2)) {
+					const auto c1 = static_cast<unsigned char>(data[i + 1]);
+					valid = !((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 >= 0xA0));
+					extra = 2;
+				} else if (c >= 0xF0 && c <= 0xF4 && isCont(i + 1) && isCont(i + 2) && isCont(i + 3)) {
+					const auto c1 = static_cast<unsigned char>(data[i + 1]);
+					valid = !((c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 >= 0x90));
+					extra = 3;
+				}
+				if (valid) {
+					i += extra;
+					continue;
+				}
+				a_out.resize(startSize);
+				a_out.append(Dump(Value(std::string(a_text))));
+				return;
+			}
+			if (i > runStart) a_out.append(data + runStart, i - runStart);
+			switch (c) {
+			case '"':  a_out.append("\\\""); break;
+			case '\\': a_out.append("\\\\"); break;
+			case '\b': a_out.append("\\b"); break;
+			case '\f': a_out.append("\\f"); break;
+			case '\n': a_out.append("\\n"); break;
+			case '\r': a_out.append("\\r"); break;
+			case '\t': a_out.append("\\t"); break;
+			default: {
+				static constexpr char kHex[] = "0123456789abcdef";
+				const char esc[6]{ '\\', 'u', '0', '0', kHex[c >> 4], kHex[c & 0x0F] };
+				a_out.append(esc, sizeof(esc));
+				break;
+			}
+			}
+			runStart = i + 1;
+		}
+		if (size > runStart) a_out.append(data + runStart, size - runStart);
+		a_out.push_back('"');
+	}
+
 	// Parses text (comments allowed); std::nullopt on malformed input.
 	[[nodiscard]] inline std::optional<Value> Parse(std::string_view a_text)
 	{

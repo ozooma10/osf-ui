@@ -112,6 +112,20 @@ int main()
 			"malformed utf-8 dumps with replacement instead of throwing");
 		Check(Json::Dump(Value{ { "u", "héllo ✅" } }).find("héllo") != std::string::npos,
 			"valid non-ascii is not escaped (ensure_ascii=false)");
+		for (const std::string& sample : {
+				 std::string(""),
+				 std::string("plain.endpoint/view"),
+				 std::string("a\"b\\c\b\f\n\r\t\x01\x1f"),
+				 std::string("héllo ✅ 🚀"),
+				 std::string("bad\xC3"),
+				 std::string("bad\xE0\x80\x80"),
+				 std::string("bad\xED\xA0\x80"),
+				 std::string("bad\xF4\x90\x80\x80"),
+			 }) {
+			std::string escaped;
+			Json::AppendEscapedString(escaped, sample);
+			Check(escaped == Json::Dump(Value(sample)), "AppendEscapedString matches Dump(Value) byte-for-byte");
+		}
 	}
 
 	std::cout << "json_tests: " << checks << " checks, " << failures << " failure(s)\n";

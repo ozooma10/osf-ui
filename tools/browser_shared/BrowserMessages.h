@@ -51,47 +51,16 @@ namespace osfui::browser::msg
 			}
 		}
 
-		inline void AppendJsonString(std::string& a_out, std::string_view a_text)
-		{
-			a_out.push_back('"');
-			const char* data = a_text.data();
-			const std::size_t size = a_text.size();
-			std::size_t runStart = 0;
-			for (std::size_t i = 0; i < size; ++i) {
-				const auto c = static_cast<unsigned char>(data[i]);
-				if (c >= 0x20 && c != '"' && c != '\\') continue;
-				if (i > runStart) a_out.append(data + runStart, i - runStart);
-				switch (c) {
-				case '"':  a_out.append("\\\""); break;
-				case '\\': a_out.append("\\\\"); break;
-				case '\b': a_out.append("\\b"); break;
-				case '\f': a_out.append("\\f"); break;
-				case '\n': a_out.append("\\n"); break;
-				case '\r': a_out.append("\\r"); break;
-				case '\t': a_out.append("\\t"); break;
-				default: {
-					static constexpr char kHex[] = "0123456789abcdef";
-					const char esc[6]{ '\\', 'u', '0', '0', kHex[c >> 4], kHex[c & 0x0F] };
-					a_out.append(esc, sizeof(esc));
-					break;
-				}
-				}
-				runStart = i + 1;
-			}
-			if (size > runStart) a_out.append(data + runStart, size - runStart);
-			a_out.push_back('"');
-		}
-
 		inline std::string EncodeWebEnvelope(std::string_view a_type, std::string_view a_view, std::string_view a_json)
 		{
 			std::string out;
 			out.reserve(a_type.size() + a_view.size() + a_json.size() + a_json.size() / 8 + 32);
 			out.append(R"({"json":)");
-			AppendJsonString(out, a_json);
+			OSFUI::Json::AppendEscapedString(out, a_json);
 			out.append(R"(,"type":")");
 			out.append(a_type);
 			out.append(R"(","view":)");
-			AppendJsonString(out, a_view);
+			OSFUI::Json::AppendEscapedString(out, a_view);
 			out.push_back('}');
 			return out;
 		}
@@ -294,6 +263,15 @@ namespace osfui::browser::msg
 			F("modifiers", &Mouse::modifiers),
 		};
 	};
+
+	// Hot-path direct wire encoding for pointer traffic (matches ToJson(Mouse).dump()).
+	[[nodiscard]] inline std::string Encode(const Mouse& a_msg)
+	{
+		std::string kind;
+		OSFUI::Json::AppendEscapedString(kind, a_msg.kind);
+		return std::format(R"({{"button":{},"down":{},"kind":{},"modifiers":{},"type":"mouse","wheel":{},"x":{},"y":{}}})",
+			a_msg.button, a_msg.down ? "true" : "false", kind, a_msg.modifiers, a_msg.wheel, a_msg.x, a_msg.y);
+	}
 
 	// Keyboard input delivered through CDP: physical keys and gamepad navigation keys.
 	struct Keyboard
