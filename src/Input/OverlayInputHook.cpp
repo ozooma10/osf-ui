@@ -276,9 +276,11 @@ namespace OSFUI::OverlayInputHook
 				}
 				break;
 			case WM_MOVE:
-			case WM_SIZE:
-				if (wantHwCursor) HardwareCursor::Reassert(a_hwnd, true);
-				break;
+			case WM_SIZE: {
+				const LRESULT result = ForwardDown(a_hwnd, a_msg, a_wparam, a_lparam);
+				if (HardwareCursor::IsActive()) HardwareCursor::Reassert(a_hwnd, true);
+				return result;
+			}
 			case WM_SETCURSOR:
 				if (HardwareCursor::IsActive()) {
 					HardwareCursor::ApplyShape();

@@ -154,7 +154,8 @@ namespace OSFUI::API
 		if (!parsed) return false;
 		auto canonicalPayload = Json::Dump(*parsed);
 		std::lock_guard lock(m_mutex);
-		auto& pending = m_pendingSends[a_viewId];
+		const auto foundPending = m_pendingSends.find(a_viewId);
+		auto& pending = foundPending != m_pendingSends.end() ? foundPending->second : m_pendingSends[a_viewId];
 		if (pending.size() == kMaxPendingSendsPerView) pending.pop_front();
 		if (pending.empty() && (m_instantiatedViews.contains(a_viewId) || (m_viewCatalogReady && !m_knownViews.contains(a_viewId)))) {
 			m_checkSendViews.emplace(a_viewId);

@@ -405,7 +405,8 @@ namespace OSFUI
 
 	void MessageBridge::DeliverEvent(std::string_view a_viewId, const std::string& a_encoded, std::string_view a_name)
 	{
-		auto& gate = m_gates[std::string(a_viewId)];
+		const auto found = m_gates.find(a_viewId);
+		auto& gate = found != m_gates.end() ? found->second : m_gates[std::string(a_viewId)];
 		if (!gate.eventsOpen) {
 			if (gate.queued.size() >= kMaxQueuedEventsPerView) {
 				gate.queued.pop_front();

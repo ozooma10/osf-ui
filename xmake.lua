@@ -102,10 +102,18 @@ rule("osfui.overlay-shader")
         target:add("includedirs", path.join(target:autogendir(), "shaders"))
     end)
     on_preparecmd_file(function(target, batchcmds, sourcefile, opt)
+        import("lib.detect.find_tool")
         local vcvars = target:toolchain("msvc"):config("vcvars")
-        local fxc = path.join(vcvars.WindowsSdkDir, "bin", vcvars.WindowsSDKVersion, "x64", "fxc.exe")
+        local fxc = vcvars and vcvars.WindowsSdkDir and vcvars.WindowsSDKVersion and
+            path.join(vcvars.WindowsSdkDir, "bin", vcvars.WindowsSDKVersion, "x64", "fxc.exe") or nil
+        if not fxc or not os.isfile(fxc) then
+            local tool = find_tool("fxc")
+            fxc = tool and tool.program or nil
+        end
+        assert(fxc and os.isfile(fxc), "fxc.exe not found in Windows SDK or PATH")
         local name = path.basename(sourcefile)
-        local profile = ({OverlayVS = "vs_5_0", OverlayPS = "ps_5_0"})[name]
+        local profile = assert(({OverlayVS = "vs_5_0", OverlayPS = "ps_5_0"})[name],
+            "unknown overlay shader profile for " .. sourcefile)
         local outdir = path.join(target:autogendir(), "shaders")
         local header = path.join(outdir, name .. ".h")
         batchcmds:mkdir(outdir)

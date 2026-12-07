@@ -106,6 +106,17 @@ int main()
         CHECK(cursor == nullptr && displayCount == 0 && !clipped);
     }
 
+    // Reopening within the repair throttle window must still allow immediate repair.
+    hardware::Activate(hwnd);
+    hardware::Reassert(hwnd);
+    hardware::Deactivate();
+    hardware::Activate(hwnd);
+    cursor = nullptr;
+    clip = {};
+    hardware::Reassert(hwnd);
+    CHECK(cursor == arrow && clip.right == 1920);
+    hardware::Deactivate();
+
     std::printf("hardware_cursor_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

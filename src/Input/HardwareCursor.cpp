@@ -64,6 +64,7 @@ namespace OSFUI::HardwareCursor
 			return;
 		}
 		g_active = true;
+		g_nextRepair = {};
 		const auto hwnd = static_cast<HWND>(a_hwnd);
 		g_previousCursor = ::GetCursor();
 
@@ -91,6 +92,7 @@ namespace OSFUI::HardwareCursor
 		}
 		g_previousCursor = nullptr;
 		g_appliedCursor = nullptr;
+		g_nextRepair = {};
 		for (; g_showRaises > 0; --g_showRaises) {
 			::ShowCursor(FALSE);
 		}

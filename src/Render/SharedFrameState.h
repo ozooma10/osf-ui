@@ -187,7 +187,10 @@ namespace OSFUI
 		struct Frame
 		{
 			Frame(FrameBufferView a_view, std::shared_ptr<Generation> a_generation) :
-				view(a_view), generation(std::move(a_generation)) { ++generation->references[view.sharedSlot]; }
+				view(a_view), generation(std::move(a_generation))
+			{
+				if (generation) ++generation->references[view.sharedSlot];
+			}
 			Frame(const Frame& a_other) : Frame(a_other.view, a_other.generation) {}
 			Frame(Frame&&) noexcept = default;
 			Frame& operator=(Frame a_other) noexcept

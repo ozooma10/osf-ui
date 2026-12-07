@@ -169,6 +169,8 @@ int main()
     });
     removing.get_future().wait();
     CHECK(removal.wait_for(25ms) == std::future_status::timeout);
+    // A concurrent duplicate removal on the same token returns cleanly without racing unsubscribe.
+    bridge->UnsubscribeSettings(blockingToken);
     blocking.finish.set_value();
     pumping.get(); removal.get();
     CHECK(lookup.get() && !settings.changed);

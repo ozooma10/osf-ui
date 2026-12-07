@@ -114,7 +114,9 @@ namespace OSFUI::Compat::V1
                     std::lock_guard lock(mutex);
                     const auto found = listeners.find(token);
                     if (found == listeners.end() || bool(found->second->hotkey) != hotkey) return;
-                    listener = found->second;
+                    listener = std::move(found->second);
+                    listeners.erase(found);
+                    listenerOrder.reset();
                     listener->active.store(false);
                     subscription = std::exchange(listener->token, 0);
                 }
@@ -125,9 +127,6 @@ namespace OSFUI::Compat::V1
                     if (hotkey) providers.UnsubscribeKey(subscription);
                     else settings.Unsubscribe(subscription);
                 }
-                std::lock_guard lock(mutex);
-                listeners.erase(token);
-                listenerOrder.reset();
             }
         public:
             void Initialize()

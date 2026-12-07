@@ -159,9 +159,8 @@ namespace OSFUI::WorldTexture
 			bool                                         hooksAttempted{ false };
 			std::atomic<bool>                            enabled{ false };
 			std::atomic<bool>                            installed{ false };
-			// Keep submissions ordered while an output is active. Only a scheduled poll or
-			// retirement also needs the state lock and the core surface service.
-			std::atomic<bool>                            hasWork{ false };
+			// Only a scheduled feed poll, pending maintenance, or owner release needs the hooks.
+			std::atomic<bool>                            feedActive{ false };
 			std::atomic<bool>                            feedPollPending{ false };
 			std::atomic<bool>                            maintenancePending{ false };
 			bool                                         gpuFailed{ false };
@@ -189,8 +188,9 @@ namespace OSFUI::WorldTexture
 				else
 					maintenance |= !surface.output->retirementFence || surface.evictRequested;
 			}
+			state.feedActive = !state.gpuFailed && feed;
 			state.maintenancePending = !state.gpuFailed && maintenance;
-			state.hasWork = !state.gpuFailed && (maintenance || feed);
+			if (!state.feedActive) state.feedPollPending = false;
 		}
 
 		bool PlainTexture(const D3D12_RESOURCE_DESC& a_desc)
@@ -297,7 +297,9 @@ namespace OSFUI::WorldTexture
 				REX::ERROR("WorldTexture: {} failed (0x{:08X}); GPU copies disabled, resources retained", a_operation, static_cast<std::uint32_t>(a_hr));
 			}
 			a_state.gpuFailed = true;
-			a_state.hasWork = false;
+			a_state.feedActive = false;
+			a_state.feedPollPending = false;
+			a_state.maintenancePending = false;
 		}
 
 		// Run only with queueMutex and mutex held. After the final engine owner
@@ -381,7 +383,8 @@ namespace OSFUI::WorldTexture
 				return;
 			auto& state = GetState();
 			// The engine submits many lists per frame; most need nothing from us.
-			if (insideSubmit || a_queue != state.engine.directQueue || !(state.hasWork.load() || g_ownerReleased.load())) {
+			if (insideSubmit || a_queue != state.engine.directQueue ||
+				!(state.feedPollPending.load() || state.maintenancePending.load() || g_ownerReleased.load())) {
 				original(a_queue, a_count, a_lists);
 				return;
 			}
@@ -582,7 +585,7 @@ namespace OSFUI::WorldTexture
         RefreshWork(state);
         // Browser frames are complete snapshots. One poll on the next DIRECT submission
         // consumes the newest available frame; owner loss and GPU retirement run independently.
-        if (state.hasWork.load()) state.feedPollPending = true;
+        if (state.feedActive.load()) state.feedPollPending = true;
     }
     API::Surfaces::Handle Feed(std::size_t index)
     {
