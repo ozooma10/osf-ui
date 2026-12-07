@@ -368,7 +368,11 @@ namespace osfui::cefhost
         void MarkDirty() { output.Invalidate(); ScheduleFrame(); }
         bool Send(const json& value, std::unique_ptr<browser::PipeWriter::HandleBatch> handles = {})
         {
-            const bool ok = outbound.Enqueue(Json::Dump(value), std::move(handles)) == browser::PipeWriter::Result::Queued;
+            return SendWire(Json::Dump(value), std::move(handles));
+        }
+        bool SendWire(std::string wire, std::unique_ptr<browser::PipeWriter::HandleBatch> handles)
+        {
+            const bool ok = outbound.Enqueue(std::move(wire), std::move(handles)) == browser::PipeWriter::Result::Queued;
             if (!ok) disconnected.store(true);
             return ok;
         }
@@ -477,8 +481,9 @@ namespace osfui::cefhost
             extra->SetString("view", nav.id); extra->SetBool("legacy", nav.legacy);
             extra->SetBool("devMode", init.devMode);
             views.emplace(nav.id, view);
+            orderDirty = true;
             auto browser = CefBrowserHost::CreateBrowserSync(window, view, url, settings, extra, nullptr);
-            if (!browser) { views.erase(nav.id); Fatal("cef-browser", E_FAIL, "CEF browser creation failed: " + nav.id); return; }
+            if (!browser) { views.erase(nav.id); orderDirty = true; Fatal("cef-browser", E_FAIL, "CEF browser creation failed: " + nav.id); return; }
             // Hidden documents may load and receive bridge messages without
             // allocating/copying full-size paint surfaces until they are shown.
             browser->GetHost()->WasHidden(true);
@@ -594,7 +599,10 @@ namespace osfui::cefhost
                 }
                 else if (wasHidden) { view->browser->GetHost()->WasHidden(false); view->Reveal(); }
                 MarkDirty(); ReconcileFocus();
-            } else if (type == msg::SetOrder::kType) { view->order = msg::FromJson<msg::SetOrder>(raw).order; MarkDirty(); }
+            } else if (type == msg::SetOrder::kType) {
+                const int order = msg::FromJson<msg::SetOrder>(raw).order;
+                if (view->order != order) { view->order = order; orderDirty = true; MarkDirty(); }
+            }
             else if (type == msg::SetInputTarget::kType) { inputTarget = view->id; ReconcileFocus(); }
             else if (type == msg::PostWeb::kType) view->Deliver(msg::FromJson<msg::PostWeb>(raw).json);
             else if (type == msg::Back::kType) {
@@ -607,6 +615,7 @@ namespace osfui::cefhost
             } else if (type == msg::DestroyView::kType) {
                 view->ReleaseInput(); view->closing = true; view->hidden = true;
                 retiring.push_back(view); views.erase(found);
+                orderDirty = true;
                 view->browser->GetHost()->CloseDevTools();
                 view->browser->GetHost()->CloseBrowser(true); MarkDirty();
             } else if (type == msg::OpenDevTools::kType && init.devMode) {
@@ -1060,8 +1069,8 @@ namespace osfui::cefhost
         if (ec) { host.Fatal("cef-profile", HRESULT_FROM_WIN32(ec.value()), "Cannot create CEF profile"); return 7; }
         try {
             host.graphics.Initialize({ host.init.adapterLuidLow, static_cast<LONG>(host.init.adapterLuidHigh) }, host.game,
-                [&host](const json& message, std::unique_ptr<browser::PipeWriter::HandleBatch> handles) {
-                    return host.Send(message, std::move(handles));
+                [&host](std::string wire, std::unique_ptr<browser::PipeWriter::HandleBatch> handles) {
+                    return host.SendWire(std::move(wire), std::move(handles));
                 });
         } catch (const GraphicsError& error) { host.GraphicsFailure(error); return 8; }
         CefSettings settings;

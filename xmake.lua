@@ -96,6 +96,27 @@ target("wv2-cdp-smoke")
         target:add("links", "WebView2LoaderStatic")
     end)
 
+rule("osfui.overlay-shader")
+    set_extensions(".hlsl")
+    on_load(function(target)
+        target:add("includedirs", path.join(target:autogendir(), "shaders"))
+    end)
+    on_preparecmd_file(function(target, batchcmds, sourcefile, opt)
+        local vcvars = target:toolchain("msvc"):config("vcvars")
+        local fxc = path.join(vcvars.WindowsSdkDir, "bin", vcvars.WindowsSDKVersion, "x64", "fxc.exe")
+        local name = path.basename(sourcefile)
+        local profile = ({OverlayVS = "vs_5_0", OverlayPS = "ps_5_0"})[name]
+        local outdir = path.join(target:autogendir(), "shaders")
+        local header = path.join(outdir, name .. ".h")
+        batchcmds:mkdir(outdir)
+        batchcmds:show_progress(opt.progress, "compiling shader %s", sourcefile)
+        batchcmds:vrunv(fxc, {"/nologo", "/O3", "/T", profile, "/E", "main", "/Fh", header, "/Vn", name, sourcefile})
+        batchcmds:add_depfiles(sourcefile)
+        batchcmds:set_depmtime(os.mtime(header))
+        batchcmds:set_depcache(target:dependfile(header))
+    end)
+rule_end()
+
 -- target name == repo folder == MO2 mod folder (deploy goes to XSE_SF_MODS_PATH\<target name>)
 target("OSF UI")
     -- Keep the binary basename independent of the MO2 folder name.
@@ -112,11 +133,13 @@ target("OSF UI")
     add_packages("nlohmann_json")
 
     add_syslinks(
-        "d3d12", "d3dcompiler", "shell32", "ole32", "xinput", "user32", "imm32",
+        "d3d12", "shell32", "ole32", "xinput", "user32", "imm32",
         -- out-of-process host client (pipe ACL + Explorer/TaskScheduler broker)
         "oleaut32", "uuid", "comsuppw", "taskschd", "advapi32")
 
     add_files("src/**.cpp")
+    add_rules("osfui.overlay-shader")
+    add_files("src/Composite/*.hlsl")
     add_headerfiles("src/**.h", "sdk/**.h")
     add_includedirs("src", "tools/browser_shared", "sdk")
     set_pcxxheader("src/pch.h")
@@ -219,7 +242,7 @@ for _, suite in ipairs({
     {"cef_navigation"},
     {"cef_paint_damage"},
     {"compat_v1", join({"src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/Compat/V1/LegacyViews.cpp"}, manifest), {rundir = true}},
-    {"dev_view_files", {"src/Views/Dev/DevViewFiles.cpp", "src/Views/ViewCache.cpp"}},
+    {"dev_view_files", {"src/Views/Dev/DevViewFiles.cpp", "src/Views/Dev/DevViewReloadWorker.cpp", "src/Views/ViewCache.cpp"}},
     {"gamepad_navigation"},
     {"gamepad_session", {"src/Input/GamepadSession.cpp", "src/Input/ViewInputGrants.cpp"}},
     {"hardware_cursor", {"src/Input/HardwareCursor.cpp"}, {includes = {"tests/native/cursor_stubs"}}},

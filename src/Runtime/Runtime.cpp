@@ -186,7 +186,7 @@ namespace OSFUI
 				const bool surfaces = m_surfaces.RefreshModFiles(a_mod);
 				return overlay && surfaces;
 			});
-			UpdateDevViewReloadMods();
+			RefreshInstantiatedViews();
 		}
 		m_osfSettings.ClearFailure("startup.renderer");
 		REX::INFO("Runtime: web runtime prepared without launching the browser host");

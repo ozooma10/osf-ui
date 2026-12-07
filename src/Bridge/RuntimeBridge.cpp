@@ -104,31 +104,18 @@ namespace OSFUI
 		PublishViewsState();
 	}
 
-	std::unordered_set<std::string> Runtime::InstantiatedViewsOfMod(std::string_view a_mod) const
+	const Runtime::ViewSet* Runtime::InstantiatedViewsOfMod(std::string_view a_mod) const
 	{
-		std::unordered_set<std::string> targets;
-		for (const auto& manifest : m_views.All()) {
-			if (!m_presentation.IsInstantiated(manifest.id) && !m_surfaces.IsInstantiated(manifest.id)) {
-				continue;
-			}
-			if (Ids::EqualsCaseInsensitiveAscii(Ids::ModOf(manifest.id), a_mod)) {
-				targets.insert(manifest.id);
-			}
-		}
-		return targets;
+		const auto found = m_viewsByMod.find(a_mod);
+		return found == m_viewsByMod.end() ? nullptr : &found->second;
 	}
 
-	void Runtime::PublishModState(std::string_view a_mod, std::string_view a_key, const nlohmann::json& a_value)
+	void Runtime::PublishModState(std::string_view a_mod, std::string_view a_key, nlohmann::json&& a_value, bool a_sessionScoped)
 	{
-		if (!m_bridge) {
-			return;
+		const auto* retained = m_retainedState.Set(a_mod, a_key, std::move(a_value), a_sessionScoped);
+		if (const auto* targets = InstantiatedViewsOfMod(a_mod); m_bridge && targets) {
+			m_bridge->PublishState(*targets, a_mod, a_key, retained ? *retained : a_value);
 		}
-		const auto targets = InstantiatedViewsOfMod(a_mod);
-		if (targets.empty()) {
-			REX::DEBUG("Runtime: state '{}/{}' has no instantiated view yet - retained for the next greeting", a_mod, a_key);
-			return;
-		}
-		m_bridge->PublishState(targets, a_mod, a_key, a_value);
 	}
 
 	void Runtime::PublishViewsState(std::string_view a_viewId)

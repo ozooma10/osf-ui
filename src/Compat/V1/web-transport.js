@@ -3,6 +3,7 @@
 (() => {
   const bridge = window.osfui;
   const post = bridge.postMessage;
+  const acceptsEnvelope = Symbol.for('osfui.acceptsParsedEnvelope');
   const receiver = Object.getOwnPropertyDescriptor(bridge, 'onMessage');
   let handler = receiver.get();
   let greeted = false;
@@ -29,9 +30,10 @@
     return post(json);
   };
 
-  const receive = json => {
-    let message;
-    try { message = JSON.parse(json); } catch (_) { return handler(json); }
+  function receive(json, message) {
+    if (arguments.length < 2) {
+      try { message = JSON.parse(json); } catch (_) { return handler(json); }
+    } else if (message === undefined) return handler(json);
     if (message) {
       switch (message.kind) {
         case 'ready': message = { type: 'runtime.ready', payload: message.payload }; break;
@@ -47,8 +49,10 @@
         default: return handler(json);
       }
     }
-    handler(JSON.stringify(message));
-  };
+    if (handler[acceptsEnvelope]) handler(undefined, message);
+    else handler(JSON.stringify(message));
+  }
+  receive[acceptsEnvelope] = true;
 
   Object.defineProperty(bridge, 'onMessage', {
     configurable: true,

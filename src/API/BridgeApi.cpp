@@ -13,14 +13,6 @@ namespace OSFUI::API
 		constexpr std::size_t kMaxPendingSendsPerView = 64;
 		constexpr std::size_t kMaxQueuedReplies = 256;
 
-		const std::string* FindIdCaseInsensitive(
-			const std::unordered_set<std::string>& a_ids, std::string_view a_wanted)
-		{
-			const auto found = std::ranges::find_if(a_ids, [a_wanted](const auto& id) {
-				return Ids::EqualsCaseInsensitiveAscii(id, a_wanted);
-			});
-			return found == a_ids.end() ? nullptr : &*found;
-		}
 	}
 
 	bool IsUnreservedEndpointName(std::string_view a_name)
@@ -101,7 +93,7 @@ namespace OSFUI::API
 	bool BridgeApi::HasRelativePointer(std::string_view a_viewId)
 	{
 		std::lock_guard lock(m_mutex);
-		return m_relativePointers.contains(StringUtil::ToLowerAscii(a_viewId));
+		return m_relativePointers.contains(a_viewId);
 	}
 
 	bool BridgeApi::DispatchRelativePointer(std::string_view a_viewId,
@@ -111,7 +103,7 @@ namespace OSFUI::API
 		RelativePointerRegistration registration;
 		{
 			std::lock_guard lock(m_mutex);
-			const auto found = m_relativePointers.find(StringUtil::ToLowerAscii(a_viewId));
+			const auto found = m_relativePointers.find(a_viewId);
 			if (found == m_relativePointers.end()) return false;
 			registration = found->second;
 		}
@@ -144,7 +136,7 @@ namespace OSFUI::API
 		ViewLifecycleRegistration registration;
 		{
 			std::lock_guard lock(m_mutex);
-			const auto found = m_viewLifecycles.find(StringUtil::ToLowerAscii(a_viewId));
+			const auto found = m_viewLifecycles.find(a_viewId);
 			if (found == m_viewLifecycles.end()) return false;
 			registration = found->second;
 		}
@@ -162,14 +154,12 @@ namespace OSFUI::API
 		if (!parsed) return false;
 		auto canonicalPayload = Json::Dump(*parsed);
 		std::lock_guard lock(m_mutex);
-		std::size_t count = 0;
-		for (const auto& send : m_pendingSends) count += Ids::EqualsCaseInsensitiveAscii(send.view, a_viewId);
-		if (count >= kMaxPendingSendsPerView) {
-			const auto oldest = std::ranges::find_if(m_pendingSends,
-				[&](const PendingSend& send) { return Ids::EqualsCaseInsensitiveAscii(send.view, a_viewId); });
-			m_pendingSends.erase(oldest);
+		auto& pending = m_pendingSends[a_viewId];
+		if (pending.size() == kMaxPendingSendsPerView) pending.pop_front();
+		if (pending.empty() && (m_instantiatedViews.contains(a_viewId) || (m_viewCatalogReady && !m_knownViews.contains(a_viewId)))) {
+			m_checkSendViews.emplace(a_viewId);
 		}
-		m_pendingSends.push_back({ a_viewId, a_type, std::move(canonicalPayload) });
+		pending.push_back({ m_nextSendSequence++, {}, a_type, std::move(canonicalPayload) });
 		return true;
 	}
 
@@ -199,8 +189,8 @@ namespace OSFUI::API
 	{
 		if (!a_viewId || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
 		std::lock_guard lock(m_mutex);
-		const auto* id = FindIdCaseInsensitive(m_knownViews, a_viewId);
-		if (!id) return false;
+		const auto id = m_knownViews.find(a_viewId);
+		if (id == m_knownViews.end()) return false;
 		m_viewRequests.EnqueueView(*id, a_open);
 		return true;
 	}
@@ -209,8 +199,8 @@ namespace OSFUI::API
 	{
 		if (!a_requestId || !a_viewId || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
 		std::lock_guard lock(m_mutex);
-		const auto* id = FindIdCaseInsensitive(m_knownViews, a_viewId);
-		if (!id) return false;
+		const auto id = m_knownViews.find(a_viewId);
+		if (id == m_knownViews.end()) return false;
 		m_viewRequests.EnqueueLauncherOpen(*id, a_requestId);
 		return true;
 	}
@@ -222,21 +212,21 @@ namespace OSFUI::API
 		m_knownViews.insert(a_viewIds.begin(), a_viewIds.end());
 		m_instantiatedViews.clear();
 		m_viewCatalogReady = true;
+		for (const auto& [view, _] : m_pendingSends) m_checkSendViews.insert(view);
 	}
 
 	void BridgeApi::SetViewInstantiated(std::string_view a_viewId, bool a_instantiated)
 	{
 		std::lock_guard lock(m_mutex);
-		const auto* known = FindIdCaseInsensitive(m_knownViews, a_viewId);
-		const std::string id = known ? *known : std::string(a_viewId);
+		const auto known = m_knownViews.find(a_viewId);
+		const std::string id = known != m_knownViews.end() ? *known : std::string(a_viewId);
 		if (a_instantiated) {
 			m_instantiatedViews.emplace(id);
+			if (m_pendingSends.contains(id)) m_checkSendViews.insert(id);
 			m_legacyReadyFired = false;
 		}
 		else {
-			if (const auto* found = FindIdCaseInsensitive(m_instantiatedViews, id)) {
-				m_instantiatedViews.erase(*found);
-			}
+			m_instantiatedViews.erase(id);
 		}
 	}
 
@@ -375,6 +365,7 @@ namespace OSFUI::API
 		std::vector<std::pair<std::string, Registration>> sendsToRegister;
 		std::vector<std::pair<std::string, RequestRegistration>> requestsToRegister;
 		std::vector<PendingSend> sends;
+		std::size_t deliveredDestinations{};
 		std::vector<QueuedReply> replies;
 		std::vector<std::string> removed;
 		{
@@ -391,18 +382,22 @@ namespace OSFUI::API
 				m_dirty = false;
 			}
 			if (m_bridgeAvailable.load(std::memory_order_acquire)) {
-				// Keep the remaining sends in order.
-				auto kept = m_pendingSends.begin();
-				for (auto& send : m_pendingSends) {
-					if (const auto* canonical = FindIdCaseInsensitive(m_instantiatedViews, send.view)) {
-						send.view = *canonical;
-						sends.push_back(std::move(send));
-					} else if (!m_viewCatalogReady || FindIdCaseInsensitive(m_knownViews, send.view)) {
-						if (&*kept != &send) *kept = std::move(send);
-						++kept;
+				for (const auto& view : m_checkSendViews) {
+					auto pending = m_pendingSends.find(view);
+					if (pending == m_pendingSends.end()) continue;
+					const auto canonical = m_instantiatedViews.find(view);
+					if (canonical != m_instantiatedViews.end()) {
+						++deliveredDestinations;
+						for (auto& send : pending->second) {
+							send.view = *canonical;
+							sends.push_back(std::move(send));
+						}
+					} else if (!m_viewCatalogReady || m_knownViews.contains(view)) {
+						continue; // waking this destination again requires an instantiation or catalog change
 					}
+					m_pendingSends.erase(pending);
 				}
-				m_pendingSends.erase(kept, m_pendingSends.end());
+				m_checkSendViews.clear();
 				replies.swap(m_queuedReplies);
 			}
 		}
@@ -422,6 +417,8 @@ namespace OSFUI::API
 					DispatchRequest(name, registration, payload, source);
 				});
 			}
+			// Reconstruct producer FIFO order across destinations that became deliverable together.
+			if (deliveredDestinations > 1) std::ranges::sort(sends, {}, &PendingSend::sequence);
 			for (const auto& send : sends)
 				bridge->EmitJson(send.view, send.type, send.payloadJson);
 			for (const auto& reply : replies) {
@@ -432,6 +429,7 @@ namespace OSFUI::API
 				}
 			}
 		}
+		if (!m_bridgeAvailable.load(std::memory_order_acquire) || m_legacyReadyFired.load(std::memory_order_acquire)) return;
 		// Frozen V1 readiness callback; the dispatch lock makes replacing it wait for an in-flight call.
 		std::lock_guard dispatchLock(m_callbackDispatchMutex);
 		LegacyReadyFn ready = nullptr;

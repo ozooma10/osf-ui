@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -13,6 +15,26 @@ namespace OSFUI::StringUtil
 			return (a_c >= 'A' && a_c <= 'Z') ? static_cast<char>(a_c + 32) : a_c;
 		}
 	}
+
+	struct StringHash
+	{
+		using is_transparent = void;
+		std::size_t operator()(std::string_view value) const noexcept { return std::hash<std::string_view>{}(value); }
+	};
+
+	struct FoldedHash
+	{
+		using is_transparent = void;
+		std::size_t operator()(std::string_view value) const noexcept
+		{
+			std::uint64_t hash = 14695981039346656037ull;
+			for (char c : value) {
+				hash ^= static_cast<unsigned char>(detail::LowerAsciiChar(c));
+				hash *= 1099511628211ull;
+			}
+			return static_cast<std::size_t>(hash);
+		}
+	};
 
 	// Owning ASCII lowercase copy; non-A-Z bytes are unchanged.
 	[[nodiscard]] inline std::string ToLowerAscii(std::string_view a_s)
@@ -36,6 +58,15 @@ namespace OSFUI::StringUtil
 		}
 		return true;
 	}
+
+	struct FoldedEqual
+	{
+		using is_transparent = void;
+		bool operator()(std::string_view left, std::string_view right) const noexcept
+		{
+			return EqualsCaseInsensitiveAscii(left, right);
+		}
+	};
 
 	namespace detail
 	{

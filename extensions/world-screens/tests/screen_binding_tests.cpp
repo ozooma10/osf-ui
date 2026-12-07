@@ -34,6 +34,12 @@ void Check(bool condition, const char* name) {
 }
 int main() {
     namespace S=OSFUI::ScreenBindings;
+    std::uint64_t demandRevision{};
+    std::vector<std::uint32_t> demand;
+    const auto hasDemand = [&](std::uint32_t a, std::uint32_t b) {
+        S::CopyDemandIfChanged(demandRevision, demand);
+        return demand == std::vector<std::uint32_t>{a, b};
+    };
     RE::TESForm base; base.id=0x6000800;
     RE::NiNode source, aRoot, bRoot, rebuilt, reused, unknown;
     RE::TESObjectREFR a,b,aReplacement,aReuse;
@@ -41,6 +47,7 @@ int main() {
     b.id=0xFF001002; b.data.objectReference=&base; b.scene=&bRoot;
     RE::TESForm::forms={{a.id,&a},{b.id,&b}};
     S::Enable({"mod/a","mod/b"},std::vector<std::uint32_t>{base.id});
+    Check(hasDemand(0,0),"configured feed order includes zero-demand views");
     Check(!S::Bind(a.id,"mod/a"),"unobserved references are refused");
     S::OnSetup(&a,&aRoot,&aRoot);
     Check(!S::Bind(a.id,"mod/a"),"shared cached graph is refused");
@@ -58,8 +65,11 @@ int main() {
     S::Tick();
     Check(S::Resolve(aToken)->ready,"applied binding can admit input");
     Check(aRoot.material==28 && bRoot.material==28,"both mirrors apply their output");
-    Check(S::CountBindings()==std::unordered_map<std::string,std::uint32_t>{{"mod/a",2}},
+    Check(hasDemand(2,0),
         "binding count includes each mirror independently of their shared feed");
+    const auto unchangedRevision = demandRevision;
+    Check(S::Bind(a.id,"mod/a")==aToken && hasDemand(2,0) && demandRevision==unchangedRevision,
+        "idempotent bind and stable scene keep the same demand revision");
     const auto appliedBefore=BindingTest::applied;
     S::OnSetup(&a,&aRoot,nullptr);
     Check(BindingTest::applied==appliedBefore,"unchanged appearance callback skips redundant material lookup and setter");
@@ -84,7 +94,7 @@ int main() {
         "selected graph invalidation ends a forwarded or active interaction despite a healthy mirror");
     Check(I::Decide(false,false,S::Resolve(aToken),"mod/a",false)==I::Action::Wait,
         "unforwarded interaction can wait for selected graph recovery");
-    Check(S::CountBindings().at("mod/a")==2,"logical screen count includes an unready reference");
+    Check(hasDemand(2,0),"logical screen count includes an unready reference");
     a.scene=&aRoot;
     aRoot.material=491362;
     S::OnSetup(&a,&aRoot,&source);
@@ -106,7 +116,7 @@ int main() {
     Check(S::Unbind(aToken) && !S::Unbind(aToken),"unbind invalidates its token once");
     S::Tick();
     Check(aRoot.material==491362 && bRoot.material==28,"unbind restores only its own monitor");
-    Check(S::CountBindings().at("mod/a")==1,"unbind removes only its own logical screen count");
+    Check(hasDemand(1,0),"unbind removes only its own logical screen count");
     const auto nextToken=S::Bind(a.id,"mod/b");
     Check(nextToken>aToken,"tokens are not reused");
     Check(!S::Resolve(aToken) && !S::Resolve(nextToken)->ready,"replacement invalidates input and waits for its own material");
@@ -115,7 +125,7 @@ int main() {
     const auto queued=BindingTest::enqueued;
     S::Tick();
     Check(Token(a.id)==nextToken && BindingTest::enqueued==queued,"unloaded reference retains selection without enqueue");
-    Check(S::CountBindings()==std::unordered_map<std::string,std::uint32_t>{{"mod/a",1},{"mod/b",1}},
+    Check(hasDemand(1,1),
         "logical counts retain unloaded references on their selected view");
     aReplacement.id=a.id; aReplacement.data.objectReference=&base; aReplacement.scene=&rebuilt;
     RE::TESForm::forms[a.id]=&aReplacement;
@@ -132,7 +142,7 @@ int main() {
     Check(unknown.material==31,"new graph can bind after isolation proof");
     // Logical deletion precedes an unrelated object's reuse of the same ID.
     S::Invalidate(a.id);
-    Check(!Token(a.id) && !S::Unbind(nextToken),"deletion invalidates stale token");
+    Check(!Token(a.id) && !S::Unbind(nextToken) && hasDemand(1,0),"deletion invalidates stale token and drops demand");
     aReuse.id=a.id; aReuse.data.objectReference=&base; aReuse.scene=&reused;
     RE::TESForm::forms[a.id]=&aReuse;
     S::OnSetup(&aReuse,&reused,&source);
@@ -145,7 +155,7 @@ int main() {
     Check(!Token(a.id) && !Token(b.id),"load begin clears old token authority");
     Check(!S::Unbind(reuseToken) && !S::Unbind(bToken),"old tokens are rejected during load");
     Check(!S::Bind(a.id,"mod/a"),"binding is suspended during load");
-    Check(S::CountBindings().empty(),"session replacement clears logical screen counts");
+    Check(hasDemand(0,0),"session replacement clears logical screen counts");
     const auto beforeLoad=BindingTest::enqueued;
     S::Tick();
     Check(BindingTest::enqueued==beforeLoad,"no explicit appearance work queued during load");
@@ -162,9 +172,9 @@ int main() {
     const auto first=S::Bind(a.id,"mod/a"); S::Tick();
     const auto changed=S::Bind(a.id,"mod/b"); S::Tick();
     Check(changed>first && !S::Unbind(first) && reused.material==31,"selection replacement retires old handle and applies new view");
-    Check(S::CountBindings()==std::unordered_map<std::string,std::uint32_t>{{"mod/b",1}},"browser demand follows the selected company");
+    Check(hasDemand(0,1),"browser demand follows the selected company");
     S::Unbind(changed); S::Tick();
-    Check(S::CountBindings().empty() && reused.material==491362,"last unbind releases browser demand and restores original");
+    Check(hasDemand(0,0) && reused.material==491362,"last unbind releases browser demand and restores original");
     const auto missingMaterial=S::Bind(a.id,"mod/a"); S::Tick();
     reused.material=0;
     S::OnSetup(&aReuse,&reused,nullptr);

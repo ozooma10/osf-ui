@@ -35,7 +35,7 @@ namespace OSFUI
 		m_viewRecovery.Clear(id);
 		NavigateView(a_manifest);
 		m_presentation.AddInstantiated({ id, a_manifest.kind, a_manifest.capturesInput, a_manifest.pausesGame, a_manifest.order });
-		UpdateDevViewReloadMods();
+		RefreshInstantiatedViews();
 
 		REX::INFO("Runtime: view '{}' instantiated {} ({}, capturesInput={}, pausesGame={})", id, a_reason, a_manifest.kind == ViewKind::Hud ? "hud" : "menu", a_manifest.capturesInput, a_manifest.pausesGame);
 		if (m_bridge) {
@@ -133,7 +133,7 @@ namespace OSFUI
 		if (m_presentation.RemoveInstantiated(a_id)) {
 			ApplyViewPresentationPolicy();  // crash teardown may need to release input/pause now
 		}
-		UpdateDevViewReloadMods();
+		RefreshInstantiatedViews();
 		API::BridgeApi::Get().SetViewInstantiated(a_id, false);
 		UpdateBridgeAvailability();
 		if (m_bridge) {
@@ -169,17 +169,21 @@ namespace OSFUI
 		m_renderer->OpenDevTools(*active);
 	}
 
-	void Runtime::UpdateDevViewReloadMods()
+	void Runtime::RefreshInstantiatedViews()
 	{
-		if (!m_devViewReload) return;
-
+		m_viewsByMod.clear();
+		m_legacyViews.clear();
 		std::vector<std::string> mods;
 		for (const auto& manifest : m_views.All()) {
-			if (m_presentation.IsInstantiated(manifest.id) || m_surfaces.IsInstantiated(manifest.id)) {
-				mods.emplace_back(Ids::ModOf(manifest.id));
+			const bool overlay = m_presentation.IsInstantiated(manifest.id);
+			if (overlay || m_surfaces.IsInstantiated(manifest.id)) {
+				const auto mod = Ids::ModOf(manifest.id);
+				m_viewsByMod[std::string(mod)].insert(manifest.id);
+				if (manifest.legacy && overlay) m_legacyViews.push_back(manifest.id);
+				if (m_devViewReload) mods.emplace_back(mod);
 			}
 		}
-		m_devViewReload->SetMods(std::move(mods));
+		if (m_devViewReload) m_devViewReload->SetMods(std::move(mods));
 	}
 
 	void Runtime::PumpDevViewReload()

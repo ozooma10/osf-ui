@@ -1,5 +1,7 @@
 #include "Views/Dev/DevViewFiles.h"
+#include "Views/Dev/DevViewReloadWorker.h"
 
+#include <atomic>
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -18,6 +20,55 @@ namespace
 	{
 		std::ifstream in(a_path, std::ios::binary);
 		return { std::istreambuf_iterator<char>(in), {} };
+	}
+
+	void CheckWorker(const std::filesystem::path& root)
+	{
+		using namespace std::chrono_literals;
+		const auto mod = root / "widgets";
+		Write(mod / "panel" / "first.js", "one");
+		std::atomic_uint attempts{};
+		std::atomic_bool failNext{};
+		OSFUI::DevViewReloadWorker worker(root, [&](std::string_view name) {
+			assert(name == "widgets");
+			++attempts;
+			return !failNext.exchange(false);
+		});
+		const auto waitForReload = [&] {
+			const auto deadline = std::chrono::steady_clock::now() + 15s;
+			while (std::chrono::steady_clock::now() < deadline) {
+				const auto completed = worker.DrainCompleted();
+				if (!completed.empty()) {
+					assert((completed == std::vector<std::string>{"widgets"}));
+					return;
+				}
+				std::this_thread::sleep_for(10ms);
+			}
+			assert(false && "watcher did not reload a changed mod");
+		};
+		worker.SetMods({"widgets"});
+		waitForReload();
+		assert(attempts == 1);
+		Write(mod / "panel" / "manifest.json", "{}");
+		std::this_thread::sleep_for(750ms);
+		assert(attempts == 1);
+
+		// An atomic asset rename and a failed refresh must lead to one completion,
+		// even if the writer makes no further edits after the failure.
+		failNext = true;
+		std::filesystem::rename(mod / "panel" / "first.js", mod / "panel" / "second.js");
+		waitForReload();
+		assert(attempts == 3);
+
+		// Watches can stay attached to the old directory when a tool replaces it.
+		const auto replacement = root / "replacement";
+		Write(replacement / "fresh.js", "rebuilt");
+		std::filesystem::rename(mod, root / "previous");
+		std::filesystem::rename(replacement, mod);
+		waitForReload();
+		std::filesystem::rename(mod / "fresh.js", mod / "updated.js");
+		waitForReload();
+		assert(attempts == 5);
 	}
 }  // namespace
 
@@ -89,6 +140,7 @@ int main()
 	assert(OSFUI::DevViewFiles::ReplaceTree(unicodeSource, unicodeMirror, error));
 	assert(Read(unicodeMirror / unicodeName) == "unicode asset");
 
+	CheckWorker(root / "watched");
 	fs::remove_all(root);
 	std::cout << "dev_view_files_tests: ok\n";
 	return 0;

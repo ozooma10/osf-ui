@@ -27,22 +27,28 @@
     return document.querySelector("[data-nav-modal]") || document;
   }
 
-  function candidates() {
+  function candidates(root = navRoot(), rows = null, exclude = null) {
     const list = [];
-    for (const el of navRoot().querySelectorAll(
+    for (const el of root.querySelectorAll(
       "button, input, select, textarea, a[href], [tabindex]")) {
-      if (el.disabled || el.tabIndex < 0) continue;
+      if (el === exclude || el.disabled || el.tabIndex < 0) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) continue;
       if (getComputedStyle(el).opacity === "0") continue;
-      list.push({ el, r, band: bandOf(el, r) });
+      list.push({ el, r, band: rows ? bandOf(el, r, rows) : r });
     }
     return list;
   }
 
-  function bandOf(el, r) {
+  function bandOf(el, r, rows) {
     const row = el.closest && el.closest(".row");
-    return row ? row.getBoundingClientRect() : r;
+    if (!row) return r;
+    let band = rows.get(row);
+    if (!band) {
+      band = row === el ? r : row.getBoundingClientRect();
+      rows.set(row, band);
+    }
+    return band;
   }
 
   const cx = (r) => r.left + r.width / 2;
@@ -175,13 +181,13 @@
 
     e.preventDefault();
     html.classList.add("padnav-kb");
-    const cands = candidates();
+    const rows = active ? new Map() : null; // valid for this key event, including after a scroll
+    const cands = candidates(modal || document, rows, active);
     if (!cands.length) return;
     let next;
     if (active) {
       const fromR = active.getBoundingClientRect();
-      next = pickDirectional(fromR, bandOf(active, fromR), name,
-        cands.filter((c) => c.el !== active));
+      next = pickDirectional(fromR, bandOf(active, fromR, rows), name, cands);
     } else if (lastRect) {
       // A re-render dropped focus: resume near where it last was.
       next = nearest(lastRect, cands);

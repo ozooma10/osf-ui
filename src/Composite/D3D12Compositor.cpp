@@ -10,11 +10,11 @@
 
 #include "Composite/D3D12Prologue.h" 
 
-#include <d3dcompiler.h>
+#include "OverlayVS.h"
+#include "OverlayPS.h"
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <iterator>
 #include <mutex>
 #include <span>
@@ -29,43 +29,11 @@ namespace OSFUI
 
 		using osfui::win32::SafeRelease;
 
-		// Fullscreen triangle from SV_VertexID; UV (0,0) is top-left.
-		constexpr const char* kVertexShader = R"(
-struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
-VSOut main(uint id : SV_VertexID) {
-    VSOut o;
-    o.uv  = float2((id << 1) & 2, id & 2);
-    o.pos = float4(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0, 0.0, 1.0);
-    return o;
-}
-)";
-
-		// Premultiplied BGRA8; blending is in the PSO.
-		constexpr const char* kPixelShader = R"(
-Texture2D    gTex : register(t0);
-SamplerState gSmp : register(s0);
-float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
-    return gTex.Sample(gSmp, uv);
-}
-)";
-
 		std::atomic<void*> g_overlay{ nullptr };  // D3D12Compositor::Impl*, published once setup succeeds
 
 		using ExecuteCommandListsFn = void (STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 		std::atomic<ExecuteCommandListsFn> g_origExecuteCommandLists{ nullptr };
 		constexpr std::size_t kExecuteCommandListsSlot = 10;
-
-		[[nodiscard]] ID3DBlob* CompileShader(const char* a_src, const char* a_entry, const char* a_target)
-		{
-			ID3DBlob* code = nullptr;
-			ID3DBlob* errors = nullptr;
-			const auto hr = ::D3DCompile(a_src, std::strlen(a_src), nullptr, nullptr, nullptr, a_entry, a_target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-			if (FAILED(hr)) {
-				REX::ERROR("D3D12Compositor: shader '{}' compile failed (hr=0x{:08X}): {}", a_target, static_cast<std::uint32_t>(hr), errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
-			}
-			SafeRelease(errors);
-			return code;
-		}
 
 		struct DrawResources
 		{
@@ -84,8 +52,6 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 			ID3D12DescriptorHeap* srvHeap{ nullptr };
 			std::uint32_t srvStride{ 0 };
 			ID3D12DescriptorHeap* rtvHeap{ nullptr };
-			ID3DBlob* vsBlob{ nullptr };
-			ID3DBlob* psBlob{ nullptr };
 
 			bool Create(ID3D12Device* a_device)
 			{
@@ -135,12 +101,6 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 					return false;
 				}
 
-				vsBlob = CompileShader(kVertexShader, "main", "vs_5_0");
-				psBlob = CompileShader(kPixelShader, "main", "ps_5_0");
-				if (!vsBlob || !psBlob) {
-					return false;
-				}
-
 				D3D12_DESCRIPTOR_HEAP_DESC srvDesc{};
 				srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 				srvDesc.NumDescriptors = SharedRingDesc::kMaxSlots;
@@ -179,8 +139,8 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 
 				D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
 				desc.pRootSignature = rootSignature;
-				desc.VS = { vsBlob->GetBufferPointer(), vsBlob->GetBufferSize() };
-				desc.PS = { psBlob->GetBufferPointer(), psBlob->GetBufferSize() };
+				desc.VS = { OverlayVS, sizeof(OverlayVS) };
+				desc.PS = { OverlayPS, sizeof(OverlayPS) };
 				desc.SampleMask = UINT_MAX;
 				desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
 				desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
@@ -222,8 +182,6 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 				SafeRelease(rootSignature);
 				SafeRelease(srvHeap);
 				SafeRelease(rtvHeap);
-				SafeRelease(vsBlob);
-				SafeRelease(psBlob);
 
 			}
 		};
@@ -265,9 +223,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 			ID3D12CommandQueue* queue;
 			ID3D12Fence* fence;
 			std::uint64_t nextValue{ 1 };
+			std::uint64_t outstanding{ 0 }, retired{ 0 };
 		};
 		std::mutex timelineMutex;
 		std::vector<QueueTimeline> timelines;
+		std::atomic_bool hasOutstandingSignals{ false };
 		bool completionFailureLogged{ false }; // timelineMutex
 
 
@@ -313,7 +273,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 		// Active source/descriptors are guarded by sharedRing.drawMutex. The reader list
 		// retains both until their GPU reads finish and is guarded by timelineMutex.
 		std::shared_ptr<SurfaceDrawResources> fullscreen;
-		std::atomic_bool fullscreenRequested{ false };
+		SurfaceFrames* requestedFullscreen{ nullptr }; // tick-thread identity, owned by fullscreen while attached
+		bool overlayVisible{ false }; // tick thread
+		std::atomic_bool drawRequested{ false };
 		std::vector<std::shared_ptr<SurfaceDrawResources>> surfaceReaders;
 		std::atomic_bool hasSurfaceReaders{ false };
 		bool fullscreenDrawLogged{ false }; // guarded by sharedRing.drawMutex
@@ -338,19 +300,32 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 
 		void PollCompletions()
 		{
+			if (!hasOutstandingSignals.load(std::memory_order_acquire) && !hasSurfaceReaders.load(std::memory_order_acquire)) return;
 			std::scoped_lock lock(timelineMutex);
 			PollCompletionsLocked();
 		}
 
 		void PollCompletionsLocked()
 		{
+			bool outstanding = false;
 			for (auto& timeline : timelines) {
+				if (!timeline.outstanding) continue;
 				const auto completed = timeline.fence->GetCompletedValue();
+				if (completed == UINT64_MAX) {
+					// Device loss is terminal for this fence and proves no read completed.
+					timeline.outstanding = 0;
+					continue;
+				}
+				if (completed >= timeline.outstanding) timeline.outstanding = 0;
+				else outstanding = true;
+				if (completed <= timeline.retired) continue;
+				timeline.retired = completed;
 				frames->Completed(reinterpret_cast<std::uintptr_t>(timeline.queue), completed);
 				for (const auto& reader : surfaceReaders) {
 					reader->frames->Consumer()->Completed(reinterpret_cast<std::uintptr_t>(timeline.queue), completed);
 				}
 			}
+			hasOutstandingSignals.store(outstanding, std::memory_order_release);
 			// A reader stays until its reads finish; drawing re-adds the active source.
 			std::erase_if(surfaceReaders, [](const auto& a_reader) {
 				if (a_reader->frames->Consumer()->HasReads()) return false;
@@ -368,8 +343,10 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 			constexpr UINT kInlineLists = 32;
 			std::array<std::uintptr_t, kInlineLists> inlineLists;
 			std::vector<std::uintptr_t> spilledLists;
-			std::span<std::uintptr_t> lists{ inlineLists.data(), a_count };
-			if (a_count > kInlineLists) {
+			std::span<std::uintptr_t> lists;
+			if (a_count <= kInlineLists) {
+				lists = { inlineLists.data(), a_count };
+			} else {
 				spilledLists.resize(a_count);
 				lists = spilledLists;
 			}
@@ -399,6 +376,10 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 			if (SUCCEEDED(hr)) {
 				value = timeline->nextValue++;
 				hr = a_queue->Signal(timeline->fence, value);
+				if (SUCCEEDED(hr)) {
+					timeline->outstanding = value;
+					hasOutstandingSignals.store(true, std::memory_order_release);
+				}
 			}
 			if (FAILED(hr) && !completionFailureLogged) {
 				completionFailureLogged = true;
@@ -504,6 +485,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 				return;
 			}
 
+			// Both formats are known before the render pass. A failed format leaves the other usable.
+			for (const auto& pipeline : draw.pipelines) draw.EnsurePipeline(engine.device, pipeline.format);
+
 			if (!InstallQueueHook()) {
 				REX::ERROR("D3D12Compositor: setup failed; overlay disabled this session");
 				return;
@@ -515,13 +499,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 		}
 
 		// Call after ScaleformEnd, before the target transitions. Replaces RT, viewport and scissor.
-		[[nodiscard]] bool RecordOverlay(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer)
+		[[nodiscard]] bool RecordOverlay(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer, const D3D12_RESOURCE_DESC& desc)
 		{
 			if (!setupOk || !draw.rtvHeap || !a_buffer) {
 				return false;
 			}
-
-			const auto desc = a_buffer->GetDesc();
 
 			std::scoped_lock ring(sharedRing.drawMutex);
 			if (fullscreen) return RecordFullscreen(a_list, a_buffer, desc);
@@ -647,19 +629,18 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 	void D3D12Compositor::Update()
 	{
 		m_impl->PollCompletions();
-		if (!m_impl->frames->HasPendingRing() && !m_impl->fullscreenRequested.load()) return;
+		const bool pendingRing = m_impl->frames->HasPendingRing();
+		if (!pendingRing && !m_impl->requestedFullscreen) return;
 		m_impl->EnsureSetup();
-		if (m_impl->setupOk) m_impl->EnsureSharedRing();
+		if (pendingRing && m_impl->setupOk) m_impl->EnsureSharedRing();
 	}
 
 	void D3D12Compositor::SetFullscreenSource(std::shared_ptr<SurfaceFrames> a_source)
 	{
-		// Called every tick. Only this thread writes fullscreenRequested, so skip the draw
-		// lock (held by the render thread while recording) when nothing is or was attached.
-		if (!a_source && !m_impl->fullscreenRequested.load()) return;
+		// Only this thread changes the source. Steady fullscreen and hidden ticks can
+		// both skip the mutex held by the render thread while it records commands.
+		if (m_impl->requestedFullscreen == a_source.get()) return;
 		std::scoped_lock ring(m_impl->sharedRing.drawMutex);
-		if ((!m_impl->fullscreen && !a_source) || (m_impl->fullscreen && m_impl->fullscreen->frames == a_source)) return;
-		m_impl->fullscreenRequested.store(a_source != nullptr);
 		if (a_source) {
 			// Reopening a source whose previous draw is still in flight can reuse its heap.
 			std::scoped_lock lock(m_impl->timelineMutex);
@@ -670,18 +651,28 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 		} else {
 			m_impl->fullscreen.reset();
 		}
+		m_impl->requestedFullscreen = m_impl->fullscreen ? m_impl->fullscreen->frames.get() : nullptr;
+		m_impl->drawRequested.store(m_impl->overlayVisible || m_impl->requestedFullscreen, std::memory_order_release);
 		REX::INFO("D3D12Compositor: fullscreen surface {}", m_impl->fullscreen ? "attached" : "detached");
 	}
 
-	bool RecordOverlayIntoRenderTarget(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer)
+	bool OverlayDrawRequested()
 	{
 		auto* self = static_cast<D3D12Compositor::Impl*>(g_overlay.load(std::memory_order_acquire));
-		return self && a_list && a_buffer && self->RecordOverlay(a_list, a_buffer);
+		return self && self->drawRequested.load(std::memory_order_acquire);
+	}
+
+	bool RecordOverlayIntoRenderTarget(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer, const D3D12_RESOURCE_DESC& a_desc)
+	{
+		auto* self = static_cast<D3D12Compositor::Impl*>(g_overlay.load(std::memory_order_acquire));
+		return self && a_list && a_buffer && self->RecordOverlay(a_list, a_buffer, a_desc);
 	}
 
 	void D3D12Compositor::SetVisible(bool a_visible)
 	{
 		m_impl->frames->SetVisible(a_visible);
+		m_impl->overlayVisible = a_visible;
+		m_impl->drawRequested.store(a_visible || m_impl->requestedFullscreen, std::memory_order_release);
 	}
 
 	bool D3D12Compositor::PreparedFrameReady(std::uint32_t a_width, std::uint32_t a_height) const

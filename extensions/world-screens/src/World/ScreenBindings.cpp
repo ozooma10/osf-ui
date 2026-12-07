@@ -3,6 +3,8 @@
 #include "World/WorldAssets.h"
 #include "RE/N/NiNode.h"
 #include "REX/FModule.h"
+#include <atomic>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace OSFUI::ScreenBindings
@@ -19,11 +21,20 @@ namespace OSFUI::ScreenBindings
         };
         std::mutex mutex;
         std::unordered_map<std::uint32_t, Binding> bindings;
-        std::unordered_set<std::string> views;
+        std::unordered_map<std::string, std::size_t> viewIndices;
+        std::vector<std::uint32_t> counts;
+        std::atomic<std::uint64_t> demandRevision{};
         std::uint32_t nextToken{1};
         bool enabled{};
         bool replacingSession{};
         std::unordered_set<std::uint32_t> bases;
+
+        void RemoveDemand(const Binding& binding)
+        {
+            if (!binding.token) return;
+            const auto view = viewIndices.find(binding.view);
+            if (view != viewIndices.end()) --counts[view->second];
+        }
 
         bool Admitted(RE::TESObjectREFR* ref)
         {
@@ -35,6 +46,8 @@ namespace OSFUI::ScreenBindings
         // Run with mutex held. Retires every token; keeps only bindings whose original material must be restored.
         void RetireTokens()
         {
+            std::ranges::fill(counts, 0u);
+            ++demandRevision;
             for (auto it=bindings.begin();it!=bindings.end();) {
                 if (!it->second.applied) { it=bindings.erase(it); continue; }
                 auto& binding=it++->second;
@@ -60,7 +73,15 @@ namespace OSFUI::ScreenBindings
     void Enable(std::vector<std::string> a_views, std::vector<std::uint32_t> a_bases)
     {
         std::lock_guard lock(mutex);
-        views = {a_views.begin(),a_views.end()};
+        viewIndices.clear();
+        counts.assign(a_views.size(), 0);
+        for (std::size_t i = 0; i < a_views.size(); ++i)
+            viewIndices.emplace(std::move(a_views[i]), i);
+        for (const auto& [_, binding] : bindings) {
+            const auto view = viewIndices.find(binding.view);
+            if (binding.token && view != viewIndices.end()) ++counts[view->second];
+        }
+        ++demandRevision;
         enabled = ScreenMaterial::Supported();
         bases = {a_bases.begin(), a_bases.end()};
     }
@@ -68,13 +89,19 @@ namespace OSFUI::ScreenBindings
     std::uint32_t Bind(std::uint32_t a_ref, std::string_view a_view)
     {
         std::lock_guard lock(mutex);
-        if (!enabled || replacingSession || !a_ref || !views.contains(std::string(a_view)) || nextToken >= 0x7FFFFFFF ||
-            !bindings.contains(a_ref) ||
-            !bindings.at(a_ref).privateGeometry || !bindings.at(a_ref).original) return 0;
-        auto& binding=bindings[a_ref];
+        if (!enabled || replacingSession || !a_ref || nextToken >= 0x7FFFFFFF) return 0;
+        const auto view = viewIndices.find(std::string(a_view));
+        const auto found = bindings.find(a_ref);
+        if (view == viewIndices.end() || found == bindings.end() ||
+            !found->second.privateGeometry || !found->second.original) return 0;
+        auto& binding=found->second;
         if (binding.token && binding.view == a_view) return binding.token;
+        auto nextView = view->first;
+        RemoveDemand(binding);
         binding.token=nextToken++;
-        binding.view=a_view;
+        binding.view=std::move(nextView);
+        ++counts[view->second];
+        ++demandRevision;
         binding.refresh=true;
         REX::INFO("ScreenBindings: bound reference {} token {} view '{}'",a_ref,binding.token,binding.view);
         return binding.token;
@@ -86,6 +113,8 @@ namespace OSFUI::ScreenBindings
         std::lock_guard lock(mutex);
         for (auto& [ref,binding] : bindings) {
             if (binding.token != a_token) continue;
+            RemoveDemand(binding);
+            ++demandRevision;
             binding.token=0;
             binding.view.clear();
             binding.refresh=true;
@@ -107,6 +136,10 @@ namespace OSFUI::ScreenBindings
         std::lock_guard lock(mutex);
         if (const auto it=bindings.find(a_ref); it!=bindings.end()) {
             REX::INFO("ScreenBindings: invalidated reference {} token {}", a_ref, it->second.token);
+            if (it->second.token) {
+                RemoveDemand(it->second);
+                ++demandRevision;
+            }
             bindings.erase(it);
         }
     }
@@ -128,14 +161,12 @@ namespace OSFUI::ScreenBindings
         for (auto& [id,binding]:bindings) binding.refresh=true;
     }
 
-    std::unordered_map<std::string,std::uint32_t> CountBindings()
+    void CopyDemandIfChanged(std::uint64_t& revision, std::vector<std::uint32_t>& snapshot)
     {
+        if (revision == demandRevision.load(std::memory_order_acquire)) return;
         std::lock_guard lock(mutex);
-        std::unordered_map<std::string,std::uint32_t> result;
-        if (!enabled || replacingSession) return result;
-        for (const auto& [_,binding]:bindings)
-            if (binding.token) ++result[binding.view];
-        return result;
+        snapshot = counts;
+        revision = demandRevision.load(std::memory_order_relaxed);
     }
 
     std::optional<Selection> Resolve(std::uint32_t a_token)
@@ -246,7 +277,14 @@ namespace OSFUI::ScreenBindings
                 std::lock_guard lock(mutex);
                 const auto it=bindings.find(id);
                 if (replacingSession || it==bindings.end()) continue;
-                if (!Admitted(ref)) { bindings.erase(it); continue; }
+                if (!Admitted(ref)) {
+                    if (it->second.token) {
+                        RemoveDemand(it->second);
+                        ++demandRevision;
+                    }
+                    bindings.erase(it);
+                    continue;
+                }
                 it->second.refresh=false;
             }
             enqueue(&ref);

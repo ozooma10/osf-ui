@@ -39,6 +39,7 @@ namespace OSFUI::UiPass
 		// After native ScaleformEnd: the UI texture is still RENDER_TARGET, before the graph transitions it.
 		void RecordOverlayAfterEnd(void* a_graph)
 		{
+			if (!OverlayDrawRequested()) return;
 			// ScaleformBegin binds the UI layer as the HAL target; End leaves it bound.
 			const auto* halTarget = RE::CreationRendererPrivate::ScaleformRenderTarget::GetCurrent();
 			const auto* renderTarget = halTarget && halTarget->data ? halTarget->data->colorTarget : nullptr;
@@ -56,7 +57,8 @@ namespace OSFUI::UiPass
 			}
 			auto* list = reinterpret_cast<ID3D12GraphicsCommandList*>(context->commandList);
 			auto* resource = reinterpret_cast<ID3D12Resource*>(renderTarget->texture->resource);
-			if (const auto desc = resource->GetDesc(); !IsUiRenderTarget(desc)) {
+			const auto desc = resource->GetDesc();
+			if (!IsUiRenderTarget(desc)) {
 				if (!g_directTargetRejectedLogged.exchange(true, std::memory_order_relaxed)) {
 					REX::WARN("[UiPass] skipped ScaleformEnd target {}x{} (format {}, dimension {}, flags 0x{:X}); not a drawable UI layer",
 						static_cast<std::uint64_t>(desc.Width), desc.Height, static_cast<unsigned>(desc.Format),
@@ -65,7 +67,7 @@ namespace OSFUI::UiPass
 				return;
 			}
 
-			if (!RecordOverlayIntoRenderTarget(list, resource)) {
+			if (!RecordOverlayIntoRenderTarget(list, resource, desc)) {
 				// Early-outs happen before heaps are rebound.
 				return;
 			}

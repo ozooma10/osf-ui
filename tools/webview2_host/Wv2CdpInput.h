@@ -18,11 +18,14 @@ namespace osfui::webview2
 		using Completion = std::function<void(bool)>;
 		using Task = std::function<void(Completion)>;
 		using Dispatch = std::function<void(const std::string&, const nlohmann::json&, Completion)>;
-		CdpInputQueue(Dispatch a_dispatch, std::function<void()> a_failure) :
-			m_dispatch(std::move(a_dispatch)), m_failure(std::move(a_failure)) {}
-		void CheckTimeout(std::chrono::steady_clock::time_point a_now = std::chrono::steady_clock::now())
+		using Clock = std::chrono::steady_clock;
+		CdpInputQueue(Dispatch a_dispatch, std::function<void()> a_failure,
+			std::function<void(Clock::time_point)> a_schedule = {}) :
+			m_dispatch(std::move(a_dispatch)), m_failure(std::move(a_failure)), m_schedule(std::move(a_schedule)) {}
+		Clock::time_point CheckTimeout(Clock::time_point a_now)
 		{
-			if (!m_closed && m_busy && a_now - m_started > std::chrono::seconds(5)) Fail();
+			if (!m_closed && m_busy && a_now >= m_deadline) Fail();
+			return !m_closed && m_busy ? m_deadline : Clock::time_point::max();
 		}
 
 		void Push(std::string a_method, nlohmann::json a_params)
@@ -60,7 +63,8 @@ namespace osfui::webview2
 		{
 			if (m_closed || m_busy || m_pending.empty()) return;
 			m_busy = true;
-			m_started = std::chrono::steady_clock::now();
+			m_deadline = Clock::now() + std::chrono::seconds(5);
+			if (m_schedule) m_schedule(m_deadline);
 			// Keep arguments alive even if a synchronous failure closes the queue.
 			const auto command = m_pending.front();
 			command([self = shared_from_this()](bool ok) {
@@ -73,9 +77,10 @@ namespace osfui::webview2
 		}
 		Dispatch m_dispatch;
 		std::function<void()> m_failure;
+		std::function<void(Clock::time_point)> m_schedule;
 		std::deque<Task> m_pending;
 		bool m_busy{ false }, m_closed{ false };
-		std::chrono::steady_clock::time_point m_started;
+		Clock::time_point m_deadline{};
 	};
 
 	inline nlohmann::json CdpKeyParams(const msg::Keyboard& a_key)

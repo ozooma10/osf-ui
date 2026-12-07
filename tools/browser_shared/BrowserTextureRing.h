@@ -25,7 +25,7 @@ namespace osfui::browser
 	{
 	public:
 		// Queues without pipe I/O. The batch closes duplicated game handles unless written.
-		using Send = std::function<bool(const nlohmann::json&, std::unique_ptr<PipeWriter::HandleBatch>)>;
+		using Send = std::function<bool(std::string, std::unique_ptr<PipeWriter::HandleBatch>)>;
 
 		struct Error
 		{

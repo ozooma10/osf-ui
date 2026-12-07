@@ -14,6 +14,8 @@ namespace OSFUI::Extension
     {
         API::Surfaces::IService* core{};
         std::vector<WorldTexture::SurfaceDesc> views;
+        std::vector<std::uint32_t> demand;
+        std::uint64_t demandRevision{};
         std::atomic_bool refreshPending{};
         struct Interaction
         {
@@ -58,13 +60,7 @@ namespace OSFUI::Extension
                         "world-screen material refresh",[]{refreshPending=false;});
                     if (!posted) refreshPending=false;
                 }
-                const auto counts=ScreenBindings::CountBindings();
-                std::vector<std::uint32_t> demand;
-                demand.reserve(views.size());
-                for (const auto& view:views) {
-                    const auto it=counts.find(view.id);
-                    demand.push_back(it==counts.end() ? 0u : it->second);
-                }
+                ScreenBindings::CopyDemandIfChanged(demandRevision, demand);
                 WorldTexture::SetDemand(demand);
                 std::vector<std::shared_ptr<Interaction>> pending;
                 { std::scoped_lock lock(interactionMutex); for (const auto& [_,entry]:interactions) pending.push_back(entry); }
@@ -134,6 +130,7 @@ namespace OSFUI::Extension
         for (const auto& rejected:catalog.rejected)
             REX::ERROR("World Screens: skipping view '{}': {}",rejected.id,rejected.reason);
         views=std::move(catalog.accepted);
+        demand.resize(views.size());
         WorldTexture::SetService(core);
         if (views.empty() || !WorldTexture::Configure(views)) {
             REX::WARN("World Screens has no supported feeds or its rendering hook gate failed; extension disabled"); return false;

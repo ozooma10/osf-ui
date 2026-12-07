@@ -293,7 +293,11 @@ int main()
     CHECK(wire.back().second["value"] == Json({499}));
     // Replaced/dead VM receivers cannot keep a first-wins listener or a key observer alive.
     const auto dying = listenRequests(*vm, 0, {}, receiver, "x2357.ssse"); CHECK(dying > 0);
+    pump(); // Start the idle receiver-scan interval while the object is still alive.
+    const auto staleAnswer = ask("owner-lost", Json::array(), "dying-receiver");
+    CHECK(replyInt(*vm, 0, {}, staleAnswer, 42));
     vm->handlePolicy.unavailable.insert(123); pump();
+    CHECK(wire.back().second["id"] == "dying-receiver" && wire.back().second["payload"]["code"] == "unregistered");
     CHECK(!unregister(*vm, 0, {}, dying));
     vm->handlePolicy.unavailable.clear();
     CHECK(listenRequests(*vm, 0, {}, receiver, "x2357.ssse") > 0);

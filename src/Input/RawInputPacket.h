@@ -25,6 +25,14 @@ namespace OSFUI
 		}
 	}
 
+	inline bool IsCompleteRawMouse(const RAWINPUT& a_raw, UINT a_bytes)
+	{
+		constexpr auto required = offsetof(RAWINPUT, data) + sizeof(RAWMOUSE);
+		return a_bytes >= required && a_bytes <= sizeof(RAWINPUT) &&
+			a_raw.header.dwType == RIM_TYPEMOUSE &&
+			a_raw.header.dwSize >= required && a_raw.header.dwSize <= a_bytes;
+	}
+
 	// GetRawInputData returns the packet length, not the capacity of RAWINPUT's
 	// union. On x64 a keyboard packet is 40 bytes while RAWINPUT is 48 bytes.
 	inline bool IsCompleteRawKeyboard(const RAWINPUT& a_raw, UINT a_bytes)

@@ -3,6 +3,7 @@
 #include <optional>
 #include <unordered_set>  // not in pch.h
 
+#include "Core/StringUtil.h"
 #include "Views/ViewManifest.h"  // ViewKind
 
 namespace OSFUI
@@ -41,7 +42,8 @@ namespace OSFUI
 		[[nodiscard]] bool DesiredVisible() const;  // any HUD shown || any menu open
 		[[nodiscard]] bool DesiredCapture() const;  // active menu && capturesInput
 		[[nodiscard]] bool DesiredPause() const;    // active menu && pausesGame
-		[[nodiscard]] std::optional<std::string> ActiveMenu() const;
+		[[nodiscard]] const std::optional<std::string>& ActiveMenu() const { return m_activeMenu; }
+		[[nodiscard]] const InstantiatedView* ActiveView() const;
 		[[nodiscard]] bool IsOpen(std::string_view a_id) const;
 		[[nodiscard]] bool IsInstantiated(std::string_view a_id) const;
 		[[nodiscard]] bool HasInstantiatedViews() const { return !m_instantiated.empty(); }
@@ -58,7 +60,7 @@ namespace OSFUI
 	private:
 		[[nodiscard]] const InstantiatedView* FindInstantiated(std::string_view a_id) const;
 
-		std::unordered_map<std::string, InstantiatedView> m_instantiated;
+		std::unordered_map<std::string, InstantiatedView, StringUtil::StringHash, std::equal_to<>> m_instantiated;
 		std::optional<std::string>                        m_activeMenu;
 		std::unordered_set<std::string>                   m_hudShown;
 		bool m_suspended{ false };

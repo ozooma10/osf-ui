@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Core/StringUtil.h"
+
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -62,7 +64,7 @@ namespace OSFUI
 		[[nodiscard]] bool HasPending(DeferToken a_token) const { return m_pending.contains(a_token); }
 		[[nodiscard]] bool IsGreeted(std::string_view a_view) const
 		{
-			const auto found = m_gates.find(std::string(a_view));
+			const auto found = m_gates.find(a_view);
 			return found != m_gates.end() && found->second.greeted;
 		}
 
@@ -135,6 +137,7 @@ namespace OSFUI
 		[[nodiscard]] ResolvedEndpoint ResolveEndpoint(const std::string& a_name) const;
 		[[nodiscard]] bool DispatchSend(const std::string& a_name, const nlohmann::json& a_payload);
 		void DispatchRequest(const std::string& a_name, const std::string& a_id, const nlohmann::json& a_payload);
+		void DeliverState(std::string_view a_viewId, std::string_view a_mod, std::string_view a_key, std::string_view a_encoded);
 		void SendReady(std::string_view a_viewId);
 		void DeliverEvent(std::string_view a_viewId, const std::string& a_encoded, std::string_view a_name);
 		void NoteTracedReply(std::string_view a_what);
@@ -150,7 +153,7 @@ namespace OSFUI
 		FallbackProbe                                      m_fallbackProbe;
 		FallbackHandler                                    m_fallbackSend;
 		FallbackHandler                                    m_fallbackRequest;
-		std::unordered_map<std::string, Gate>             m_gates;    // view id -> event gate
+		std::unordered_map<std::string, Gate, StringUtil::StringHash, std::equal_to<>> m_gates;    // view id -> event gate
 		std::unordered_map<DeferToken, Pending>           m_pending;  // runtime token -> deferred request
 		HelloHook                                         m_onHello;
 		ProtocolFaultSink                                  m_protocolFaultSink;

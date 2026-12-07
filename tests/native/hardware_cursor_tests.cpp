@@ -9,6 +9,7 @@ namespace
     int displayCount = 0;
     int showCalls = 0;
     int centerCalls = 0;
+    int shapeLoads = 0;
     bool clipped = false;
     RECT clip{};
     auto arrow = reinterpret_cast<HCURSOR>(32512);
@@ -25,6 +26,7 @@ HCURSOR GetCursor() { return cursor; }
 HCURSOR SetCursor(HCURSOR value) { return std::exchange(cursor, value); }
 HCURSOR LoadCursorW(HINSTANCE, LPCWSTR id)
 {
+    ++shapeLoads;
     const auto value = reinterpret_cast<std::uintptr_t>(id);
     return value == 32512 || value == 32649 ? reinterpret_cast<HCURSOR>(value) : nullptr;
 }
@@ -53,6 +55,13 @@ int main()
     hardware::Activate(hwnd);
     CHECK(hardware::IsActive() && cursor == arrow && clipped);
     CHECK(displayCount == 0 && showCalls == 0);
+    const auto loadsAtActivation = shapeLoads;
+    cursor = nullptr;
+    clip = {};
+    hardware::Reassert(hwnd, true);
+    CHECK(cursor == arrow && shapeLoads == loadsAtActivation && clip.right == 1920);
+    hardware::ApplyShape();
+    CHECK(shapeLoads == loadsAtActivation);
     hardware::Activate(hwnd);
     CHECK(centerCalls == 1); // Repeated activation must not move the mouse again.
     hardware::Deactivate();

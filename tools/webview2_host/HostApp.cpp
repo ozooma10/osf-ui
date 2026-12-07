@@ -216,6 +216,8 @@ namespace osfui::webview2
 				bool cdpComposition{ false };
 			};
 			std::vector<std::unique_ptr<View>> views;  // creation order (= z tie-break)
+			std::vector<View*> pendingReveals;
+			CdpInputQueue::Clock::time_point nextCdpCheck{ CdpInputQueue::Clock::time_point::max() };
 			std::uint64_t nextViewGeneration{ 1 };
 			View* inputTarget{ nullptr };  // mouse/focus/synthetic-key target
 			bool  captureStarted{ false };
@@ -271,7 +273,12 @@ namespace osfui::webview2
 					log.Warn("dropping console message larger than 1 MiB");
 					return false;
 				}
-				const auto result = outbound.Enqueue(Json::Dump(a_msg), std::move(a_handles));
+				return SendWire(Json::Dump(a_msg), std::move(a_handles));
+			}
+
+			bool SendWire(std::string a_wire, std::unique_ptr<PipeWriter::HandleBatch> a_handles)
+			{
+				const auto result = outbound.Enqueue(std::move(a_wire), std::move(a_handles));
 				if (result == PipeWriter::Result::Queued) return true;
 				if (result == PipeWriter::Result::InvalidPayload) {
 					log.Warn("dropping oversized outbound message");
@@ -361,10 +368,15 @@ namespace osfui::webview2
 
 			bool AnyRevealPending() const
 			{
-				for (const auto& view : views) {
-					if (view->revealPending) return true;
-				}
-				return false;
+				return !pendingReveals.empty();
+			}
+
+			void CancelReveal(View& a_view)
+			{
+				if (!a_view.revealPending) return;
+				a_view.revealPending = false;
+				a_view.revealToken.clear();
+				std::erase(pendingReveals, &a_view);
 			}
 
 			void RefreshCaptureVisibility()
@@ -390,8 +402,7 @@ namespace osfui::webview2
 				a_view.hidden = true;
 				RefreshCaptureVisibility();
 				a_view.pendingPresentationEpoch = 0;
-				a_view.revealPending = false;
-				a_view.revealToken.clear();
+				CancelReveal(a_view);
 				if (a_view.visual) a_view.visual.IsVisible(false);
 				if (a_view.controller) a_view.controller->put_IsVisible(FALSE);
 				log.Info(std::format("view '{}': hide", a_view.id));
@@ -424,6 +435,7 @@ namespace osfui::webview2
 			{
 				if (a_view.hidden || !a_view.domSeen || !a_view.visual ||
 					a_view.visual.IsVisible() || a_view.revealPending) return;
+				pendingReveals.push_back(&a_view);
 				a_view.revealPending = true;
 				a_view.revealToken = NewRevealToken();
 				a_view.revealDeadline = ::GetTickCount64() + kRevealTimeoutMs;
@@ -441,8 +453,7 @@ namespace osfui::webview2
 			void CompleteReveal(View& a_view, bool a_timedOut)
 			{
 				if (!a_view.revealPending) return;
-				a_view.revealPending = false;
-				a_view.revealToken.clear();
+				CancelReveal(a_view);
 				if (a_timedOut) {
 					log.Info(std::format(
 						"view '{}': reveal sentinel timed out - showing anyway", a_view.id));
@@ -461,17 +472,25 @@ namespace osfui::webview2
 
 			void TickReveals()
 			{
-				const auto now = ::GetTickCount64();
-				for (auto& view : views) {
-					if (view->cdpInput) view->cdpInput->CheckTimeout();
-					if (view->revealPending && now >= view->revealDeadline) {
-						CompleteReveal(*view, /*a_timedOut=*/true);
+				if (!pendingReveals.empty()) {
+					const auto now = ::GetTickCount64();
+					for (std::size_t i = 0; i < pendingReveals.size();) {
+						if (now >= pendingReveals[i]->revealDeadline) CompleteReveal(*pendingReveals[i], true);
+						else ++i;
 					}
+				}
+				if (nextCdpCheck == CdpInputQueue::Clock::time_point::max()) return;
+				const auto now = CdpInputQueue::Clock::now();
+				if (now < nextCdpCheck) return;
+				nextCdpCheck = CdpInputQueue::Clock::time_point::max();
+				for (const auto& view : views) {
+					if (view->cdpInput) nextCdpCheck = (std::min)(nextCdpCheck, view->cdpInput->CheckTimeout(now));
 				}
 			}
 
 			void DestroyOneView(View& a_view)
 			{
+				CancelReveal(a_view);
 				a_view.documentNavigation = {};
 				if (captureOpening.view == a_view.id) {
 					captureOpening = {};
@@ -639,8 +658,7 @@ namespace osfui::webview2
 						a_view.documentNavigation.Start(navigationId);
 						RecoverPressedMouseButtons(a_view, "main-frame navigation");
 						a_view.domSeen = false;
-					a_view.revealPending = false;
-					a_view.revealToken.clear();
+						CancelReveal(a_view);
 						a_view.captureWarm = false;
 						SuspendCdpInput(a_view);
 					}

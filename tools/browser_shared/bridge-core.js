@@ -2,6 +2,7 @@
 // supplies the call arguments: (post(text), listen(receive(text))).
 ((post, listen) => {
   const bridge = window.osfui = window.osfui || {};
+  const acceptsEnvelope = Symbol.for('osfui.acceptsParsedEnvelope');
   const pending = [];
   let handler = typeof bridge.onMessage === 'function' ? bridge.onMessage : null;
   Object.defineProperty(bridge, 'onMessage', {
@@ -14,8 +15,9 @@
   });
   bridge.postMessage = json => post(String(json));
   listen(json => {
+    let m;
     try {
-      const m = JSON.parse(json);
+      m = JSON.parse(json);
       const visibility = m?.kind === 'event' && m.name === 'ui.visibility';
       if (visibility && typeof m.payload?.visible === 'boolean') bridge.performance?.setVisible(m.payload.visible);
       if (m?.kind === 'event' && m.name === 'osfui.debug.performance') {
@@ -27,7 +29,10 @@
         if (el && el !== document.body && typeof el.blur === 'function') el.blur();
       }
     } catch (_) {}
-    if (typeof handler === 'function') handler(json);
+    if (typeof handler === 'function') {
+      if (handler[acceptsEnvelope]) handler(json, m);
+      else handler(json);
+    }
     // Bounded until the SDK attaches; the earliest (startup) messages are kept.
     else if (pending.length < 64) pending.push(json);
   });

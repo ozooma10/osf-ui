@@ -7,12 +7,11 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unordered_map>
 #include <vector>
 
 namespace OSFUI
 {
-	// Polls, debounces and mirrors off-thread; Runtime drains completions on Tick.
+	// Watches, debounces and mirrors off-thread; Runtime drains completions on Tick.
 	class DevViewReloadWorker
 	{
 	public:
@@ -29,15 +28,6 @@ namespace OSFUI
 		[[nodiscard]] std::vector<std::string> DrainCompleted();
 
 	private:
-		struct State
-		{
-			std::uint64_t                         fingerprint{ 0 };
-			std::chrono::steady_clock::time_point changedAt{};
-			std::chrono::steady_clock::time_point retryAt{};
-			bool                                  initialized{ false };
-			bool                                  pending{ false };
-		};
-
 		void Run(std::stop_token a_stop);
 
 		std::filesystem::path                  m_viewsRoot;
@@ -47,7 +37,6 @@ namespace OSFUI
 		std::vector<std::string>               m_mods;
 		bool                                   m_modsChanged{ false };  // guarded by m_mutex
 		std::vector<std::string>               m_completed;
-		std::unordered_map<std::string, State> m_states;
 		std::jthread                           m_thread;
 	};
 }  // namespace OSFUI

@@ -19,12 +19,26 @@ test('installed Stock Exchange receives market state, emits trades and consumes 
       clearTimeout: id => timers.delete(id) });
     vm.runInContext(fs.readFileSync('src/Compat/V1/web/osfui.js', 'utf8'), context);
     context.osfui = window.osfui;
+    const subscriptions = new Set(), onData = window.osfui.data.on;
+    window.osfui.data.on = (key, fn) => { subscriptions.add(key); return onData(key, fn); };
     vm.runInContext(consumer.replace(boot, '  bind(); window.__ssse = { S, U, act, req };\n})();'), context);
     const { S, act, req } = window.__ssse;
     const receive = message => window.osfui.onMessage(JSON.stringify(message));
     const market = Array(22).fill(0); market[0] = 1; market[8] = 250000;
-    for (const [key, value] of Object.entries({ market, prices: [100, 200], stableIds: [3, 18], held: [10, 0], sectors: [1, 2] }))
-      receive({ kind: 'state', mod: 'x2357.ssse', key, value });
+    const state = (key, value) => receive({ kind: 'state', mod: 'x2357.ssse', key, value });
+    const snapshot = (serial, price) => [
+      [3, serial, 1, ...market].join(','),
+      [price, 100, 100, 100, 100, 100, 0, 10, 0, 1, 3, 1000, 100, 1].join(','),
+      [200, 200, 200, 200, 200, 200, 0, 0, 0, 2, 18, 1000, 200, 1].join(','),
+      '', '', '', '',
+    ];
+    if (subscriptions.has('displaySnapshot')) {
+      state('displayProtocol', 3);
+      state('displaySnapshot', snapshot(1, 100));
+    } else {
+      for (const [key, value] of Object.entries({ market, prices: [100, 200], stableIds: [3, 18], held: [10, 0], sectors: [1, 2] }))
+        state(key, value);
+    }
     assert.deepEqual(Array.from(S.market), market);
     assert.deepEqual(Array.from(S.prices), [100, 200]);
     assert.deepEqual(Array.from(S.stableIds), [3, 18]);
@@ -41,6 +55,7 @@ test('installed Stock Exchange receives market state, emits trades and consumes 
       ['optionPositions', [15], [3, 1, 100, 1200, 2, 34, 17, 0]],
     ]) {
       const result = req(name, ...args);
+      await new Promise(setImmediate); // Current versions serialize background chart requests.
       assert.equal(sent.at(-1).name, 'ui.papyrusRequest');
       assert.deepEqual(sent.at(-1).payload.args, args);
       assert.equal(sent.at(-1).payload.__osfuiV1TimeoutMs, 60000);
@@ -48,11 +63,19 @@ test('installed Stock Exchange receives market state, emits trades and consumes 
       assert.equal(JSON.stringify(await result), JSON.stringify(value));
     }
     const failed = req('unknown', 3);
+    await new Promise(setImmediate);
     receive({ kind: 'error', id: sent.at(-1).id, payload: { code: 'bad-request', message: 'unknown' } });
     await assert.rejects(failed, error => error.code === 'bad-request');
-    receive({ kind: 'event', name: 'data.reset', payload: { keys: ['market', 'prices', 'stableIds', 'held', 'sectors'] } });
-    assert.equal(S.prices.length, 0);
-    assert.equal(window.osfui.data.get('market'), undefined);
-    receive({ kind: 'state', mod: 'x2357.ssse', key: 'prices', value: [120] });
+    if (subscriptions.has('displaySnapshot')) {
+      receive({ kind: 'event', name: 'data.reset', payload: { keys: ['displaySnapshot'] } });
+      assert.equal(window.osfui.data.get('displaySnapshot'), undefined);
+      state('displaySnapshot', snapshot(2, 120));
+      state('displaySnapshot', snapshot(1, 90)); // A late packet cannot overwrite serial 2.
+    } else {
+      receive({ kind: 'event', name: 'data.reset', payload: { keys: ['market', 'prices', 'stableIds', 'held', 'sectors'] } });
+      assert.equal(S.prices.length, 0);
+      assert.equal(window.osfui.data.get('market'), undefined);
+      state('prices', [120]);
+    }
     assert.equal(S.prices[0], 120);
   });

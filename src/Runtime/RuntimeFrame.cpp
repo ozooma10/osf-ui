@@ -23,25 +23,23 @@ namespace OSFUI
 		}
 	}
 
-	void Runtime::ProcessBackendState(const API::Papyrus::PendingBatch& a_papyrus, const std::vector<API::BridgeApi::ViewStateOp>& a_bridgeState)
+	void Runtime::ProcessBackendState(API::Papyrus::PendingBatch& a_papyrus, std::vector<API::BridgeApi::ViewStateOp>& a_bridgeState)
 	{
 		// Save state even before a view exists; replay it when the page connects.
 		if (a_papyrus.sessionReset) {
 			m_retainedState.ClearSessionScoped();
 			m_surfaces.FinishInteraction("game-load");
 		}
-		for (const auto& state : a_papyrus.states) {
-			m_retainedState.Set(state.mod, state.key, state.value, true);
-			PublishModState(state.mod, state.key, state.value);
+		for (auto& state : a_papyrus.states) {
+			PublishModState(state.mod, state.key, std::move(state.value), true);
 		}
 		ApplyNativeState(a_bridgeState);
 	}
 
-	void Runtime::ApplyNativeState(const std::vector<API::BridgeApi::ViewStateOp>& a_state)
+	void Runtime::ApplyNativeState(std::vector<API::BridgeApi::ViewStateOp>& a_state)
 	{
-		for (const auto& op : a_state) {
-			m_retainedState.Set(op.mod, op.key, op.value, false);
-			PublishModState(op.mod, op.key, op.value);
+		for (auto& op : a_state) {
+			PublishModState(op.mod, op.key, std::move(op.value), false);
 		}
 	}
 
@@ -54,8 +52,8 @@ namespace OSFUI
 			}
 			for (const auto& event : a_papyrus.events) {
 				const auto targets = InstantiatedViewsOfMod(event.mod);
-				if (!targets.empty()) {
-					m_bridge->Emit(targets, std::format("{}.{}", event.mod, event.name),
+				if (targets) {
+					m_bridge->Emit(*targets, std::format("{}.{}", event.mod, event.name),
 						nlohmann::json{ { "args", event.args } });
 				}
 			}
@@ -74,22 +72,25 @@ namespace OSFUI
 	{
 		// Open/Close only queue UI messages, so one menuArray scan holds for this whole pass.
 		const bool focusMenuInEngine = FocusMenu::IsOpenInEngine();
-		const bool surface = static_cast<bool>(m_surfaces.InputRenderer());
+		const auto surface = m_surfaces.InputRenderer();
+		const auto* menu = m_presentation.ActiveView();
+		const bool menuCapture = menu && menu->capturesInput;
 		const bool fullscreen = m_surfaces.FullscreenActive();
-		const bool capture = m_presentation.DesiredCapture() || surface;
+		const bool capture = menuCapture || surface;
 		m_inputCapture.ReconcileFocusMenu(capture, focusMenuInEngine, m_nowSeconds);
-		m_inputCapture.ReconcileBrowserFocus(InputRenderer().get(), m_visible.load() || surface, m_presentation.ActiveMenu().has_value() || surface, focusMenuInEngine);
+		m_inputCapture.ReconcileBrowserFocus(surface ? surface.get() : m_renderer.get(), m_visible.load() || surface, menu || surface, focusMenuInEngine);
 		m_inputCapture.ReconcileControlLayer(capture, IsInputCaptured());
 		// A fullscreen surface behaves like a pausing menu.
-		SimPause::Apply(m_presentation.DesiredPause() || fullscreen);
-		FreeCursor::Apply(m_presentation.DesiredCapture() || fullscreen);
+		SimPause::Apply((menu && menu->pausesGame) || fullscreen);
+		FreeCursor::Apply(menuCapture || fullscreen);
 		if (m_compositor) m_compositor->SetFullscreenSource(m_surfaces.FullscreenFrames());
 	}
 
 	void Runtime::CommitPresentation()
 	{
 		// Legacy ready callbacks may publish state mid-batch; requests they enqueue belong to the next batch.
-		ApplyNativeState(API::BridgeApi::Get().TakePendingState());
+		auto lateState = API::BridgeApi::Get().TakePendingState();
+		ApplyNativeState(lateState);
 		DrivePendingOpen();
 		ApplyViewPresentationPolicy();
 	}
@@ -97,18 +98,15 @@ namespace OSFUI
 	void Runtime::ProcessRendererNotifications()
 	{
 		Compat::V1::Pump();
-        if (m_bridge) {
-            std::vector<std::string> legacyViews;
-            for (const auto& manifest : m_views.All())
-                if (manifest.legacy && m_presentation.IsInstantiated(manifest.id)) legacyViews.push_back(manifest.id);
-            Compat::V1::Papyrus::Pump(*m_bridge, legacyViews, !IsInputCaptured() && !MenuEventSink::TransitionOpen());
-        }
+		if (m_bridge) {
+			Compat::V1::Papyrus::Pump(*m_bridge, m_legacyViews, !IsInputCaptured() && !MenuEventSink::TransitionOpen());
+		}
 
 		// Install pending native endpoints before incoming pages can call them.
 		API::BridgeApi::Get().PumpRuntimeCallbacks();
 		if (m_renderer) m_renderer->DrainNotifications();
 		m_surfaces.Update(m_dataLoaded);
-		if (m_surfaces.TakeInstancesChanged()) UpdateDevViewReloadMods();
+		if (m_surfaces.TakeInstancesChanged()) RefreshInstantiatedViews();
 		if (m_surfaces.TakeCatalogChanged()) BroadcastViewsData();
 	}
 

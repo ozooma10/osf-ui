@@ -197,9 +197,10 @@
     req.reject(err);
   }
 
-  g.onMessage = function (json) {
-    let message;
-    try { message = JSON.parse(json); } catch (e) { return; }
+  function receive(json, message) {
+    if (arguments.length < 2) {
+      try { message = JSON.parse(json); } catch (e) { return; }
+    }
     if (!message || typeof message.kind !== "string") return;
     if (message.kind !== "reply" && message.kind !== "error") trace("<-", message);
 
@@ -231,7 +232,9 @@
       default:
         break;
     }
-  };
+  }
+  receive[Symbol.for("osfui.acceptsParsedEnvelope")] = true;
+  g.onMessage = receive;
 
   if (bridged) {
     g.send("osfui.hello");

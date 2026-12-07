@@ -58,7 +58,6 @@ namespace OSFUI::Compat::V1::Papyrus
         struct StateValue
         {
             Value value;
-            bool dirty{true};
             // Replay can run between a VM publish and the next pump.
             std::set<std::string> delivered;
         };
@@ -83,7 +82,9 @@ namespace OSFUI::Compat::V1::Papyrus
             std::uint32_t nextRegistration{1}; // never reuse, even across save loads
             bool suspended{};
             std::set<std::pair<std::string, std::string>> resetKeys;
-            Clock::time_point nextKeyScan{};
+            std::set<std::pair<std::string, std::string>> dirtyValues;
+            std::atomic_bool hotkeysPending{};
+            Clock::time_point nextReceiverScan{}, nextKeyScan{};
             Settings::Client settings;
             Settings::Providers::Client providers;
         };
@@ -142,6 +143,7 @@ namespace OSFUI::Compat::V1::Papyrus
             }
             if (S().entries.size() >= 0xFFFF || S().nextRegistration > INT32_MAX) return 0;
             const auto token = static_cast<std::int32_t>(S().nextRegistration++);
+            if (receiver->handle) S().nextReceiverScan = {};
             S().entries.emplace(token, Entry{kind, std::move(*receiver), ToLowerAscii(fn.c_str()), id,
                 ToLowerAscii(key.c_str()), arrayArgs, {}});
             if (kind == Kind::Hotkey) S().nextKeyScan = {};
@@ -162,17 +164,20 @@ namespace OSFUI::Compat::V1::Papyrus
             }
             return true;
         }
+        bool ReceiverAvailable(IVM& vm, const Receiver& receiver)
+        {
+            if (!receiver.handle) return true;
+            Object object;
+            return vm.GetObjectHandlePolicy().IsHandleObjectAvailable(receiver.handle) &&
+                vm.FindBoundObject(receiver.handle, receiver.script.c_str(), false, object, true) && object && object->IsValid();
+        }
         void PruneDeadReceivers()
         {
             auto* vm = VM::GetSingleton();
             if (!vm || S().suspended) return;
             std::vector<std::int32_t> dead;
             for (const auto& [token, entry] : S().entries) {
-                if (!entry.receiver.handle) continue;
-                Object object;
-                if (!vm->GetObjectHandlePolicy().IsHandleObjectAvailable(entry.receiver.handle) ||
-                    !vm->FindBoundObject(entry.receiver.handle, entry.receiver.script.c_str(), false, object, true) ||
-                    !object || !object->IsValid()) dead.push_back(token);
+                if (!ReceiverAvailable(*vm, entry.receiver)) dead.push_back(token);
             }
             for (const auto token : dead) Unregister(*vm, 0, {}, token);
         }
@@ -182,7 +187,7 @@ namespace OSFUI::Compat::V1::Papyrus
         {
             auto* vm = VM::GetSingleton();
             if (!vm || S().suspended) return false;
-            if (entry.receiver.handle && !vm->GetObjectHandlePolicy().IsHandleObjectAvailable(entry.receiver.handle)) return false;
+            if (!ReceiverAvailable(*vm, entry.receiver)) return false;
             const auto make = [kind = entry.kind, array = entry.arrayArgs, first = std::string(first), args, token = std::string(replyToken)]
                 (RE::BSScrapArray<RE::BSScript::Variable>& out) {
                 out.resize(kind == Kind::Request ? 3 : 2);
@@ -206,7 +211,7 @@ namespace OSFUI::Compat::V1::Papyrus
             for (const auto* form : forms) result.forms->push_back(form ? form->GetFormID() : 0);
             return result;
         }
-        Json Serialize(Value& value)
+        const Json& Serialize(Value& value)
         {
             if (!value.forms) return value.json;
             auto array = Json::array();
@@ -234,7 +239,8 @@ namespace OSFUI::Compat::V1::Papyrus
             if (S().suspended) return;
             const auto address = std::pair{id, ToLowerAscii(key.c_str())};
             if (!S().values.contains(address) && S().values.size() >= 1024) return;
-            S().values[address] = {std::move(value), true, {}};
+            S().values[address] = {std::move(value), {}};
+            S().dirtyValues.insert(address);
         }
         bool Reply(const Str& token, Value value, std::string code = {}, std::string message = {}, bool rejected = false)
         {
@@ -322,6 +328,11 @@ namespace OSFUI::Compat::V1::Papyrus
         }
         void ReconcileKeys(Clock::time_point now)
         {
+            const bool scanDue = now >= S().nextKeyScan;
+            if (!scanDue && S().retired.empty()) return;
+            if (scanDue) S().nextKeyScan = now + std::chrono::seconds(1);
+            const bool hasHotkeys = scanDue && std::ranges::any_of(S().entries, [](const auto& item) { return item.second.kind == Kind::Hotkey; });
+            if (!hasHotkeys && S().retired.empty()) return;
             if (!S().settings && !S().settings.Init()) return;
             if (!S().providers && !S().providers.Init()) return;
             std::erase_if(S().retired, [](const auto& observer) {
@@ -329,8 +340,7 @@ namespace OSFUI::Compat::V1::Papyrus
                 const auto result = S().providers.UnsubscribeKey(observer->token);
                 return result == Settings::Status::Ok || result == Settings::Status::UnknownSubscription;
             });
-            if (now < S().nextKeyScan || std::ranges::none_of(S().entries, [](const auto& item) { return item.second.kind == Kind::Hotkey; })) return;
-            S().nextKeyScan = now + std::chrono::seconds(1);
+            if (!hasHotkeys) return;
             std::vector<std::pair<std::string, std::string>> keys;
             const auto result = S().settings.ReadRegistry(nullptr, [](const Settings::RegistryView& registry, void* context) noexcept {
                 auto& selected = *static_cast<decltype(keys)*>(context);
@@ -362,6 +372,7 @@ namespace OSFUI::Compat::V1::Papyrus
                         auto& count = static_cast<KeyObserver*>(context)->presses;
                         auto n = count.load();
                         while (n < 32 && !count.compare_exchange_weak(n, n + 1)) {}
+                        S().hotkeysPending.store(true, std::memory_order_release);
                     }, observer.get(), &observer->token) == Settings::Status::Ok) entry.observers.push_back(std::move(observer));
                 }
             }
@@ -390,6 +401,7 @@ namespace OSFUI::Compat::V1::Papyrus
         S().entries.clear();
         for (const auto& [address, _] : S().values) S().resetKeys.insert(address);
         S().values.clear();
+        S().dirtyValues.clear();
         // Keep cancellation records until the runtime can retire bridge tokens.
         for (auto& [_, request] : S().requests) {
             request.answered = request.rejected = true;
@@ -457,13 +469,19 @@ namespace OSFUI::Compat::V1::Papyrus
     void Pump(MessageBridge& bridge, const std::vector<std::string>& views, bool allowHotkeys, Clock::time_point now)
     {
         std::lock_guard lock(S().lock);
-        PruneDeadReceivers();
+        // Receiver loss cancels an in-flight request before its queued reply can reach the page.
+        if (!S().requests.empty() || now >= S().nextReceiverScan) {
+            PruneDeadReceivers();
+            S().nextReceiverScan = now + std::chrono::seconds(1);
+        }
         ReconcileKeys(now);
-        for (const auto& [_, entry] : S().entries) {
-            for (const auto& observer : entry.observers) {
-                const auto count = observer->presses.exchange(0);
-                if (allowHotkeys && !S().suspended)
-                    for (unsigned i = 0; i < count; ++i) Dispatch(entry, observer->mod, {observer->key});
+        if (S().hotkeysPending.exchange(false, std::memory_order_acquire)) {
+            for (const auto& [_, entry] : S().entries) {
+                for (const auto& observer : entry.observers) {
+                    const auto count = observer->presses.exchange(0);
+                    if (allowHotkeys && !S().suspended)
+                        for (unsigned i = 0; i < count; ++i) Dispatch(entry, observer->mod, {observer->key});
+                }
             }
         }
         if (!S().resetKeys.empty()) {
@@ -477,7 +495,7 @@ namespace OSFUI::Compat::V1::Papyrus
                     // Invalidate any greeting replay so fresh state follows this reset.
                     if (auto current = S().values.find(address); current != S().values.end()) {
                         current->second.delivered.erase(view);
-                        current->second.dirty = true;
+                        S().dirtyValues.insert(address);
                     }
                 }
                 if (!keys.empty()) bridge.Emit(view, "data.reset", {{"keys", keys}});
@@ -485,16 +503,16 @@ namespace OSFUI::Compat::V1::Papyrus
             S().resetKeys.clear();
         }
         if (!S().suspended) {
-            for (auto& [address, state] : S().values) {
-                if (!state.dirty) continue;
-                const auto value = Serialize(state.value);
+            for (const auto& address : S().dirtyValues) {
+                auto& state = S().values.at(address);
+                const auto& value = Serialize(state.value);
                 for (const auto& view : views) {
                     if (!Ids::EqualsCaseInsensitiveAscii(Ids::ModOf(view), address.first) || !bridge.IsGreeted(view) || state.delivered.contains(view)) continue;
                     bridge.PublishState(view, address.first, address.second, value);
                     state.delivered.insert(view);
                 }
-                state.dirty = false;
             }
+            S().dirtyValues.clear();
         }
         for (auto it = S().requests.begin(); it != S().requests.end();) {
             auto& request = it->second;

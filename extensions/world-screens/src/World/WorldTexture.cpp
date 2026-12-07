@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <ranges>
+#include <unordered_map>
 
 namespace OSFUI::WorldTexture
 {
@@ -111,7 +112,6 @@ namespace OSFUI::WorldTexture
 		{
 			SurfaceDesc             view;
 			std::shared_ptr<Output> output;
-			WorldAssets::Key        asset;
 			bool                    evictRequested{ false };
 			API::Surfaces::Handle feed{};
             bool demanded{}; // bound and the engine holds the material
@@ -133,11 +133,21 @@ namespace OSFUI::WorldTexture
 			}
 		};
 
+		struct AssetHash
+		{
+			std::size_t operator()(const WorldAssets::Key& key) const noexcept
+			{
+				// All registered placeholders are DDS; both other CRCs vary by feed.
+				return (static_cast<std::uint64_t>(key.directory) << 32) | key.file;
+			}
+		};
+
 		struct State
 		{
 			std::mutex                                   mutex;
 			std::mutex                                   queueMutex;
 			std::vector<Surface>                         surfaces;
+			std::unordered_map<WorldAssets::Key, std::size_t, AssetHash> assetIndex; // immutable after Configure
 			MemoryAccounting                             memory;
 			std::uint64_t                                nextOutput{ 1 };
 			std::size_t                                  count{ 0 };
@@ -149,8 +159,11 @@ namespace OSFUI::WorldTexture
 			bool                                         hooksAttempted{ false };
 			std::atomic<bool>                            enabled{ false };
 			std::atomic<bool>                            installed{ false };
-			// ExecuteThunk skips both locks while false. See RefreshWork.
+			// Keep submissions ordered while an output is active. Only a scheduled poll or
+			// retirement also needs the state lock and the core surface service.
 			std::atomic<bool>                            hasWork{ false };
+			std::atomic<bool>                            feedPollPending{ false };
+			std::atomic<bool>                            maintenancePending{ false };
 			bool                                         gpuFailed{ false };
 		};
 
@@ -167,10 +180,17 @@ namespace OSFUI::WorldTexture
 		// signalled through g_ownerReleased, which the lock-free check also reads.
 		void RefreshWork(State& state)
 		{
-			state.hasWork = !state.gpuFailed && (!state.initializations.empty() ||
-				std::ranges::any_of(state.surfaces, [](const Surface& surface) {
-					return surface.output && (!surface.output->engineOwners.load() || (surface.feed && surface.demanded));
-				}));
+			bool maintenance = !state.initializations.empty();
+			bool feed = false;
+			for (const auto& surface : state.surfaces) {
+				if (!surface.output) continue;
+				if (surface.output->engineOwners.load())
+					feed |= surface.feed && surface.demanded;
+				else
+					maintenance |= !surface.output->retirementFence || surface.evictRequested;
+			}
+			state.maintenancePending = !state.gpuFailed && maintenance;
+			state.hasWork = !state.gpuFailed && (maintenance || feed);
 		}
 
 		bool PlainTexture(const D3D12_RESOURCE_DESC& a_desc)
@@ -208,11 +228,12 @@ namespace OSFUI::WorldTexture
 				original(device, resource, desc, handle);
 				return;
 			}
-			// Most engine SRVs carry no lease and come from no named texture creation. Skip the
-			// locks for those; ExecuteThunk holds queueMutex across whole engine submissions.
+			// Check the immutable catalog before locking. An unrecognized (or unnamed)
+			// asset can still have a lease from an earlier descriptor for this resource.
 			const auto asset = EngineTextureIdentity::CurrentAsset();
+			const auto registered = asset ? state.assetIndex.find(*asset) : state.assetIndex.end();
 			UINT       leaseBytes = 0;
-			if (!asset && FAILED(resource->GetPrivateData(kOutputLeaseGuid, &leaseBytes, nullptr))) {
+			if (registered == state.assetIndex.end() && FAILED(resource->GetPrivateData(kOutputLeaseGuid, &leaseBytes, nullptr))) {
 				original(device, resource, desc, handle);
 				return;
 			}
@@ -229,22 +250,19 @@ namespace OSFUI::WorldTexture
 				original(device, resource, desc, handle);
 				return;
 			}
-			if (!lease && asset && !state.gpuFailed && Placeholder(resource->GetDesc())) {
-				for (std::size_t i = 0; i < state.count; ++i) {
-					auto& surface = state.surfaces[i];
-					if (surface.asset != *asset)
-						continue;
-					if (!surface.output)
-						surface.output = AllocateOutput(state, i);
-					if (surface.output) {
-						lease = new OutputLease(surface.output, *asset, i);
-						const auto hr = resource->SetPrivateDataInterface(kOutputLeaseGuid, lease);
-						if (FAILED(hr)) {
-							lease->Release();
-							lease = nullptr;
-						}
+			if (!lease && registered != state.assetIndex.end() && !state.gpuFailed && Placeholder(resource->GetDesc())) {
+				const auto index = registered->second;
+				auto& surface = state.surfaces[index];
+				if (!surface.output)
+					surface.output = AllocateOutput(state, index);
+				if (surface.output) {
+					lease = new OutputLease(surface.output, registered->first, index);
+					const auto hr = resource->SetPrivateDataInterface(kOutputLeaseGuid, lease);
+					if (FAILED(hr)) {
+						lease->Release();
+						lease = nullptr;
 					}
-					break;
+					RefreshWork(state);
 				}
 			}
 			if (lease) {
@@ -253,7 +271,6 @@ namespace OSFUI::WorldTexture
 				replacement.Texture2D.MipLevels = 1;
 				auto& surface = state.surfaces[lease->surface];
 				original(device, lease->output->texture, &replacement, handle);
-				RefreshWork(state);
 				REX::INFO("WorldTexture: '{}' asset '{}' bound to output {} (engine owners {})",
 					surface.view.id, surface.view.texture, lease->output->generation, lease->output->engineOwners.load());
 				lease->Release();
@@ -324,7 +341,7 @@ namespace OSFUI::WorldTexture
 			}
 			std::erase_if(a_state.initializations, [&](const auto& init) { return init->completion <= completed; });
 			for (auto& surface : a_state.surfaces) {
-				if (surface.evictRequested && (!surface.feed || a_state.service->IsIdle(surface.feed)) && SafeToRetire(surface.output, completed)) {
+				if (surface.evictRequested && SafeToRetire(surface.output, completed) && (!surface.feed || a_state.service->IsIdle(surface.feed))) {
 					REX::INFO("WorldTexture: '{}' evicted output {} after engine and GPU retirement", surface.view.id, surface.output->generation);
 					surface.output.reset();
 					surface.evictRequested = false;
@@ -340,16 +357,20 @@ namespace OSFUI::WorldTexture
         void CopyPending(State& state)
         {
             std::scoped_lock lock(state.mutex);
-            if (!state.installed || state.gpuFailed || !state.service) return;
             // Clear before QueueRetirements reads the owner counts, so a concurrent final release is never lost.
-            g_ownerReleased.store(false);
-            if (!QueueRetirements(state) || !RetireCopies(state)) return;
-            for (auto& surface : state.surfaces) {
-                // An unloaded cell's material has no engine owner: nothing samples the output.
-                if (!surface.feed || !surface.demanded || !surface.output || !surface.output->engineOwners.load()) continue;
-                state.service->CopyFrame(surface.feed,surface.output->texture,surface.output->generation,state.engine.directQueue);
+            const bool released = g_ownerReleased.exchange(false);
+            if (!state.installed || state.gpuFailed || !state.service) return;
+            if (released || state.maintenancePending.load()) {
+                if (!QueueRetirements(state) || !RetireCopies(state)) return;
+                RefreshWork(state);
             }
-            RefreshWork(state);
+            if (state.feedPollPending.exchange(false)) {
+                for (auto& surface : state.surfaces) {
+                    // An unloaded cell's material has no engine owner: nothing samples the output.
+                    if (!surface.feed || !surface.demanded || !surface.output || !surface.output->engineOwners.load()) continue;
+                    state.service->CopyFrame(surface.feed,surface.output->texture,surface.output->generation,state.engine.directQueue);
+                }
+            }
         }
         thread_local bool insideSubmit{};
 
@@ -366,7 +387,8 @@ namespace OSFUI::WorldTexture
 			}
 			std::scoped_lock queueLock(state.queueMutex);
             struct Guard { Guard(){insideSubmit=true;} ~Guard(){insideSubmit=false;} } guard;
-			CopyPending(state);
+			if (state.feedPollPending.load() || state.maintenancePending.load() || g_ownerReleased.load())
+				CopyPending(state);
 			original(a_queue, a_count, a_lists);
 		}
 
@@ -432,7 +454,7 @@ namespace OSFUI::WorldTexture
 			const D3D12_RANGE noRead{ 0, 0 };
 			if (FAILED(init->upload->Map(0, &noRead, &mapped)))
 				return {};
-			std::memset(mapped, 0, static_cast<std::size_t>(uploadBytes));
+			// CopyTextureRegion reads the valid texels in each row; row-pitch padding is unused.
 			for (std::uint32_t row = 0; row < surface.view.height; ++row) {
 				auto* pixels = reinterpret_cast<std::uint32_t*>(static_cast<std::byte*>(mapped) + footprint.Offset + row * footprint.Footprint.RowPitch);
 				std::fill_n(pixels, surface.view.width, 0xff000000u);
@@ -477,9 +499,10 @@ namespace OSFUI::WorldTexture
 			return false;
 		state.surfaces.resize(descriptions.size());
 		state.count = descriptions.size();
+		state.assetIndex.clear();
 		for (std::size_t i = 0; i < state.count; ++i) {
 			state.surfaces[i].view = descriptions[i];
-			state.surfaces[i].asset = WorldAssets::KeyForPath(descriptions[i].texture);
+			state.assetIndex.emplace(WorldAssets::KeyForPath(descriptions[i].texture), i);
 		}
 		state.enabled.store(state.count != 0, std::memory_order_release);
 		return true;
@@ -557,6 +580,9 @@ namespace OSFUI::WorldTexture
             }
         }
         RefreshWork(state);
+        // Browser frames are complete snapshots. One poll on the next DIRECT submission
+        // consumes the newest available frame; owner loss and GPU retirement run independently.
+        if (state.hasWork.load()) state.feedPollPending = true;
     }
     API::Surfaces::Handle Feed(std::size_t index)
     {

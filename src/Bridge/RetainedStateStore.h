@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/StringUtil.h"
 #include <nlohmann/json.hpp>
 
 // Replay each mod's latest state to its pages.
@@ -23,8 +24,8 @@ namespace OSFUI
 
 		static constexpr std::size_t kMaxMods = 256;
 
-		// false when at capacity: the value is still delivered live but not retained.
-		bool Set(std::string_view a_mod, std::string_view a_key, nlohmann::json a_value,
+		// Moves the value on success. At capacity the caller retains it for live delivery.
+		const nlohmann::json* Set(std::string_view a_mod, std::string_view a_key, nlohmann::json&& a_value,
 			bool a_sessionScoped = false);
 
 		[[nodiscard]] const std::vector<Entry>* Find(std::string_view a_mod) const;
@@ -32,7 +33,7 @@ namespace OSFUI
 		void ClearSessionScoped();
 
 	private:
-		// Lower-cased mod id -> entries in insertion order.
-		std::unordered_map<std::string, std::vector<Entry>> m_mods;
+		// Mod IDs match case-insensitively. Entries retain insertion order.
+		std::unordered_map<std::string, std::vector<Entry>, StringUtil::FoldedHash, StringUtil::FoldedEqual> m_mods;
 	};
 }

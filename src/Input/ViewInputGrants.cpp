@@ -22,7 +22,7 @@ namespace OSFUI
 
 	GamepadSession::Mode ViewInputGrants::GamepadModeFor(std::string_view a_viewId) const
 	{
-		const auto it = m_gamepadModes.find(std::string(a_viewId));
+		const auto it = m_gamepadModes.find(a_viewId);
 		return it == m_gamepadModes.end() ? GamepadSession::Mode::kDefault : it->second;
     }
 

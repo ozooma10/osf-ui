@@ -1,4 +1,5 @@
 #include "Render/BrowserHostClient.h"
+#include "Render/BrowserNotifications.h"
 #include "Render/BrowserBuild.h"
 #include "Render/SharedFrameConsumer.h"
 #include "Render/BrowserHostRuntime.h"
@@ -209,17 +210,7 @@ namespace OSFUI
 
 	struct BrowserHostClient::Impl
 	{
-		struct Notify
-		{
-			enum class Kind { Web, Load, Fatal, Console, Log, Dead, Back };
-			Kind           kind{ Kind::Web };
-			std::string    view;
-			std::string    text, detail;
-			bool           failed{};
-			int            code{};
-			std::uint32_t  unsignedCode{};
-			std::uint64_t  presentationEpoch{};
-		};
+		using Notify = BrowserNotification;
 
 		BrowserHostConfig    config;
 		std::string          language;  // Resolved before Start; immutable while the worker runs.
@@ -291,15 +282,13 @@ namespace OSFUI
 		std::atomic<Lifecycle> lifecycle{ Lifecycle::Stopped };
 		HANDLE hostProcess{ nullptr };  // Written by the worker; retirement reads it only after joining the worker.
 
-		std::mutex         notifyMutex;
-		std::deque<Notify> notifications;  // unbounded: the host rate-limits page messages and forwards console only in dev mode
+		BrowserNotifications notifications;
 
 		std::shared_ptr<SharedFrameConsumer> frames{ std::make_shared<SharedFrameConsumer>() };
 
 		void Push(Notify a_value)
 		{
-			std::scoped_lock lock(notifyMutex);
-			notifications.push_back(std::move(a_value));
+			if (!notifications.Push(std::move(a_value))) SignalDead("inbound browser notification queue exceeded its capacity");
 		}
 
 		static constexpr std::size_t kMaxOutbound = 512;
@@ -338,18 +327,18 @@ namespace OSFUI
 				Json::Get(a_msg, "view", ""));
 		}
 
-		bool Enqueue(const json& a_msg, bool a_queueBeforeConnect)
+		bool EnqueueWire(std::string a_wire, std::string a_key, bool a_queueBeforeConnect)
 		{
 			// Rehydration starts as soon as retirement is requested. Preserve its
 			// messages separately so the old writer can never consume the replay.
 			// SendOrQueue callers hold stateMutex, which serializes the replay.
 			if (a_queueBeforeConnect && lifecycle.load(std::memory_order_acquire) == Lifecycle::Stopping) {
-				return retirement.Push(Json::Dump(a_msg), CoalesceKey(a_msg));
+				return retirement.Push(std::move(a_wire), std::move(a_key));
 			}
 			if (!a_queueBeforeConnect && !IsRunning()) {
 				return false;
 			}
-			const auto result = outbound.Push(Json::Dump(a_msg), CoalesceKey(a_msg));
+			const auto result = outbound.Push(std::move(a_wire), std::move(a_key));
 			if (result == decltype(outbound)::PushResult::Full) {
 				SignalDead(std::format(
 					"outbound IPC message queue exceeded {} messages", kMaxOutbound));
@@ -358,10 +347,10 @@ namespace OSFUI
 			return result != decltype(outbound)::PushResult::Closed;
 		}
 
-		void Send(const json& a_msg) { Enqueue(a_msg, false); }
+		void Send(const json& a_msg) { if (IsRunning()) EnqueueWire(Json::Dump(a_msg), CoalesceKey(a_msg), false); }
 
 		// Queue the connection snapshot before any events. Requires stateMutex.
-		void SendOrQueue(const json& a_msg) { Enqueue(a_msg, true); }
+		void SendOrQueue(const json& a_msg) { EnqueueWire(Json::Dump(a_msg), CoalesceKey(a_msg), true); }
 
 		bool PublishConnected(std::vector<osfui::browser::BoundedQueue<std::string>::Item> a_bootstrap)
 		{
@@ -814,9 +803,9 @@ namespace OSFUI
 				} else if (type == msg::Textures::kType) {
 					OnTexturesMessage(msg::FromJson<msg::Textures>(message));
 				} else if (type == msg::WebMessage::kType) {
-					const auto web = msg::FromJson<msg::WebMessage>(message);
+					auto web = msg::FromJson<msg::WebMessage>(message);
 					Push(Notify{ .kind = Notify::Kind::Web,
-						.view = web.view, .text = web.json });
+						.view = std::move(web.view), .text = std::move(web.json) });
 				} else if (type == msg::BackUnhandled::kType) {
 					const auto back = msg::FromJson<msg::BackUnhandled>(message);
 					Push(Notify{ .kind = Notify::Kind::Back, .view = back.view, .presentationEpoch = back.presentationEpoch });
@@ -839,18 +828,18 @@ namespace OSFUI
 					SignalDead("browser host reported a fatal error");
 					return;
 				} else if (type == msg::Console::kType) {
-					const auto console = msg::FromJson<msg::Console>(message);
+					auto console = msg::FromJson<msg::Console>(message);
 					Push(Notify{ .kind = Notify::Kind::Console,
-						.view = console.view, .text = console.json });
+						.view = std::move(console.view), .text = std::move(console.json) });
 				} else if (type == msg::Cursor::kType) {
 					// Cursor callbacks run on the transport thread by contract.
 					if (IsRunning() && onCursorChange) {
 						onCursorChange(msg::FromJson<msg::Cursor>(message).id);
 					}
 				} else if (type == msg::Log::kType) {
-					const auto entry = msg::FromJson<msg::Log>(message);
+					auto entry = msg::FromJson<msg::Log>(message);
 					Push(Notify{ .kind = Notify::Kind::Log,
-						.text = entry.text, .code = entry.level });
+						.text = std::move(entry.text), .code = entry.level });
 				} else if (type == msg::Bye::kType) {
 					REX::INFO("BrowserHostClient: browser-host bye ({})",
 						msg::FromJson<msg::Bye>(message).reason);
@@ -904,11 +893,7 @@ namespace OSFUI
 
 		void DrainNotifications()
 		{
-			std::deque<Notify> local;
-			{
-				std::scoped_lock lock(notifyMutex);
-				local.swap(notifications);
-			}
+			auto local = notifications.TakeBatch();
 			// Old callbacks can arrive while the background worker closes its pipe.
 			// They must not restore a page/input grant belonging to that document.
 			if (lifecycle.load(std::memory_order_acquire) == Lifecycle::Stopping) return;
@@ -1060,10 +1045,7 @@ namespace OSFUI
 			const auto discardedOut = outbound.Size();
 			outbound.Reset();
 
-			{
-				std::scoped_lock lock(notifyMutex);
-				notifications.clear();
-			}
+			notifications.Clear();
 			if (discardedOut) {
 				REX::WARN("BrowserHostClient: discarded {} transient message(s) from "
 						  "the dead document; runtime state will be replayed to its replacement",
@@ -1150,6 +1132,7 @@ namespace OSFUI
 			view = &m_impl->views.emplace_back();
 			view->id = a_manifest.id;
 		}
+		m_impl->notifications.DiscardView(a_manifest.id);
 		view->entry = a_manifest.entry;
 		view->legacy = a_manifest.legacy;
 		view->logicalHeight = logicalHeight;
@@ -1244,7 +1227,8 @@ namespace OSFUI
 		// Tick thread, even while hidden. Release unused frames now; wait for GPU reads on recorded frames.
 		const auto released = m_impl->frames->TakeReleases();
 		for (std::uint32_t slot = 0; slot < released.size(); ++slot) {
-			if (released[slot]) m_impl->Send(ToJson(msg::FrameAck{ .slot = slot, .serial = released[slot] }));
+			if (released[slot] && m_impl->IsRunning())
+				m_impl->EnqueueWire(msg::Encode(msg::FrameAck{ .slot = slot, .serial = released[slot] }), {}, false);
 		}
 
 	}
@@ -1257,10 +1241,10 @@ namespace OSFUI
 	void BrowserHostClient::SendMessageToWeb(
 		std::string_view a_viewId, std::string_view a_json)
 	{
+		auto wire = Json::Dump(ToJson(msg::PostWeb{ .view = std::string(a_viewId), .json = std::string(a_json) }));
 		std::scoped_lock lock(m_impl->stateMutex);
 		if (!m_impl->FindView(a_viewId)) return;
-		m_impl->SendOrQueue(ToJson(msg::PostWeb{ .view = std::string(a_viewId),
-			.json = std::string(a_json) }));
+		m_impl->EnqueueWire(std::move(wire), {}, true);
 	}
 
 	void BrowserHostClient::SetWebMessageHandler(WebMessageHandler a_handler)
@@ -1416,6 +1400,7 @@ namespace OSFUI
 			std::scoped_lock lock(m_impl->stateMutex);
 			const auto* view = m_impl->FindView(a_viewId);
 			if (!view) return;
+			m_impl->notifications.DiscardView(a_viewId);
 			std::erase_if(m_impl->views,
 				[&](const Impl::ViewRec& a_rec) { return a_rec.id == a_viewId; });
 			if (m_impl->inputTargetId == a_viewId) {

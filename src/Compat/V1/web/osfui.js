@@ -176,9 +176,10 @@
     }
   };
 
-  g.onMessage = (json) => {
-    let message;
-    try { message = JSON.parse(json); } catch { return; }
+  function receive(json, message) {
+    if (arguments.length < 2) {
+      try { message = JSON.parse(json); } catch { return; }
+    }
     if (message && message.kind) {
       const incoming = message;
       switch (incoming.kind) {
@@ -257,7 +258,9 @@
         try { fn(message.payload || {}, message); } catch (e) { console.error("osfui.on handler failed:", e); }
       }
     }
-  };
+  }
+  receive[Symbol.for("osfui.acceptsParsedEnvelope")] = true;
+  g.onMessage = receive;
   // v2 readiness is page-initiated.
   if (g.available()) g.send("osfui.hello");
 })();

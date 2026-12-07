@@ -77,8 +77,8 @@
 				captureDevice = inspectable.as<
 					winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice>();
 				ring.Attach(device5, context4, gameProcess, graphicsAdapterLuid,
-					[this](const json& a_msg, std::unique_ptr<PipeWriter::HandleBatch> a_handles) {
-						return Send(a_msg, std::move(a_handles));
+					[this](std::string a_wire, std::unique_ptr<PipeWriter::HandleBatch> a_handles) {
+						return SendWire(std::move(a_wire), std::move(a_handles));
 					});
 				return true;
 			}

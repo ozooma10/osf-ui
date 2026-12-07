@@ -41,6 +41,26 @@ int main()
 {
     using namespace OSFUI;
     auto& api = API::BridgeApi::Get();
+    {
+        std::vector<std::pair<std::string, std::string>> deliveries;
+        MessageBridge fanout([&](std::string_view view, std::string_view message) { deliveries.emplace_back(view, message); });
+        const std::unordered_set<std::string> targets{"acme/hud", "acme/panel", "acme/waiting"};
+        for (const auto& id : targets) fanout.OnViewCreated(id);
+        const nlohmann::json payload = {{"items", {1, 2, 3}}};
+        fanout.PublishState(targets, "acme", "inventory", payload);
+        CHECK(deliveries.empty());
+        for (const auto* id : {"acme/hud", "acme/panel"})
+            fanout.HandleWebMessage(id, R"({"kind":"send","name":"osfui.hello","payload":{}})");
+        deliveries.clear();
+        fanout.PublishState(targets, "acme", "inventory", payload);
+        CHECK(deliveries.size() == 2);
+        if (deliveries.size() == 2) {
+            CHECK(deliveries[0].first != deliveries[1].first);
+            CHECK(deliveries[0].first != "acme/waiting" && deliveries[1].first != "acme/waiting");
+            CHECK(deliveries[0].second == deliveries[1].second);
+            CHECK(nlohmann::json::parse(deliveries[0].second)["value"] == payload);
+        }
+    }
 
     CHECK(API::IsUnreservedEndpointName("acme.increment"));
     CHECK(!API::IsUnreservedEndpointName("osfui.anything"));
@@ -230,6 +250,28 @@ int main()
     CHECK(api.EmitEvent("acme/panel", "commented-json", R"({/* allowed input */"value":3})"));
     api.PumpRuntimeCallbacks();
     CHECK(g_sent.size() == 1 && g_sent.back()["payload"]["value"] == 3);
+    g_sent.clear();
+    // One destination stays parked across multiple pumps and uses one capacity across spellings.
+    for (int i = 0; i < 65; ++i)
+        CHECK(api.EmitEvent(i % 2 ? "Acme/Hud" : "acme/hud", "parked", std::to_string(i).c_str()));
+    api.PumpRuntimeCallbacks();
+    api.PumpRuntimeCallbacks();
+    CHECK(g_sent.empty());
+    bridge.OnViewCreated("acme/hud");
+    bridge.HandleWebMessage("acme/hud", R"({"kind":"send","name":"osfui.hello","payload":{}})");
+    g_sent.clear();
+    CHECK(api.EmitEvent("acme/panel", "ordered", "65"));
+    CHECK(api.EmitEvent("acme/hud", "parked", "66"));
+    api.SetViewInstantiated("acme/hud", true);
+    api.PumpRuntimeCallbacks();
+    CHECK(g_sent.size() == 65);
+    if (g_sent.size() == 65) {
+        for (int i = 0; i < 63; ++i) CHECK(g_sent[i]["payload"] == i + 2);
+        CHECK(g_sent[63]["name"] == "ordered" && g_sent[63]["payload"] == 65);
+        CHECK(g_sent[64]["payload"] == 66);
+    }
+    api.SetViewInstantiated("acme/hud", false);
+    bridge.OnViewDestroyed("acme/hud");
     g_sent.clear();
     const std::string qualifiedEvent = std::string(64, 'a') + "." + std::string(125, 'b');
     bridge.Emit("acme/panel", qualifiedEvent, nlohmann::json::object());

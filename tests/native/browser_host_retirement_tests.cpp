@@ -1,12 +1,121 @@
 #include "Render/BrowserHostRetirement.h"
+#include "Render/BrowserNotifications.h"
+#include "BrowserProtocol.h"
 #include "check.h"
 
 #include <atomic>
 #include <iostream>
 #include <stdexcept>
 
+namespace
+{
+	using Notify = OSFUI::BrowserNotification;
+
+	void CheckSharedOverlayTraffic(bool burst, int ticksPerSecond)
+	{
+		OSFUI::BrowserNotifications incoming;
+		const std::string payload(osfui::browser::kMaxPageMessageBytes, 'x');
+		const std::string views[]{ "hud/inventory-overlay", "journal/objective-overlay" };
+		constexpr int perView = osfui::browser::kMaxPageMessagesPerSecond;
+		int sent = 0, received = 0;
+		std::size_t largestBatch = 0;
+		auto drain = [&] {
+			auto batch = incoming.TakeBatch();
+			largestBatch = (std::max)(largestBatch, batch.size());
+			std::size_t bytes = 0;
+			for (const auto& item : batch) {
+				CHECK(item.code == received && item.view == views[received % 2]);
+				bytes += item.Bytes();
+				++received;
+			}
+			CHECK(bytes <= 2 * 1024 * 1024);
+			return !batch.empty();
+		};
+		auto sendPairs = [&](int pairs) {
+			for (int i = 0; i < pairs; ++i) {
+				for (const auto& view : views) {
+					CHECK(incoming.Push({ .view = view, .text = payload, .code = sent }));
+					++sent;
+				}
+			}
+		};
+		if (burst) {
+			sendPairs(perView);
+		} else {
+			for (int second = 0; second < 8; ++second) {
+				for (int tick = 0; tick < ticksPerSecond; ++tick) {
+					sendPairs((tick + 1) * perView / ticksPerSecond - tick * perView / ticksPerSecond);
+					drain();
+				}
+				CHECK(sent - received < 64);
+			}
+		}
+		while (drain()) {}
+		CHECK(sent == received);
+		CHECK(largestBatch > 3); // four full payloads plus their view IDs exceed the normal 256 KiB budget
+	}
+
+	void CheckDiagnosticFlood()
+	{
+		OSFUI::BrowserNotifications incoming;
+		const std::string line(8192, 'x');
+		for (int i = 0; i < 2048; ++i) {
+			const auto kind = i % 2 ? Notify::Kind::Console : Notify::Kind::Log;
+			CHECK(incoming.Push({ .kind = kind, .text = line }));
+		}
+		CHECK(incoming.Push({ .kind = Notify::Kind::Console, .text = std::string(1024 * 1024, 'x') }));
+		for (int i = 0; i < 1024; ++i) CHECK(incoming.Push({ .code = i }));
+		CHECK(!incoming.Push({})); // functional messages retain their entire independent allowance
+		CHECK(incoming.Push({ .kind = Notify::Kind::Log, .text = "best effort" }));
+		CHECK(incoming.Push({ .kind = Notify::Kind::Fatal }));
+		CHECK(incoming.Push({ .kind = Notify::Kind::Dead }));
+		CHECK(!incoming.Push({ .kind = Notify::Kind::Dead })); // two reserved terminal records
+		auto notifications = incoming.TakeBatch();
+		int diagnostics = 0, received = 0;
+		for (const auto& item : notifications) {
+			if (item.Diagnostic()) ++diagnostics;
+			if (item.kind == Notify::Kind::Web) CHECK(item.code == received++);
+		}
+		CHECK(received == 1024 && diagnostics > 0 && diagnostics <= 32);
+		CHECK(notifications.back().kind == Notify::Kind::Dead);
+		CHECK(incoming.Push({ .kind = Notify::Kind::Log, .text = line }));
+		CHECK(incoming.TakeBatch().size() == 1); // allowance resets after draining
+	}
+}
+
 int main()
 {
+	OSFUI::BrowserNotifications incoming;
+	for (int i = 0; i < 80; ++i) CHECK(incoming.Push({ .text = std::to_string(i) }));
+	auto messages = incoming.TakeBatch();
+	CHECK(messages.size() == 32 && messages.front().text == "0" && messages.back().text == "31");
+	CHECK(incoming.Push({ .kind = Notify::Kind::Load, .view = "other" }));
+	CHECK(incoming.Push({ .text = "after" }));
+	messages = incoming.TakeBatch();
+	CHECK(messages.size() == 49 && messages.front().text == "32" && messages.back().kind == Notify::Kind::Load);
+	CHECK(incoming.TakeBatch().back().text == "after");
+	for (int i = 0; i < 3; ++i) CHECK(incoming.Push({ .view = "previous", .text = std::string(128 * 1024, 'x') }));
+	CHECK(incoming.TakeBatch().size() == 1); // view ID and payload bytes both count
+	CHECK(incoming.Push({ .view = "keep", .text = "next" }));
+	incoming.DiscardView("previous");
+	messages = incoming.TakeBatch();
+	CHECK(messages.size() == 1 && messages.front().view == "keep");
+	CHECK(!incoming.Push({ .text = std::string(32 * 1024 * 1024 + 1, 'x') }));
+	CHECK(incoming.Push({ .text = std::string(1024 * 1024, 'x') }));
+	CHECK(incoming.TakeBatch().size() == 1); // one oversize message can always make progress
+	for (int i = 0; i < 1024; ++i) CHECK(incoming.Push({}));
+	CHECK(!incoming.Push({}));
+	CHECK(incoming.Push({ .kind = Notify::Kind::Dead }));
+	messages = incoming.TakeBatch();
+	CHECK(messages.size() == 1025 && messages.back().kind == Notify::Kind::Dead);
+	CHECK(incoming.Push({ .kind = Notify::Kind::Back }));
+	incoming.Clear();
+	CHECK(incoming.TakeBatch().empty());
+	CheckSharedOverlayTraffic(true, 0);
+	CheckSharedOverlayTraffic(false, 60);
+	CheckSharedOverlayTraffic(false, 30);
+	CheckDiagnosticFlood();
+
 	using OSFUI::BrowserHostRetirement;
 	using namespace std::chrono_literals;
 	BrowserHostRetirement retirement(3);

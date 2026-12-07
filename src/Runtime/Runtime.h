@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "Core/StringUtil.h"
 #include "Surfaces/SurfaceService.h"
 #include "API/BridgeApi.h"
 #include "API/PapyrusApi.h"
@@ -91,8 +92,8 @@ namespace OSFUI
 
 		// Frame stages (RuntimeFrame.cpp).
 		void ProcessLifecycleWork();
-		void ProcessBackendState(const API::Papyrus::PendingBatch& a_papyrus, const std::vector<API::BridgeApi::ViewStateOp>& a_bridgeState);
-		void ApplyNativeState(const std::vector<API::BridgeApi::ViewStateOp>& a_state);
+		void ProcessBackendState(API::Papyrus::PendingBatch& a_papyrus, std::vector<API::BridgeApi::ViewStateOp>& a_bridgeState);
+		void ApplyNativeState(std::vector<API::BridgeApi::ViewStateOp>& a_state);
 		void ProcessBackendMessages(const API::Papyrus::PendingBatch& a_papyrus);
 		void ReconcileFrameState();
 		void CommitPresentation();
@@ -139,14 +140,15 @@ namespace OSFUI
 		// Bridge endpoints, retained state and protocol lifecycle (Bridge/RuntimeBridge.cpp).
 		void RegisterPlatformEndpoints(MessageBridge& a_bridge);
 		void BroadcastViewsData();
-		std::unordered_set<std::string> InstantiatedViewsOfMod(std::string_view a_mod) const;
-		void PublishModState(std::string_view a_mod, std::string_view a_key, const nlohmann::json& a_value);
+		using ViewSet = std::unordered_set<std::string>;
+		const ViewSet* InstantiatedViewsOfMod(std::string_view a_mod) const;
+		void PublishModState(std::string_view a_mod, std::string_view a_key, nlohmann::json&& a_value, bool a_sessionScoped);
 		void PublishViewsState(std::string_view a_viewId = {});
 		void OnViewGreeted(std::string_view a_viewId);
 		void OnProtocolFault(std::string_view a_viewId, std::string_view a_code, std::string_view a_message, const nlohmann::json& a_detail, bool a_viewFault);
 
 		void DriveDevTools();
-		void UpdateDevViewReloadMods();
+		void RefreshInstantiatedViews();
 		void PumpDevViewReload();
 		nlohmann::json BuildViewsData() const;
 
@@ -154,6 +156,8 @@ namespace OSFUI
 		// m_developerMode and m_renderer are stable after startup; renderer callbacks run on the tick.
 
 		ViewManager m_views;
+		std::unordered_map<std::string, ViewSet, StringUtil::FoldedHash, StringUtil::FoldedEqual> m_viewsByMod;
+		std::vector<std::string> m_legacyViews;
 		std::shared_ptr<BrowserHostClient> m_renderer;
 		SurfaceService m_surfaces;
 		std::unique_ptr<D3D12Compositor> m_compositor;

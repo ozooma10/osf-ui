@@ -4,46 +4,44 @@
 
 namespace OSFUI
 {
-	bool RetainedStateStore::Set(std::string_view a_mod, std::string_view a_key, nlohmann::json a_value,
+	const nlohmann::json* RetainedStateStore::Set(std::string_view a_mod, std::string_view a_key, nlohmann::json&& a_value,
 		bool a_sessionScoped)
 	{
 		if (a_mod.empty() || a_key.empty()) {
-			return false;
+			return nullptr;
 		}
-		const auto folded = StringUtil::ToLowerAscii(a_mod);
-		auto       it = m_mods.find(folded);
+		auto it = m_mods.find(a_mod);
 		if (it == m_mods.end()) {
 			if (m_mods.size() >= kMaxMods) {
 				REX::WARN("RetainedStateStore: holding state for the maximum {} mods — "
 						  "'{}.{}' is delivered but not retained",
 					kMaxMods, a_mod, a_key);
-				return false;
+				return nullptr;
 			}
-			it = m_mods.emplace(folded, std::vector<Entry>{}).first;
+			it = m_mods.try_emplace(std::string(a_mod)).first;
 		}
-		auto&      entries = it->second;
-		const auto wanted = StringUtil::ToLowerAscii(a_key);
+		auto& entries = it->second;
 		for (auto& entry : entries) {
-			if (StringUtil::EqualsCaseInsensitiveAscii(entry.key, wanted)) {
-				entry.key = std::string(a_key);
+			if (StringUtil::EqualsCaseInsensitiveAscii(entry.key, a_key)) {
+				entry.key = a_key;
 				entry.value = std::move(a_value);
 				entry.sessionScoped = a_sessionScoped;
-				return true;
+				return &entry.value;
 			}
 		}
 		if (entries.size() >= kMaxKeysPerMod) {
 			REX::WARN("RetainedStateStore: '{}' holds the maximum {} retained keys — '{}' is delivered but not retained",
 				a_mod, kMaxKeysPerMod, a_key);
-			return false;
+			return nullptr;
 		}
 		entries.push_back(Entry{ .key = std::string(a_key), .value = std::move(a_value),
 			.sessionScoped = a_sessionScoped });
-		return true;
+		return &entries.back().value;
 	}
 
 	const std::vector<RetainedStateStore::Entry>* RetainedStateStore::Find(std::string_view a_mod) const
 	{
-		const auto it = m_mods.find(StringUtil::ToLowerAscii(a_mod));
+		const auto it = m_mods.find(a_mod);
 		return it == m_mods.end() ? nullptr : &it->second;
 	}
 

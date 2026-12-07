@@ -2,6 +2,7 @@
 
 
 #include <cstdint>
+#include <format>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -381,6 +382,18 @@ namespace osfui::browser::msg
 			F("complete", &Frame::complete),
 		};
 	};
+
+	// These two fixed numeric envelopes are produced at frame frequency. Keep their
+	// JSON wire representation compatible with the generic decoder on both hosts.
+	inline std::string Encode(const Frame& frame)
+	{
+		return std::format(R"({{"complete":{},"height":{},"presentationEpoch":{},"serial":{},"slot":{},"type":"frame","width":{}}})",
+			frame.complete, frame.height, frame.presentationEpoch, frame.serial, frame.slot, frame.width);
+	}
+	inline std::string Encode(const FrameAck& ack)
+	{
+		return std::format(R"({{"serial":{},"slot":{},"type":"frameAck"}})", ack.serial, ack.slot);
+	}
 
 	struct LoadEvent
 	{

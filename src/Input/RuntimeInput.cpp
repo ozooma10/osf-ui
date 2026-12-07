@@ -133,8 +133,8 @@ namespace OSFUI
 			endSession();
 			return;
 		}
-		auto active = m_surfaces.InputView();
-		if (!active) active = m_presentation.ActiveMenu();
+		const auto surfaceView = m_surfaces.InputView();
+		const auto& active = surfaceView ? surfaceView : m_presentation.ActiveMenu();
 		if (!active) {
 			endSession();
 			return;

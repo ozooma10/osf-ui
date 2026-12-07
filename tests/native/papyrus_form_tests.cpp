@@ -1,4 +1,5 @@
 #include "API/PapyrusApi.h"
+#include "Bridge/RetainedStateStore.h"
 #include "Compat/V1/LegacyBridge.h"
 
 #include "RE/B/BSScriptUtil.h"
@@ -69,6 +70,21 @@ namespace OSFUI::Compat::V1
 int main()
 {
 	using namespace OSFUI;
+	{
+		RetainedStateStore store;
+		auto inventory = nlohmann::json::array({1, 2, 3});
+		const auto* original = inventory.get_ptr<const nlohmann::json::array_t*>();
+		const auto* kept = store.Set("Mod", "Inventory", std::move(inventory));
+		CHECK(kept && kept->get_ptr<const nlohmann::json::array_t*>() == original);
+		for (std::size_t i = 1; i < store.kMaxKeysPerMod; ++i)
+			store.Set("mod", std::to_string(i), i);
+		auto overflow = nlohmann::json::array({9});
+		CHECK(!store.Set("MOD", "overflow", std::move(overflow)) && overflow == nlohmann::json::array({9}));
+		CHECK(store.Set("MOD", "inventory", std::move(overflow), true));
+		CHECK(store.Find("mod")->front().value == nlohmann::json::array({9}));
+		store.ClearSessionScoped();
+		CHECK(store.Find("Mod")->size() == store.kMaxKeysPerMod - 1);
+	}
 	using IVM = RE::BSScript::IVirtualMachine;
 	using Str = RE::BSFixedString;
 	using Var = RE::BSScript::Variable;

@@ -26,6 +26,8 @@
 							Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = true,
 								.url = ToUtf8(view->currentUrl), .description = "CDP input failed or timed out" }));
 						}
+					}, [this](CdpInputQueue::Clock::time_point deadline) {
+						nextCdpCheck = (std::min)(nextCdpCheck, deadline);
 					});
 				SetCdpFocus(a_view, focusGranted && windowActive && inputTarget == &a_view && !a_view.hidden);
 			}

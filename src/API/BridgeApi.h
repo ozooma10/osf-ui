@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
+#include "Core/StringUtil.h"
 #include <mutex>
 #include <unordered_set>
 
@@ -100,6 +102,7 @@ namespace OSFUI::API
 		};
 		struct PendingSend
 		{
+			std::uint64_t sequence;
 			std::string view;
 			std::string type;
 			std::string payloadJson;
@@ -134,20 +137,23 @@ namespace OSFUI::API
 		std::unordered_map<std::string, RequestRegistration> m_requests;
 		bool                                          m_dirty{ false };  // endpoint set changed since apply
 		std::vector<std::string> m_removedEndpoints;
-		std::unordered_map<std::string, RelativePointerRegistration> m_relativePointers;  // exact view owner, first-wins
-		std::unordered_map<std::string, ViewLifecycleRegistration> m_viewLifecycles;  // exact view owner, first-wins
+		std::unordered_map<std::string, RelativePointerRegistration, StringUtil::FoldedHash, StringUtil::FoldedEqual> m_relativePointers;  // exact view owner, first-wins
+		std::unordered_map<std::string, ViewLifecycleRegistration, StringUtil::FoldedHash, StringUtil::FoldedEqual> m_viewLifecycles;  // exact view owner, first-wins
 		std::vector<QueuedReply>                       m_queuedReplies;
-		std::vector<PendingSend>                       m_pendingSends;
+		using ViewIds = std::unordered_set<std::string, StringUtil::FoldedHash, StringUtil::FoldedEqual>;
+		std::unordered_map<std::string, std::deque<PendingSend>, StringUtil::FoldedHash, StringUtil::FoldedEqual> m_pendingSends;
+		ViewIds m_checkSendViews;
+		std::uint64_t m_nextSendSequence{};
 		ViewRequestQueue                              m_viewRequests;
-		std::unordered_set<std::string>               m_knownViews;         // boot-discovered qualified view ids
-		std::unordered_set<std::string>               m_instantiatedViews;  // views with an instantiated document
+		ViewIds                                       m_knownViews;         // boot-discovered qualified view ids
+		ViewIds                                       m_instantiatedViews;  // views with an instantiated document
 		bool                                          m_viewCatalogReady{ false };
 		std::vector<ViewStateOp>                      m_pendingStateOps;    // SetState writes, drained by Runtime
 		std::vector<std::string>                      m_pendingViewRegs;    // RegisterView ids, drained by Runtime
 		MessageBridge*                                m_bridge{ nullptr };  // non-owning; attached once by Runtime
 		LegacyReadyFn                                 m_legacyReadyCb{ nullptr };
 		void*                                         m_legacyReadyUser{ nullptr };
-		bool                                          m_legacyReadyFired{ false };
+		std::atomic_bool                              m_legacyReadyFired{ false };
 		std::atomic_bool                              m_bridgeAvailable{ false };
 	};
 }

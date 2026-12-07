@@ -71,21 +71,9 @@ namespace OSFUI::OverlayInputHook
 		}
 
 		// Route WM_INPUT using the visible OS pointer; legacy mouse messages are suppressed by the game.
-		void RouteRawMouse(HWND a_hwnd, LPARAM a_lparam)
+		void RouteRawMouse(HWND a_hwnd, const RAWMOUSE& mouse)
 		{
-			UINT size = 0;
-			if (::GetRawInputData(reinterpret_cast<HRAWINPUT>(a_lparam), RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER)) != 0 ||
-				size == 0 || size > sizeof(RAWINPUT)) {
-				return;
-			}
-			RAWINPUT raw{};
-			if (::GetRawInputData(reinterpret_cast<HRAWINPUT>(a_lparam), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) != size ||
-				raw.header.dwType != RIM_TYPEMOUSE) {
-				return;
-			}
-
 			auto& runtime = Runtime::Get();
-			const auto& mouse = raw.data.mouse;
 			const bool absoluteMove = (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) != 0;
 			if (!absoluteMove) {
 				runtime.OnGameWindowMouseRelative(mouse.lLastX, mouse.lLastY);
@@ -170,9 +158,9 @@ namespace OSFUI::OverlayInputHook
 			auto& runtime = Runtime::Get();
 
 			// Apply capture changes on the window thread.
-			const bool wantHwCursor = runtime.IsInputCaptured() &&
-				(!runtime.Surfaces().InputRenderer() || runtime.Surfaces().FullscreenActive()) && ::GetForegroundWindow() == a_hwnd;
 			const bool keyboardCaptured = runtime.IsInputCaptured();
+			const bool wantHwCursor = keyboardCaptured &&
+				(!runtime.Surfaces().InputRenderer() || runtime.Surfaces().FullscreenActive()) && ::GetForegroundWindow() == a_hwnd;
 			if (keyboardCaptured != g_keyboardCaptured) {
 				g_keyboardCaptured = keyboardCaptured;
 				g_textInput.Reset();
@@ -287,6 +275,10 @@ namespace OSFUI::OverlayInputHook
 					return 0;
 				}
 				break;
+			case WM_MOVE:
+			case WM_SIZE:
+				if (wantHwCursor) HardwareCursor::Reassert(a_hwnd, true);
+				break;
 			case WM_SETCURSOR:
 				if (HardwareCursor::IsActive()) {
 					HardwareCursor::ApplyShape();
@@ -307,7 +299,7 @@ namespace OSFUI::OverlayInputHook
 				}
 				if (runtime.IsInputCaptured()) {
 					// DefWindowProc only releases the raw-input buffer.
-					if (::GetForegroundWindow() == a_hwnd) RouteRawMouse(a_hwnd, a_lparam);
+					if (IsCompleteRawMouse(raw, bytes) && ::GetForegroundWindow() == a_hwnd) RouteRawMouse(a_hwnd, raw.data.mouse);
 					return ::DefWindowProcW(a_hwnd, a_msg, a_wparam, a_lparam);
 				}
 				break;

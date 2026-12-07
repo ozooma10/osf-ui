@@ -88,14 +88,9 @@ namespace OSFUI
 
 		PublishResult Publish(std::uint32_t a_slot, std::uint64_t a_serial, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_epoch, bool a_complete = true)
 		{
-			if (!m_generation || a_slot >= m_generation->slotCount || !a_serial) return PublishResult::Invalid;
+			if (!m_generation || a_slot >= m_generation->slotCount || a_slot >= SharedRingDesc::kMaxSlots || !a_serial) return PublishResult::Invalid;
 			if (a_serial <= m_generation->lastSerial) return PublishResult::Discarded;
-			const auto held = [&](const auto& a_frame) {
-				return a_frame && a_frame->generation == m_generation && a_frame->view.sharedSlot == a_slot;
-			};
-			if (held(m_pending) || held(m_afterPrepared) || held(m_current) || std::ranges::any_of(m_reads, [&](const Read& a_read) { return held(a_read.frame); })) {
-				return PublishResult::Invalid;
-			}
+			if (m_generation->references[a_slot]) return PublishResult::Invalid;
 			m_generation->lastSerial = a_serial;
 			if (!m_acceptFrames || a_epoch != m_epoch || a_width != m_generation->width || a_height != m_generation->height ||
 				(!a_complete && m_preparation != Preparation::None)) {
@@ -107,10 +102,10 @@ namespace OSFUI
 				// Pin the prepared frame for the launch handshake, but retain the
 				// newest following capture. A static page may never repaint after
 				// Settings closes; discarding it can leave the initial blank forever.
-				m_afterPrepared = std::make_shared<Frame>(view, m_generation);
+				m_afterPrepared.emplace(view, m_generation);
 				return PublishResult::Accepted;
 			}
-			m_pending = std::make_shared<Frame>(view, m_generation);
+			m_pending.emplace(view, m_generation);
 			if (a_complete) m_latest = view;
 			return PublishResult::Accepted;
 		}
@@ -125,9 +120,10 @@ namespace OSFUI
 			const auto& selected = promote ? m_pending : m_current;
 			if (!selected || selected->view.ringGeneration != a_activeGeneration) return std::nullopt;
 			if (!std::ranges::any_of(m_reads, [&](const Read& a_read) {
-				return a_read.list == a_list && a_read.frame == selected;
+				return a_read.list == a_list && a_read.frame.generation == selected->generation &&
+					a_read.frame.view.frameIndex == selected->view.frameIndex;
 			})) {
-				m_reads.push_back({ .frame = selected, .list = a_list });
+				m_reads.push_back({ .frame = *selected, .list = a_list });
 			}
 			if (promote) {
 				m_current = std::exchange(m_pending, {});
@@ -185,23 +181,33 @@ namespace OSFUI
 			std::uint32_t slotCount{ 0 }, width{ 0 }, height{ 0 };
 			std::uint64_t lastSerial{ 0 };
 			Releases released{};
+			// The consumer mutex protects slot counts. An old read keeps its generation alive.
+			std::array<std::size_t, SharedRingDesc::kMaxSlots> references{};
 		};
 		struct Frame
 		{
 			Frame(FrameBufferView a_view, std::shared_ptr<Generation> a_generation) :
-				view(a_view), generation(std::move(a_generation)) {}
+				view(a_view), generation(std::move(a_generation)) { ++generation->references[view.sharedSlot]; }
+			Frame(const Frame& a_other) : Frame(a_other.view, a_other.generation) {}
+			Frame(Frame&&) noexcept = default;
+			Frame& operator=(Frame a_other) noexcept
+			{
+				std::swap(view, a_other.view);
+				generation.swap(a_other.generation);
+				return *this;
+			}
 			~Frame()
 			{
+				if (!generation || --generation->references[view.sharedSlot]) return;
 				auto& released = generation->released[view.sharedSlot];
 				released = (std::max)(released, view.frameIndex);
 			}
-			Frame(const Frame&) = delete;
 			FrameBufferView view;
 			std::shared_ptr<Generation> generation;
 		};
 		struct Read
 		{
-			std::shared_ptr<Frame> frame;
+			Frame frame;
 			std::uintptr_t list{ 0 }, queue{ 0 };
 			std::uint64_t completion{ 0 };
 		};
@@ -213,7 +219,7 @@ namespace OSFUI
 			m_latest.reset();
 		}
 		std::shared_ptr<Generation> m_generation;
-		std::shared_ptr<Frame> m_pending, m_current, m_afterPrepared;
+		std::optional<Frame> m_pending, m_current, m_afterPrepared;
 		std::vector<Read> m_reads;
 		std::optional<FrameBufferView> m_latest;
 		std::uint64_t m_epoch{ 0 };

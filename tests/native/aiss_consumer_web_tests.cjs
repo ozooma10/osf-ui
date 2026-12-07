@@ -11,20 +11,26 @@ test('original AISS sends populated memory requests and renders memory replies',
     class Element {
       constructor() {
         this.children = []; this.listeners = {}; this.style = {}; this.value = '';
+        this.attributes = new Map();
         this.classList = { add() {}, remove() {} };
       }
       set innerHTML(value) { this.html = value; this.children = []; }
       get innerHTML() { return this.html || ''; }
       appendChild(child) { this.children.push(child); }
       addEventListener(name, callback) { this.listeners[name] = callback; }
+      setAttribute(name, value) { this.attributes.set(name, String(value)); }
     }
     const elements = new Map(), sent = [];
     const document = {
       getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
       createElement() { return new Element(); }, addEventListener() {}, visibilityState: 'visible'
     };
-    const window = { addEventListener() {}, osfui: { postMessage: text => sent.push(JSON.parse(text)) } };
-    const context = vm.createContext({ window, document, console, setTimeout, clearTimeout });
+    const window = new EventTarget();
+    window.osfui = { postMessage: text => sent.push(JSON.parse(text)) };
+    class CustomEvent extends Event {
+      constructor(type, options) { super(type); this.detail = options.detail; }
+    }
+    const context = vm.createContext({ window, document, console, setTimeout, clearTimeout, CustomEvent });
     vm.runInContext(fs.readFileSync('src/Compat/V1/web/osfui.js', 'utf8'), context);
     context.osfui = window.osfui;
     vm.runInContext(fs.readFileSync(path.join(process.env.OSFUI_AISS_ROOT,

@@ -5,6 +5,7 @@
 #include "Core/StringUtil.h"
 #include "Core/Version.h"
 #include "Core/Ids.h"
+#include "Core/Log.h"
 #include "Core/Json.h"
 
 namespace OSFUI
@@ -112,11 +113,13 @@ namespace OSFUI
 		// Reset on exit so a later Respond/Reject cannot settle an abandoned request.
 		const ScopeExit cleanup([this] {
 			m_inMessage = false;
-			const auto result = m_trace.empty() ? std::string_view{ "(nothing)" } : std::string_view{ m_trace };
-			if (m_sendDelivered) {
-				REX::TRACE("MessageBridge: '{}' from view '{}' -> {}", m_currentName, m_currentSource, result);
-			} else {
-				REX::DEBUG("MessageBridge: '{}' from view '{}' -> {}", m_currentName, m_currentSource, result);
+			if (Log::DebugEnabled()) {
+				const auto result = m_trace.empty() ? std::string_view{ "(nothing)" } : std::string_view{ m_trace };
+				if (m_sendDelivered) {
+					REX::TRACE("MessageBridge: '{}' from view '{}' -> {}", m_currentName, m_currentSource, result);
+				} else {
+					REX::DEBUG("MessageBridge: '{}' from view '{}' -> {}", m_currentName, m_currentSource, result);
+				}
 			}
 			m_currentSource.clear();
 			m_currentRequestId.clear();
@@ -310,7 +313,7 @@ namespace OSFUI
 		if (!m_currentSource.empty()) {
 			m_send(m_currentSource, EncodeError(m_currentRequestId, a_code, a_message));
 		}
-		NoteTracedReply(std::string("error:") + std::string(a_code));
+		if (m_inMessage && Log::DebugEnabled()) NoteTracedReply(std::string("error:") + std::string(a_code));
 	}
 
 	MessageBridge::DeferToken MessageBridge::Defer(std::chrono::milliseconds a_timeout)
@@ -366,7 +369,7 @@ namespace OSFUI
 		if (!pending->view.empty()) {
 			m_send(pending->view, EncodeError(pending->requestId, a_code, a_message));
 		}
-		NoteTracedReply(std::string("error:") + std::string(a_code));
+		if (m_inMessage && Log::DebugEnabled()) NoteTracedReply(std::string("error:") + std::string(a_code));
 	}
 
 	void MessageBridge::Emit(std::string_view a_viewId, std::string_view a_name, const nlohmann::json& a_payload)
@@ -419,37 +422,34 @@ namespace OSFUI
 	void MessageBridge::PublishState(std::string_view a_viewId, std::string_view a_mod, std::string_view a_key,
 		const nlohmann::json& a_value)
 	{
-		PublishJsonState(a_viewId, a_mod, a_key, Json::Dump(a_value));
+		if (IsGreeted(a_viewId)) DeliverState(a_viewId, a_mod, a_key, EncodeState(a_mod, a_key, Json::Dump(a_value)));
 	}
 
 	void MessageBridge::PublishJsonState(std::string_view a_viewId, std::string_view a_mod, std::string_view a_key,
 		std::string_view a_valueJson)
 	{
-		if (a_viewId.empty()) {
-			return;
-		}
-		// Pre-hello documents get state via replay; don't queue stale values.
-		const auto it = m_gates.find(std::string(a_viewId));
-		if (it == m_gates.end() || !it->second.greeted) {
-			return;
-		}
-		if (!m_inMessage && IsTracedState(a_key)) {
+		// A document gets the current retained state when it greets.
+		if (IsGreeted(a_viewId)) DeliverState(a_viewId, a_mod, a_key, EncodeState(a_mod, a_key, a_valueJson));
+	}
+
+	void MessageBridge::DeliverState(std::string_view a_viewId, std::string_view a_mod, std::string_view a_key, std::string_view a_encoded)
+	{
+		if (Log::DebugEnabled() && !m_inMessage && IsTracedState(a_key)) {
 			REX::DEBUG("MessageBridge: state '{}/{}' -> view '{}'", a_mod, a_key, a_viewId);
-		} else {
+		} else if (m_inMessage && Log::DebugEnabled()) {
 			NoteTracedReply(std::format("state:{}", a_key));
 		}
-		m_send(a_viewId, EncodeState(a_mod, a_key, a_valueJson));
+		m_send(a_viewId, a_encoded);
 	}
 
 	void MessageBridge::PublishState(const std::unordered_set<std::string>& a_viewIds, std::string_view a_mod,
 		std::string_view a_key, const nlohmann::json& a_value)
 	{
-		if (a_viewIds.empty()) {
-			return;
-		}
-		const auto valueJson = Json::Dump(a_value);
+		std::string encoded;
 		for (const auto& id : a_viewIds) {
-			PublishJsonState(id, a_mod, a_key, valueJson);
+			if (!IsGreeted(id)) continue;
+			if (encoded.empty()) encoded = EncodeState(a_mod, a_key, Json::Dump(a_value));
+			DeliverState(id, a_mod, a_key, encoded);
 		}
 	}
 
@@ -563,7 +563,7 @@ namespace OSFUI
 
 	void MessageBridge::NoteTracedReply(std::string_view a_what)
 	{
-		if (!m_inMessage) {
+		if (!m_inMessage || !Log::DebugEnabled()) {
 			return;  // unsolicited push: not part of any message's trace
 		}
 		// Limit trace entries for handlers that reply repeatedly.

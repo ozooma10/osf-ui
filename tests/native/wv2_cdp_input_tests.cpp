@@ -12,15 +12,21 @@ int main()
 		// A browser decision and its input tap must finish before a later key.
 		std::vector<std::string> ordered;
 		CdpInputQueue::Completion finishDecision;
+		std::vector<CdpInputQueue::Clock::time_point> deadlines;
 		int taskFailures = 0;
 		auto tasks = std::make_shared<CdpInputQueue>(
 			[&](const std::string& method, const nlohmann::json&, auto done) { ordered.push_back(method); done(true); },
-			[&] { ++taskFailures; });
+			[&] { ++taskFailures; },
+			[&](auto deadline) { deadlines.push_back(deadline); });
 		tasks->PushTask([&](auto done) { ordered.push_back("back"); finishDecision = std::move(done); });
 		tasks->Push("later-key", {});
 		assert(ordered == std::vector<std::string>{ "back" });
+		assert(deadlines.size() == 1);
+		assert(tasks->CheckTimeout(CdpInputQueue::Clock::now()) == deadlines.back());
 		finishDecision(true);
 		assert((ordered == std::vector<std::string>{ "back", "later-key" }));
+		assert(deadlines.size() == 2);
+		assert(tasks->CheckTimeout(deadlines.back()) == CdpInputQueue::Clock::time_point::max());
 		tasks->PushTask([&](auto done) { finishDecision = std::move(done); });
 		tasks->Push("must-not-run", {});
 		tasks->CheckTimeout(std::chrono::steady_clock::now() + std::chrono::seconds(6));

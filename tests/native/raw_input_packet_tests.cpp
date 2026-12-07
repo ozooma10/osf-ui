@@ -25,6 +25,14 @@ int main()
 	CHECK(!OSFUI::IsCompleteRawKeyboard(keyboard, bytes));
 	keyboard.header.dwSize = bytes;
 
+	RAWINPUT mouse{};
+	mouse.header.dwType = RIM_TYPEMOUSE;
+	mouse.header.dwSize = offsetof(RAWINPUT, data) + sizeof(RAWMOUSE);
+	CHECK(OSFUI::IsCompleteRawMouse(mouse, mouse.header.dwSize));
+	CHECK(!OSFUI::IsCompleteRawMouse(mouse, mouse.header.dwSize - 1));
+	CHECK(!OSFUI::IsCompleteRawMouse(mouse, UINT(-1)));
+	CHECK(!OSFUI::IsCompleteRawMouse(keyboard, sizeof(keyboard)));
+
 	std::vector<std::pair<int, bool>> edges;
 	const auto collect = [&](int button, bool down) { edges.emplace_back(button, down); };
 	OSFUI::ForEachRawMouseButton(RI_MOUSE_WHEEL, collect);

@@ -6,6 +6,7 @@
 #include "vendor/OSFSettings_Providers.h"
 #include "vendor/OSFSettingsRegistry.h"
 #include "check.h"
+#include <future>
 
 extern "C" void* OSFUI_RequestBridge(std::uint32_t) noexcept;
 
@@ -26,8 +27,10 @@ namespace
     struct CameraSettings : SettingsTest::Settings
     {
         std::uint32_t toggle = 0x73; // F4
+        int snapshots{};
         Status ReadRegistry(const char* mod, RegistryFn callback, void* context) noexcept override
         {
+            ++snapshots;
             CHECK(std::string_view(mod) == "somaticcamera.sf");
             SettingView setting{};
             setting.key = {"iToggleKey", 10};
@@ -43,11 +46,22 @@ namespace
     };
     struct Providers : OSFSettings::API::Providers::IProviders
     {
+        struct KeyCallback { HotkeyFn fn; void* user; };
+        Subscription nextKey{1};
+        std::map<Subscription, KeyCallback> keys;
         Status Register(const char*, const char*, const char*, OSFSettings::API::Providers::SaveFn,
             void*, OSFSettings::API::Providers::Registration*) noexcept override { return Status::Ok; }
         Status Unregister(OSFSettings::API::Providers::Registration) noexcept override { return Status::Ok; }
-        Status SubscribeKey(const char*, const char*, HotkeyFn, void*, Subscription*) noexcept override { return Status::Ok; }
-        Status UnsubscribeKey(Subscription) noexcept override { return Status::Ok; }
+        Status SubscribeKey(const char*, const char*, HotkeyFn fn, void* user, Subscription* token) noexcept override {
+            *token = nextKey++;
+            keys.emplace(*token, KeyCallback{fn, user});
+            return Status::Ok;
+        }
+        Status UnsubscribeKey(Subscription token) noexcept override { keys.erase(token); return Status::Ok; }
+        void Press(Subscription token) {
+            const auto callback = keys.at(token);
+            callback.fn("somaticcamera.sf", "key", callback.user);
+        }
     } providers;
 
     void* RequestProviders(std::uint32_t need, std::uint32_t* actual) noexcept
@@ -97,8 +111,67 @@ int main()
     CHECK(received.size() == 2 && received.back() == "\"F6\"");
     Pump();
     CHECK(received.size() == 2);
+    CHECK(settings.snapshots == 2);
     bridge->UnsubscribeSettings(token);
     CHECK(settings.changed == nullptr);
+
+    // An input burst survives until Pump; self-removal cancels the rest of the burst.
+    struct KeyListener { IOSFUIBridge* bridge; std::uint32_t token{}; int calls{}; } keys{bridge};
+    keys.token = bridge->SubscribeHotkey("somaticcamera.sf", "key",
+        [](const char*, const char*, void* context) noexcept {
+            auto& key = *static_cast<KeyListener*>(context);
+            if (++key.calls == 2) key.bridge->UnsubscribeHotkey(key.token);
+        }, &keys);
+    for (int i = 0; i < 3; ++i) providers.Press(1);
+    Pump(); Pump();
+    CHECK(keys.calls == 2 && providers.keys.empty());
+
+    // Listener A wakes B while C already has a press. All three run in token order.
+    struct OrderedKey { char name; std::string& delivered; Subscription wake{}; };
+    std::string delivered;
+    OrderedKey a{'A', delivered, providers.nextKey + 1}, b{'B', delivered}, c{'C', delivered};
+    const auto firstKey = providers.nextKey;
+    const auto onOrderedKey = [](const char*, const char*, void* context) noexcept {
+        auto& key = *static_cast<OrderedKey*>(context);
+        key.delivered.push_back(key.name);
+        if (key.wake) providers.Press(key.wake);
+    };
+    const auto aToken = bridge->SubscribeHotkey("somaticcamera.sf", "a", onOrderedKey, &a);
+    const auto bToken = bridge->SubscribeHotkey("somaticcamera.sf", "b", onOrderedKey, &b);
+    const auto cToken = bridge->SubscribeHotkey("somaticcamera.sf", "c", onOrderedKey, &c);
+    providers.Press(firstKey);
+    providers.Press(firstKey + 2);
+    Pump();
+    CHECK(delivered == "ABC");
+    bridge->UnsubscribeHotkey(aToken); bridge->UnsubscribeHotkey(bToken); bridge->UnsubscribeHotkey(cToken);
+
+    // Another thread can use the bridge during a consumer callback. Removing this
+    // listener must still wait for the callback's caller-owned context to be released.
+    using namespace std::chrono_literals;
+    struct BlockingListener { std::promise<void> entered, finish; } blocking;
+    const auto blockingToken = bridge->SubscribeSettings("somaticcamera.sf",
+        [](const char*, const char*, const char*, void* context) noexcept {
+            auto& blocked = *static_cast<BlockingListener*>(context);
+            blocked.entered.set_value();
+            blocked.finish.get_future().wait();
+        }, &blocking);
+    auto pumping = std::async(std::launch::async, [] { Pump(); });
+    blocking.entered.get_future().wait();
+    auto lookup = std::async(std::launch::async, [&] {
+        bool value{};
+        return bridge->GetSettingBool("somaticcamera.sf", "developerMode", &value);
+    });
+    CHECK(lookup.wait_for(2s) == std::future_status::ready);
+    std::promise<void> removing;
+    auto removal = std::async(std::launch::async, [&] {
+        removing.set_value();
+        bridge->UnsubscribeSettings(blockingToken);
+    });
+    removing.get_future().wait();
+    CHECK(removal.wait_for(25ms) == std::future_status::timeout);
+    blocking.finish.set_value();
+    pumping.get(); removal.get();
+    CHECK(lookup.get() && !settings.changed);
 
     // Accepting 1.8 also promises its appended retained-state slot.
     CHECK(bridge->SetViewState("somaticcamera.sf", "camera", "{\"active\":true}"));

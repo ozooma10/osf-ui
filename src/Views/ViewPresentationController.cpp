@@ -25,7 +25,7 @@ namespace OSFUI
 
 	const ViewPresentationController::InstantiatedView* ViewPresentationController::FindInstantiated(std::string_view a_id) const
 	{
-		const auto it = m_instantiated.find(std::string(a_id));
+		const auto it = m_instantiated.find(a_id);
 		return it == m_instantiated.end() ? nullptr : &it->second;
 	}
 
@@ -101,27 +101,21 @@ namespace OSFUI
 		return !m_suspended && (!m_hudShown.empty() || m_activeMenu.has_value());
 	}
 
+	const ViewPresentationController::InstantiatedView* ViewPresentationController::ActiveView() const
+	{
+		return m_activeMenu ? FindInstantiated(*m_activeMenu) : nullptr;
+	}
+
 	bool ViewPresentationController::DesiredCapture() const
 	{
-		if (m_suspended || !m_activeMenu) {
-			return false;
-		}
-		const auto* view = FindInstantiated(*m_activeMenu);
+		const auto* view = ActiveView();
 		return view && view->capturesInput;
 	}
 
 	bool ViewPresentationController::DesiredPause() const
 	{
-		if (m_suspended || !m_activeMenu) {
-			return false;
-		}
-		const auto* view = FindInstantiated(*m_activeMenu);
+		const auto* view = ActiveView();
 		return view && view->pausesGame;
-	}
-
-	std::optional<std::string> ViewPresentationController::ActiveMenu() const
-	{
-		return m_suspended ? std::nullopt : m_activeMenu;
 	}
 
 	std::vector<ViewPresentationController::Layer> ViewPresentationController::DesiredLayers() const

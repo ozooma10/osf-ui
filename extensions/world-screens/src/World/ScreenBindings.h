@@ -3,7 +3,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 namespace RE { class NiAVObject; class TESObjectREFR; }
@@ -27,9 +26,9 @@ namespace OSFUI::ScreenBindings
         bool ready{};
     };
     std::optional<Selection> Resolve(std::uint32_t a_token);
-    // Counts logical references, including unloaded or temporarily unready
-    // bindings. An absent view has zero bindings; session replacement is empty.
-    std::unordered_map<std::string,std::uint32_t> CountBindings();
+    // Counts logical references in Enable's view order, including unloaded or unready
+    // bindings. Reuse the same snapshot and revision across ticks.
+    void CopyDemandIfChanged(std::uint64_t& revision, std::vector<std::uint32_t>& snapshot);
     void Tick();
     // Borrowed solely inside original material setup. a_cachedSource is
     // supplied by the scoped model-load call; null on a queued appearance update.

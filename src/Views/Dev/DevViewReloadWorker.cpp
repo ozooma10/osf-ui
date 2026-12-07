@@ -1,6 +1,17 @@
 #include "Views/Dev/DevViewReloadWorker.h"
 
 #include <algorithm>
+#include <map>
+#include <optional>
+#include <utility>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#	define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#	define NOMINMAX
+#endif
+#include <Windows.h>
 
 #include "Views/Dev/DevViewFiles.h"
 
@@ -9,9 +20,59 @@ namespace OSFUI
 	namespace
 	{
 		using namespace std::chrono_literals;
-		constexpr auto kScanInterval = 250ms;
+		using Clock = std::chrono::steady_clock;
+		constexpr auto kPollInterval = 250ms;
 		constexpr auto kSettleTime = 250ms;
 		constexpr auto kRetryDelay = 1s;
+		constexpr auto kRescanInterval = 5s;
+
+		struct WatchedMod
+		{
+			explicit WatchedMod(std::filesystem::path directory) : path(std::move(directory)) {}
+			~WatchedMod() { CloseWatch(); }
+			WatchedMod(const WatchedMod&) = delete;
+			WatchedMod& operator=(const WatchedMod&) = delete;
+
+			void CloseWatch()
+			{
+				if (notification != INVALID_HANDLE_VALUE) {
+					::FindCloseChangeNotification(notification);
+					notification = INVALID_HANDLE_VALUE;
+				}
+			}
+
+			bool NeedsScan(Clock::time_point now)
+			{
+				if (now >= rescanAt) {
+					// Reattach by path in case a tool replaced the directory. USVFS may expose
+					// changes from a backing directory without delivering a native notification.
+					CloseWatch();
+					notification = ::FindFirstChangeNotificationW(path.c_str(), TRUE,
+						FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+						FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
+					rescanAt = now + (notification == INVALID_HANDLE_VALUE ? kRetryDelay : kRescanInterval);
+					return true;
+				}
+				if (notification != INVALID_HANDLE_VALUE) {
+					const auto wait = ::WaitForSingleObject(notification, 0);
+					if (wait != WAIT_TIMEOUT) {
+						// Rearm before walking so changes during the fingerprint remain observable.
+						if (wait != WAIT_OBJECT_0 || !::FindNextChangeNotification(notification)) {
+							CloseWatch();
+							rescanAt = now + kRetryDelay;
+						}
+						return true;
+					}
+				}
+				return pending && now - changedAt >= kSettleTime && now >= retryAt;
+			}
+
+			std::filesystem::path path;
+			HANDLE notification{ INVALID_HANDLE_VALUE };
+			std::optional<std::uint64_t> fingerprint;
+			Clock::time_point rescanAt{}, changedAt{}, retryAt{};
+			bool pending{};
+		};
 	}  // namespace
 
 	DevViewReloadWorker::DevViewReloadWorker(std::filesystem::path a_viewsRoot, Refresh a_refresh) :
@@ -50,34 +111,45 @@ namespace OSFUI
 
 	void DevViewReloadWorker::Run(std::stop_token a_stop)
 	{
+		std::map<std::string, WatchedMod> watches;
 		while (!a_stop.stop_requested()) {
 			std::vector<std::string> mods;
+			bool modsChanged;
 			{
 				std::unique_lock lock(m_mutex);
-				m_wake.wait_for(lock, a_stop, kScanInterval, [this] { return m_modsChanged; });
+				const auto changed = [this] { return m_modsChanged; };
+				if (watches.empty()) m_wake.wait(lock, a_stop, changed);
+				else m_wake.wait_for(lock, a_stop, kPollInterval, changed);
 				if (a_stop.stop_requested())
 					return;
-				m_modsChanged = false;
-				mods = m_mods;
+				modsChanged = std::exchange(m_modsChanged, false);
+				if (modsChanged) mods = m_mods;
+			}
+			if (modsChanged) {
+				std::erase_if(watches, [&](const auto& item) { return !std::ranges::binary_search(mods, item.first); });
+				for (const auto& mod : mods) {
+					if (!watches.contains(mod)) watches.try_emplace(mod, m_viewsRoot / mod);
+				}
 			}
 
-			const auto now = std::chrono::steady_clock::now();
-			for (const auto& mod : mods) {
+			const auto now = Clock::now();
+			for (auto& [mod, state] : watches) {
+				if (!state.NeedsScan(now)) continue;
 				// Reload the whole mod because views can share assets.
-				const auto fingerprint =
-					DevViewFiles::Fingerprint(m_viewsRoot / mod);
-				if (!fingerprint)
+				const auto fingerprint = DevViewFiles::Fingerprint(state.path);
+				if (!fingerprint) {
+					state.retryAt = now + kRetryDelay;
+					state.rescanAt = (std::min)(state.rescanAt, state.retryAt);
 					continue;
-				auto& state = m_states[mod];
-				if (!state.initialized) {
+				}
+				if (!state.fingerprint) {
 					state.fingerprint = *fingerprint;
-					state.initialized = true;
 					// The source may have changed while unwatched; refresh the mirror once.
 					state.changedAt = now - kSettleTime;
 					state.pending = true;
 					continue;
 				}
-				if (state.fingerprint != *fingerprint) {
+				if (*state.fingerprint != *fingerprint) {
 					state.fingerprint = *fingerprint;
 					state.changedAt = now;
 					state.pending = true;
@@ -96,7 +168,6 @@ namespace OSFUI
 					m_completed.push_back(mod);
 				}
 			}
-			std::erase_if(m_states, [&](const auto& item) { return !std::ranges::binary_search(mods, item.first); });
 		}
 	}
 }  // namespace OSFUI

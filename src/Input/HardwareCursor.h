@@ -15,7 +15,7 @@ namespace OSFUI::HardwareCursor
 	[[nodiscard]] bool IsActive();
 
 	// Restore cursor visibility and clipping when the engine changes them.
-	void Reassert(void* a_hwnd);
+	void Reassert(void* a_hwnd, bool a_force = false);
 
 	// On WM_SETCURSOR; caller returns TRUE so the engine doesn't reset it.
 	void ApplyShape();

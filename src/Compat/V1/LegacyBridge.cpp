@@ -43,15 +43,18 @@ namespace OSFUI::Compat::V1
             struct Provider { SettingsDefinition definition; Settings::Providers::Registration token{}; };
             struct Listener
             {
+                explicit Listener(std::atomic_bool& work) : pendingWork(work) {}
                 std::string mod, key;
                 SettingChangedFn changed{};
                 HotkeyFn hotkey{};
                 void* user{};
                 Settings::Subscription token{};
-                std::atomic_bool dirty{true};
+                std::atomic_bool& pendingWork;
+                std::atomic_bool dirty{};
                 std::atomic_uint presses{};
                 Document previous = Document::object();
-                bool active{true};
+                std::atomic_bool active{true};
+                std::recursive_mutex delivery;
             };
             struct Endpoint { CommandFn send{}; RequestFn request{}; void* user{}; };
             std::recursive_mutex mutex;
@@ -60,6 +63,10 @@ namespace OSFUI::Compat::V1
             Settings::Diagnostics::Client diagnostics;
             std::map<std::string, std::shared_ptr<Provider>> definitions;
             std::map<std::uint32_t, std::shared_ptr<Listener>> listeners;
+            using ListenerList = std::vector<std::shared_ptr<Listener>>;
+            std::shared_ptr<const ListenerList> listenerOrder;
+            std::atomic_bool listenerWork{};
+            std::atomic_flag pumping{};
             std::map<std::string, Endpoint> sends, requests;
             std::map<std::string, std::set<std::string>> issues;
             std::uint32_t nextToken{1};
@@ -84,25 +91,43 @@ namespace OSFUI::Compat::V1
             }
             void Activate(Listener& listener)
             {
-                if (listener.token || !initialized) return;
+                if (listener.token || !initialized || !listener.active.load()) return;
                 const auto status = listener.changed ? settings.Subscribe(listener.mod.c_str(),
-                    [](const char*, const char*, void* context) noexcept { static_cast<Listener*>(context)->dirty.store(true); }, &listener, &listener.token) :
+                    [](const char*, const char*, void* context) noexcept {
+                        auto& entry = *static_cast<Listener*>(context);
+                        entry.dirty.store(true);
+                        entry.pendingWork.store(true);
+                    }, &listener, &listener.token) :
                     providers.SubscribeKey(listener.mod.c_str(), listener.key.c_str(),
-                    [](const char*, const char*, void* context) noexcept { static_cast<Listener*>(context)->presses.fetch_add(1); }, &listener, &listener.token);
+                    [](const char*, const char*, void* context) noexcept {
+                        auto& entry = *static_cast<Listener*>(context);
+                        entry.presses.fetch_add(1);
+                        entry.pendingWork.store(true);
+                    }, &listener, &listener.token);
                 if (status != Settings::Status::Ok) REX::WARN("Legacy subscription '{}' failed: {}", listener.mod, static_cast<unsigned>(status));
             }
             void Remove(std::uint32_t token, bool hotkey)
             {
-                std::lock_guard lock(mutex);
-                const auto found = listeners.find(token);
-                if (found == listeners.end() || bool(found->second->hotkey) != hotkey) return;
-                const auto listener = found->second;
-                listener->active = false;
-                if (listener->token) {
-                    if (hotkey) providers.UnsubscribeKey(listener->token);
-                    else settings.Unsubscribe(listener->token);
+                std::shared_ptr<Listener> listener;
+                Settings::Subscription subscription{};
+                {
+                    std::lock_guard lock(mutex);
+                    const auto found = listeners.find(token);
+                    if (found == listeners.end() || bool(found->second->hotkey) != hotkey) return;
+                    listener = found->second;
+                    listener->active.store(false);
+                    subscription = std::exchange(listener->token, 0);
                 }
+                // Wait for any consumer using its caller-owned context, without holding
+                // the registry mutex. A consumer can unsubscribe itself inside delivery.
+                { std::lock_guard delivery(listener->delivery); }
+                if (subscription) {
+                    if (hotkey) providers.UnsubscribeKey(subscription);
+                    else settings.Unsubscribe(subscription);
+                }
+                std::lock_guard lock(mutex);
                 listeners.erase(token);
+                listenerOrder.reset();
             }
         public:
             void Initialize()
@@ -133,30 +158,48 @@ namespace OSFUI::Compat::V1
                     RegisterSettingsSchema(schema->dump().c_str());
                 }
                 for (auto& [token, listener] : listeners) Activate(*listener);
+                if (!listeners.empty()) listenerWork.store(true);
             }
             void Pump()
             {
-                std::lock_guard lock(mutex);
-                if (!initialized) return;
-                std::vector<std::shared_ptr<Listener>> pending;
-                for (const auto& [token, listener] : listeners) pending.push_back(listener);
-                for (const auto& listener : pending) {
-                    if (!listener->active) continue;
+                if (!listenerWork.load() || pumping.test_and_set()) return;
+                struct FinishPump {
+                    std::atomic_flag& flag;
+                    ~FinishPump() { flag.clear(); }
+                } finish{pumping};
+                std::shared_ptr<const ListenerList> order;
+                {
+                    std::lock_guard lock(mutex);
+                    listenerWork.store(false);
+                    if (!initialized) return;
+                    if (!listenerOrder) {
+                        auto current = std::make_shared<ListenerList>();
+                        current->reserve(listeners.size());
+                        for (const auto& [token, listener] : listeners) current->push_back(listener);
+                        listenerOrder = std::move(current);
+                    }
+                    order = listenerOrder;
+                }
+                // An earlier callback can wake a later subscriber in this same pass.
+                for (const auto& listener : *order) {
+                    if (!listener->dirty.load() && !listener->presses.load()) continue;
+                    std::lock_guard delivery(listener->delivery);
+                    if (!listener->active.load()) continue;
                     if (listener->changed && listener->dirty.exchange(false)) {
                         auto values = Document::object();
                         if (settings.ReadRegistry(listener->mod.c_str(), &ReadValues, &values) != Settings::Status::Ok) continue;
-                        auto previous = std::move(listener->previous);
-                        listener->previous = values;
-                        for (const auto& [key, value] : values.items()) {
-                            if (!listener->active) break;
-                            if (!previous.contains(key) || previous[key] != value) {
+                        values.swap(listener->previous); // Retain the new snapshot and compare against the old.
+                        for (const auto& [key, value] : listener->previous.items()) {
+                            if (!listener->active.load()) break;
+                            const auto old = values.find(key);
+                            if (old == values.end() || *old != value) {
                                 const auto json = value.dump();
                                 listener->changed(listener->mod.c_str(), key.c_str(), json.c_str(), listener->user);
                             }
                         }
                     }
                     const auto presses = listener->presses.exchange(0);
-                    for (unsigned i = 0; i < presses && listener->active; ++i)
+                    for (unsigned i = 0; i < presses && listener->active.load(); ++i)
                         listener->hotkey(listener->mod.c_str(), listener->key.c_str(), listener->user);
                 }
             }
@@ -208,11 +251,14 @@ namespace OSFUI::Compat::V1
                 if (!mod || !*mod || !fn) return 0;
                 std::lock_guard lock(mutex);
                 if (!nextToken) return 0;
-                auto listener = std::make_shared<Listener>();
+                auto listener = std::make_shared<Listener>(listenerWork);
                 listener->mod = mod; listener->changed = fn; listener->user = user;
+                listener->dirty.store(true);
                 Activate(*listener);
                 const auto token = nextToken++;
                 listeners.emplace(token, std::move(listener));
+                listenerOrder.reset();
+                listenerWork.store(true); // New settings subscriptions replay their current values.
                 return token;
             }
             void UnsubscribeSettings(std::uint32_t token) override { Remove(token, false); }
@@ -270,11 +316,12 @@ namespace OSFUI::Compat::V1
                 if (!mod || !*mod || !key || !*key || !fn) return 0;
                 std::lock_guard lock(mutex);
                 if (!nextToken) return 0;
-                auto listener = std::make_shared<Listener>();
+                auto listener = std::make_shared<Listener>(listenerWork);
                 listener->mod = mod; listener->key = key; listener->hotkey = fn; listener->user = user;
                 Activate(*listener);
                 const auto token = nextToken++;
                 listeners.emplace(token, std::move(listener));
+                listenerOrder.reset();
                 return token;
             }
             void UnsubscribeHotkey(std::uint32_t token) override { Remove(token, true); }

@@ -103,7 +103,7 @@ namespace osfui::browser
 		m_width = a_width;
 		m_height = a_height;
 		// Queued ahead of every Frame that references this ring.
-		if (!m_send(msg::ToJson(message), std::move(remote))) return Error{ E_FAIL, "send shared texture ring", true };
+		if (!m_send(OSFUI::Json::Dump(msg::ToJson(message)), std::move(remote))) return Error{ E_FAIL, "send shared texture ring", true };
 		return std::nullopt;
 	}
 
@@ -114,7 +114,7 @@ namespace osfui::browser
 			return Error{ hr, "signal shared frame fence" };
 		m_context->Flush();
 		m_slots.Published(a_slot, serial);
-		if (!m_send(msg::ToJson(msg::Frame{ .slot = a_slot, .serial = serial, .width = m_width, .height = m_height,
+		if (!m_send(msg::Encode(msg::Frame{ .slot = a_slot, .serial = serial, .width = m_width, .height = m_height,
 				.presentationEpoch = a_presentationEpoch, .complete = a_complete }), nullptr))
 			return Error{ E_FAIL, "send frame", true };
 		return std::nullopt;

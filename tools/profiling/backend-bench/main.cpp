@@ -289,8 +289,21 @@ struct Bench {
         result["lifecycle"]=json::array();measuring=true;phase="backpressure";
         auto require=[this](bool ok,const char* name){if(!ok)throw std::runtime_error(name);result["lifecycle"].push_back(name);std::cout<<"passed: "<<name<<std::endl;};
         auto ping=[this]{const int id=++nextPing;pings[id]=Seconds();Send(msg::PostWeb{.view="bench/main",.json=json{{"kind","event"},{"name","bench.ping"},{"payload",{{"id",id}}}}.dump()});WaitUntil([&]{return !pings.contains(id);},3,"bridge echo");};
+        auto fillRing=[this]{
+            constexpr int timeoutSeconds=5;
+            holdAcks=true;
+            const auto deadline=Seconds()+timeoutSeconds;
+            while(heldAcks.size()<osfui::browser::kRingSlots && Seconds()<deadline){
+                WaitForSingleObject(wake,5);
+                Drain();
+            }
+            if(heldAcks.size()!=osfui::browser::kRingSlots){
+                throw std::runtime_error("ring held "+std::to_string(heldAcks.size())+" of "+
+                    std::to_string(osfui::browser::kRingSlots)+" slots after "+std::to_string(timeoutSeconds)+" seconds");
+            }
+        };
         modeReady.clear();SetMode("bench/main","canvas");WaitUntil([&]{return modeReady.size()==1;},5,"animation ready");RunFor(.3);
-        holdAcks=true;RunFor(.4);const auto blockedFrames=frames;const auto blockedMarker=lastMarker;RunFor(.2);
+        fillRing();const auto blockedFrames=frames;const auto blockedMarker=lastMarker;RunFor(.2);
         require(heldAcks.size()==osfui::browser::kRingSlots&&frames==blockedFrames,"full ring stops publication");
         ping();require(true,"messages remain responsive under backpressure");
         modeReady.clear();SetMode("bench/main","idle");WaitUntil([&]{return modeReady.size()==1;},5,"static ready");RunFor(.1);
@@ -304,7 +317,7 @@ struct Bench {
         for(int i=0;i<300;i++)Send(msg::SetOrder{.view="bench/main",.order=i});ping();
         require(true,"message burst drains beyond one 128-message batch");
         modeReady.clear();SetMode("bench/main","canvas");WaitUntil([&]{return modeReady.size()==1;},5,"animation restart");RunFor(.2);
-        holdAcks=true;RunFor(.3);require(heldAcks.size()==osfui::browser::kRingSlots,"ring filled before resize");
+        fillRing();require(heldAcks.size()==osfui::browser::kRingSlots,"ring filled before resize");
         phase="resize";Send(msg::Resize{.width=1280,.height=720});Send(msg::Viewport{.width=1280,.height=720,.presentationEpoch=4});
         WaitUntil([&]{return lastEpoch==4;},5,"resize while backpressured");
         holdAcks=false;for(const auto& ack:heldAcks)Send(ack);heldAcks.clear();RunFor(.15);

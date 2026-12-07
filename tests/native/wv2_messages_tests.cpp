@@ -33,6 +33,13 @@ namespace
 int main()
 {
 	{
+		const msg::Frame frame{ .slot = 3, .serial = UINT64_MAX, .width = 3840, .height = 2160, .presentationEpoch = UINT64_MAX, .complete = false };
+		const msg::FrameAck ack{ .slot = 3, .serial = UINT64_MAX };
+		Check(msg::Encode(frame) == msg::ToJson(frame).dump(), "direct frame encoding preserves the wire schema and full serial");
+		Check(msg::Encode(ack) == msg::ToJson(ack).dump(), "direct acknowledgment matches generic encoding");
+		Check(msg::Encode(msg::Frame{}) == msg::ToJson(msg::Frame{}).dump(), "default full frame matches generic encoding");
+	}
+	{
 		Check(msg::IsPageGreeting(R"({"payload":{},"name":"osfui.hello","kind":"send"})"), "page greeting permits early replay");
 		Check(!msg::IsPageGreeting(R"({"kind":"send","name":"slow-start","payload":{"name":"osfui.hello"}})"),
 			"ordinary pre-load messages keep the bounded queue");

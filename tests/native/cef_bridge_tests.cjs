@@ -49,6 +49,29 @@ test('CEF injection supports the existing legacy facade and correlation IDs', as
   assert.equal((await reply).ok, true);
 });
 
+for (const legacyMode of [false, true]) {
+  test(`live ${legacyMode ? 'legacy' : 'modern'} SDK state uses one JSON parse and replays buffered state`, () => {
+    const { api, context, receive } = fixture();
+    if (legacyMode) vm.runInContext(adapter, context);
+    receive({ kind: 'state', mod: 'acme', key: 'early', value: 4 });
+    vm.runInContext(legacyMode ? legacy : modern, context);
+    const read = key => legacyMode ? api.data.get(key) : api.state.get('acme/' + key);
+    assert.equal(read('early'), 4);
+    vm.runInContext("let parses = 0; const parse = JSON.parse; JSON.parse = s => { ++parses; return parse(s); };", context);
+    receive({ kind: 'state', mod: 'acme', key: 'live', value: 9 });
+    assert.equal(read('live'), 9);
+    assert.equal(vm.runInContext('parses', context), 1);
+  });
+}
+
+test('raw onMessage handlers still receive exactly the original text argument', () => {
+  const { api, window } = fixture();
+  const received = [];
+  api.onMessage = (...args) => received.push(args);
+  for (const text of ['{ "kind" : "ready" }', 'not json']) window.__osfCefReceive(text);
+  assert.deepEqual(received, [['{ "kind" : "ready" }'], ['not json']]);
+});
+
 test('CEF visibility clears DOM focus and delivery is bounded before the SDK attaches', () => {
   const { api, window, receive, blurred } = fixture();
   for (let i = 0; i < 70; ++i) receive({ index: i });
