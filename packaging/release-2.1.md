@@ -1,75 +1,38 @@
-# OSF UI 2.1 release candidates — November 30, 2026
+# OSF UI 2.1.0 & OSF Settings 1.2.0 release record — December 7, 2026
 
-Both editions passed background game checks with the final OSF Settings 1.2.0
-package on Starfield 1.16.244.0 with stock graphics. Interactive acceptance and
-coordinated publication are still open.
+Both OSF UI 2.1.0 editions and OSF Settings 1.2.0 passed coordinated in-game validation on Starfield 1.16.244.0 with stock graphics. Publish **OSF Settings 1.2.0** before or alongside **OSF UI 2.1.0**.
 
-## Verified packages
+## Verified final packages
 
-| Package | Bytes | ZIP SHA-256 |
-| --- | ---: | --- |
-| `OSF-UI-v2.1.0-rc-webview2.zip` | 1,594,859 | `E24A810171A74EA48D3A1EBF04A730ED29B55109842C2E9EC36AB2C33F1C36BF` |
-| `OSF-UI-v2.1.0-rc-cef.zip` | 185,296,619 | `6618A3A6686F773A371F503C5B95913609BE74DF42185D60170C0871E782F10B` |
-| `OSFSettings-1.2.0.zip` | 793,692 | `E9EC13BBCA70CFBBB0D90D24056CC7595234C05E45E3BD437D997FCE43442623` |
+| Package | Bytes | Source commit | ZIP SHA-256 |
+| --- | ---: | --- | --- |
+| `OSF-UI-v2.1.0-webview2.zip` | 1,508,156 | `dfa5d50e` | `099D5201366B07368BBC56F08434512E0C26D449921756DB34BEE8C9D873BB3C` |
+| `OSF-UI-v2.1.0-cef.zip` | 185,331,290 | `dfa5d50e` | `BDCB949DBC3195E42E0F2CDA03D68F1E6BF899EC66993F44E9CED84C79182D56` |
+| `OSFSettings-1.2.0.zip` | 850,678 | `d8bd3634` | `2D63165604AF1BC70412313742B98E91D616C29BA70BE9CFA2690EB5587E4C32` |
 
-Both UI manifests record clean source `291939b69db081b3acf6338e704eb7127ac94fc5`.
-The ZIPs, manifests and checksums are in `dist/2.1.0-rc-291939b6/`.
-Both editions require SFSE, Address Library and OSF Settings 1.2.0 or a compatible
-newer release. WebView2 also requires Evergreen. CEF bundles its runtime.
+Both UI archives were built from clean source `dfa5d50e85801d040560ab2f99de125ba7156b26` via `tools/package.ps1 -Backend both -Tag '' -RequireClean`, passed `tests/package/test-package.ps1` (including 55 compiled Papyrus Global Native signatures and modern/legacy export contracts), and contain byte-identical scripts and shared assets (`Scripts/OSFUI.pex` SHA-256 `607b408fc39ae0daecd7a55993018c477c59e045a9c38808f4d16fd58af53e6b`). The UI ZIPs, manifests, checksums, and release notes are in `dist/2.1.0-dfa5d50e/`.
 
-The final Settings ZIP and `OSFSettings-1.2.0.manifest.json` are in the workspace's
-sibling `Artifacts/OSF Settings/1.2.0/` directory. The manifest records build commit
-`1822ecf86d128098a16fea128362516d220bde1a`. The ZIP is byte-identical to Settings
-RC1. Every coordinated run verified the loaded `OSFSettings.dll` against its ZIP entry,
-SHA-256 `ACA02BB2E525B64D826AA18A0B116BCA251E2A22DC04B02DCA881D653ADBBE75`.
+Both editions require SFSE, Address Library, and OSF Settings 1.2.0 or a compatible newer release. WebView2 also requires the Microsoft Edge WebView2 Evergreen Runtime; CEF bundles its runtime.
 
-## Background results
+The final OSF Settings 1.2.0 archive, checksum, manifest, private symbols (`symbols/OSFSettings.pdb`), and release record are in the sibling `Artifacts/OSF Settings/1.2.0-d8bd3634/` directory. Built from clean source `d8bd363480609a859fbc7612fb7c78e4be8ea151` (`windows/x64/releasedbg; test_harness=n`), `OSFSettings.dll` SHA-256 `1A4AF02ECAC1B8783F013C7F14C2BB2A5328438C677BEF27CD4A11345351F59A`, passing archive validation (10 payload files) and simulated reinstall checks (all 8 sentinels preserved).
 
-| Final package pairing | Assertions passed | In-game coverage |
-| --- | ---: | --- |
-| WebView2 + Settings | 88/88 | Visible HUD pixels, native and Papyrus calls, retained state across reloads, repeated opens, save/load and browser-host recovery |
-| CEF + Settings | 88/88 | Same checks as WebView2 |
-| CEF + Settings, runtime suite | 71/71 | GPU adapter, decoded video seeks, view isolation and recovery, browser storage across a game restart |
+## Validation results
 
-Both editions acquired the production Settings API and persisted an edit in
-private storage. All three runs used disposable MO2 profiles, restored the original
-storage and finished without evidence warnings. The game report paths and loaded
-DLL hashes are recorded in
-`build/coordinated-291939b6-settings-1.2.0-20261130-222301/coordinated-release-verification.json`.
+| Validation | Result |
+| --- | --- |
+| Packaged UI with production Settings | **603/603 assertions passed** across nine WebView2 and CEF runs |
+| Developer mode first open and F11 | **33/33 on each edition**, including restarts |
+| OSF UI desktop native & JS tests | **77/77 native suites** and **31/31 JS tests** passed; all 4 backend/world-views build matrix combinations warning-free |
+| Settings native and preview tests | **25/25 suites passed**, four preview variants, 104 verified screenshots |
+| Settings in-game suite | **12/12 supported cases passed** in one run, including both keybinding focus tests |
+| Production Settings installs | Clean install, upgrade from 1.1.2, and shared pages with and without the host all passed |
 
-Each standalone browser passed 24/24 first-frame checks across six cold starts
-and 18 reopens at 1080p and 1440p, with clean shutdowns. The WebView2 regression
-test failed two assertions with the old behavior and passed with the fix.
-These desktop results are in `build/first-paint-rc-20261130/release-verification.json`.
-That receipt's game runs used an earlier Settings archive. The table above uses the
-later runs with the final ZIP.
+On both editions, **F9 restored a real quicksave before and after rebinding Starcade to F6**. Settings displayed the conflict warning, cleared it after rebinding, and F6 opened Starcade. Japanese covers all 237 UI keys, and missing- and outdated-dependency messages were verified in game at large text size. One WebView2 HUD run failed when a Steam notification covered a test marker; the unchanged rerun passed 88/88, and a separate pixel check verified both markers at their expected locations.
 
-Settings passed all 24 native suites, package validation and the reinstall check.
-Separate production runs on the byte-identical RC1 verified a clean install,
-opening Settings via F10 and Pause, preservation of values, bindings and launcher
-history on upgrade from 1.1.2, and theme and slider persistence after restart.
-The Settings reports are indexed in the sibling artifact directory at
-`Artifacts/OSF Settings/1.2.0-rc1-1822ecf/RELEASE_RECORD.md`.
+## Documented gaps & publication notes
 
-## Remaining acceptance and publication
+- **Settings interrupted-load recovery:** The 13th Settings in-game case tests recovery from an interrupted engine load. Its fault injection also crashes Starfield 1.16.244.0 with OSF Settings removed, so 13/13 sign-off remains open and recovery from a failed mid-load remains documented as unverified.
+- **Unverified environments:** Physical controllers, IME input, Luma/HDR, and frame generation remain unverified.
+- **Publication order:** Publish **OSF Settings 1.2.0** before or alongside **OSF UI 2.1.0**, and ensure both public GitHub default branches (`main`) contain the matching release documentation before publishing. See [Publication instructions](nexus/release-2.1-fields.txt).
 
-- On both editions, verify keyboard and mouse input and focus loss and return.
-  Launch an original consumer mod from Settings, check the handoff with Accept
-  held, then close the mod's menu and verify that input returns to the game.
-- Verify F11 before and after changing **Enable UI debugging**. With the default setting,
-  F11 should reach the page. After turning it on and restarting, F11
-  should toggle diagnostics. After disabling it and restarting again, diagnostics
-  should be unavailable. The packaged acceptance guide is
-  `scenarios/OSFUIBackend/README.md` in the private sibling OSF Test Harness.
-- The full instrumented Settings game suite still lacks a complete pass on this
-  candidate. Physical controller input and recovery from an engine load failure
-  remain documented Settings limitations. The stock-graphics runs also leave
-  Luma/HDR, frame generation and IME input unverified.
-- Publish Settings 1.2.0 before or alongside UI 2.1. At verification, the public
-  Settings release was 1.1.2. Use the Settings build commit above for the tag.
-  Settings `dev` at `72d600a` had the identical source tree and submodule pins.
-  Publish the matching UI author documentation on the default branch.
-  [Publication instructions](nexus/release-2.1-fields.txt)
-
-The [October 22 record](https://github.com/ozooma10/osf-ui/blob/8936f27f57b25c118e0325172c23111683eaae5b/packaging/release-2.1.md)
-preserves the earlier archive hashes, source history and CEF first-frame investigation.
+The [October 22 record](https://github.com/ozooma10/osf-ui/blob/8936f27f57b25c118e0325172c23111683eaae5b/packaging/release-2.1.md) and [November 30 record](https://github.com/ozooma10/osf-ui/blob/d876e932261c5564583ff318d0241d1fdc73c883/packaging/release-2.1.md) preserve earlier RC archive hashes and investigation history.

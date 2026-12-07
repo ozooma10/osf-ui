@@ -8,21 +8,21 @@ VERSION
 2.1.0
 
 CHANGELOG
-- Added optional F11 performance diagnostics for browser frame timing, long tasks, and hitch logs on both editions. Turn on “Enable UI debugging” and restart Starfield to use them. UI debugging is off by default.
-- Guarded WebView2 capture timing while views are visible and improved browser-host recovery without blocking the game tick.
-- Added separate WebView2 and bundled CEF editions with automatic renderer selection and the same public APIs.
+- Added separate WebView2 (recommended default) and bundled CEF editions with automatic renderer selection and identical public APIs.
+- Added optional F11 performance diagnostics for browser frame timing, long tasks, and hitch logs on both editions. Turn on "Enable UI debugging" in OSF Settings and restart Starfield to use them (off by default).
+- Reduced idle and per-frame UI overhead: bypassed uncaptured raw-input syscalls, added lock-free idle fast paths, coalesced named-pipe IPC I/O, direct-encoded hot-path messages, reduced retained-state copying, and precompiled CEF host D3D11 composition shaders.
+- Forwarded Mouse 4 and Mouse 5 to focused OSF UI views.
+- Guarded WebView2 capture timing while views are visible and improved non-blocking browser-host recovery.
 - Refined CEF damage copying, publication scheduling, and view reveal handling while retaining safe texture completion and full-copy fallbacks.
-- Prevented CEF from publishing an empty first frame while a menu waits for its reveal paint; healthy views continue updating while other views load.
-- Added mixed menu/HUD/overlay validation; measured performance varies by workload and does not establish a general CEF speed or memory improvement.
-- Fixed missed repeated hotkeys after closing an overlay and blank first menu presentation during a Settings launcher handoff.
+- Prevented blank/empty first frames on CEF and during Settings launcher handoffs, preserved initial menu opens through Developer mode view refresh, and fixed missed repeated hotkeys after closing an overlay.
 - Improved browser recovery and CEF view isolation, bounded message queues, graceful shutdown, GPU selection, and local media seeking.
-- Product version 2.1.0 retains native API 2.0, browser protocol 2, and the documented legacy compatibility interfaces.
+- Product version 2.1.0 retains native API 2.0, browser protocol 2, and the documented 1.6 compatibility interfaces.
 
 WEBVIEW2 FILE TITLE
 OSF UI 2.1 - WebView2 (Recommended Default)
 
 WEBVIEW2 ARCHIVE
-Use the archive ending in -webview2.zip. Current local candidate: OSF-UI-v2.1.0-webview2.zip.
+Use the archive ending in -webview2.zip. Final archive: dist/2.1.0-dfa5d50e/OSF-UI-v2.1.0-webview2.zip (SHA-256: 099D5201366B07368BBC56F08434512E0C26D449921756DB34BEE8C9D873BB3C).
 
 WEBVIEW2 FILE DESCRIPTION
 Recommended default: smaller download and lower measured CPU/memory overhead. Requires WebView2 Evergreen, SFSE, Address Library, and OSF Settings. Renderer selected by the installed edition. Install one edition only; both provide the same mod APIs.
@@ -31,7 +31,7 @@ CEF FILE TITLE
 OSF UI 2.1 - CEF (Bundled-Runtime Alternative)
 
 CEF ARCHIVE
-Use the archive ending in -cef.zip. Current local candidate: OSF-UI-v2.1.0-cef.zip.
+Use the archive ending in -cef.zip. Final archive: dist/2.1.0-dfa5d50e/OSF-UI-v2.1.0-cef.zip (SHA-256: BDCB949DBC3195E42E0F2CDA03D68F1E6BF899EC66993F44E9CED84C79182D56).
 
 CEF FILE DESCRIPTION
 Bundled-runtime alternative with Chromium included; no WebView2 required. Larger download and higher measured CPU/memory overhead. Requires SFSE, Address Library, and OSF Settings. Renderer selected by the installed edition. Install one edition only.
