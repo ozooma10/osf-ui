@@ -176,24 +176,11 @@
     }
   };
 
+  // Legacy views always run behind src/Compat/V1/web-transport.js, which translates
+  // v2 envelopes into v1 { type, payload, requestId } objects before delivery.
   function receive(json, message) {
     if (arguments.length < 2) {
       try { message = JSON.parse(json); } catch { return; }
-    }
-    if (message && message.kind) {
-      const incoming = message;
-      switch (incoming.kind) {
-        case "ready": message = { type: "runtime.ready", payload: incoming.payload }; break;
-        case "event": message = { type: incoming.name, payload: incoming.payload }; break;
-        case "state": message = { type: "data.state", payload: { mod: incoming.mod, key: incoming.key, value: incoming.value } }; break;
-        case "reply":
-          message = incoming.payload && incoming.payload.__osfuiV1Reply === true
-            ? { type: incoming.payload.type, payload: incoming.payload.payload, requestId: incoming.id }
-            : { type: "ui.result", payload: incoming.payload, requestId: incoming.id };
-          break;
-        case "error": message = { type: "ui.error", payload: incoming.payload, requestId: incoming.id }; break;
-        default: return;
-      }
     }
     if (!message || typeof message.type !== "string") return;
     if (message.type === "data.reset") {

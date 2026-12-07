@@ -46,7 +46,7 @@
             : { type: 'ui.result', payload: message.payload, requestId: message.id };
           break;
         case 'error': message = { type: 'ui.error', payload: message.payload, requestId: message.id }; break;
-        default: return handler(json);
+        default: return handler[acceptsEnvelope] ? handler(json, message) : handler(json);
       }
     }
     if (handler[acceptsEnvelope]) handler(undefined, message);

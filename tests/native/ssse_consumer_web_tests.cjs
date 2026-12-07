@@ -11,19 +11,26 @@ test('installed Stock Exchange receives market state, emits trades and consumes 
     const consumer = fs.readFileSync(path.join(process.env.OSFUI_SSSE_ROOT, 'SFSE/Plugins/OSFUI/views/x2357.ssse/exchange/main.js'), 'utf8');
     const boot = /  bind\(\);\s+showScreen\(\);\s+render\(\);\s+if \(demo\) window\.__ssse = .*?;\s*\}\)\(\);\s*$/;
     assert.match(consumer, boot, 'consumer boot changed; review the integration harness');
-    const sent = [], timers = new Map(); let next = 1;
-    const window = { osfui: { postMessage: text => sent.push(JSON.parse(text)) } };
+    const sent = [], timers = new Map(); let next = 1, deliver;
+    const chrome = { webview: {
+      postMessage: text => sent.push(JSON.parse(text)),
+      addEventListener: (_, fn) => { deliver = fn; },
+    } };
+    const window = { chrome };
     const document = { hidden: false, addEventListener() {}, getElementById: () => ({ addEventListener() {} }) };
-    const context = vm.createContext({ window, document, console, performance,
+    const context = vm.createContext({ window, chrome, document, console, performance,
       setTimeout: (fn, ms) => { const id = next++; timers.set(id, { fn, ms }); return id; },
       clearTimeout: id => timers.delete(id) });
+    vm.runInContext(fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8') +
+      fs.readFileSync('tools/webview2_host/scripts/bridge-shim.js', 'utf8'), context);
+    vm.runInContext(fs.readFileSync('src/Compat/V1/web-transport.js', 'utf8'), context);
     vm.runInContext(fs.readFileSync('src/Compat/V1/web/osfui.js', 'utf8'), context);
     context.osfui = window.osfui;
     const subscriptions = new Set(), onData = window.osfui.data.on;
     window.osfui.data.on = (key, fn) => { subscriptions.add(key); return onData(key, fn); };
     vm.runInContext(consumer.replace(boot, '  bind(); window.__ssse = { S, U, act, req };\n})();'), context);
     const { S, act, req } = window.__ssse;
-    const receive = message => window.osfui.onMessage(JSON.stringify(message));
+    const receive = message => deliver({ data: message });
     const market = Array(22).fill(0); market[0] = 1; market[8] = 250000;
     const state = (key, value) => receive({ kind: 'state', mod: 'x2357.ssse', key, value });
     const snapshot = (serial, price) => [

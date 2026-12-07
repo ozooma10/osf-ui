@@ -8,7 +8,7 @@ const shim = fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8') +
   fs.readFileSync('tools/webview2_host/scripts/bridge-shim.js', 'utf8');
 const transport = fs.readFileSync('src/Compat/V1/web-transport.js', 'utf8');
 
-function injectedBridge(legacy = true) {
+function injectedBridge(legacy = true, globals = {}) {
   const sent = [];
   let receive;
   const chrome = { webview: {
@@ -16,7 +16,7 @@ function injectedBridge(legacy = true) {
     addEventListener: (name, fn) => { assert.equal(name, 'message'); receive = fn; },
   } };
   const window = { chrome };
-  const context = vm.createContext({ window, chrome, document: {}, console, setTimeout, clearTimeout });
+  const context = vm.createContext({ window, chrome, document: {}, console, setTimeout, clearTimeout, ...globals });
   vm.runInContext(shim, context);
   if (legacy) vm.runInContext(transport, context);
   return { context, api: window.osfui, sent, receive: message => receive({ data: message }) };
@@ -86,11 +86,8 @@ test('modern injected bridge retains unmodified 2.0 messages and page-initiated 
 });
 
 test('legacy ready, sends, typed replies, errors and gamepad events use v2 transport', async () => {
-  const sent = [];
-  const window = { osfui: { postMessage: text => sent.push(JSON.parse(text)) } };
-  vm.runInNewContext(source, { window, console, setTimeout, clearTimeout });
-  const api = window.osfui;
-  const receive = message => api.onMessage(JSON.stringify(message));
+  const { context, api, sent, receive } = injectedBridge();
+  vm.runInContext(source, context);
   assert.equal(sent[0].name, 'osfui.hello');
   assert.equal(sent[0].kind, 'send');
   receive({ kind: 'ready', payload: { version: '2.0.0' } });
@@ -120,10 +117,8 @@ test('legacy ready, sends, typed replies, errors and gamepad events use v2 trans
 });
 
 test('retained typed legacy state replays once, unsubscribes, and resets only script-owned keys', () => {
-  const window = { osfui: { postMessage() {} } };
-  vm.runInNewContext(source, { window, console, setTimeout, clearTimeout });
-  const api = window.osfui;
-  const receive = message => api.onMessage(JSON.stringify(message));
+  const { context, api, receive } = injectedBridge();
+  vm.runInContext(source, context);
   receive({ kind: 'state', mod: 'x2357.ssse', key: 'stableIds', value: [3, 18] });
   receive({ kind: 'state', mod: 'x2357.ssse', key: 'native', value: true });
   const seen = [];
@@ -143,12 +138,13 @@ test('retained typed legacy state replays once, unsubscribes, and resets only sc
 });
 
 test('legacy chart timeout is carried to the adapter; errors, late replies and malformed input', async () => {
-  const sent = [], timers = new Map(); let nextTimer = 1;
-  const window = { osfui: { postMessage: text => sent.push(JSON.parse(text)) } };
-  vm.runInNewContext(source, { window, console,
+  const timers = new Map(); let nextTimer = 1;
+  const { context, api, sent, receive } = injectedBridge(true, {
     setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
-    clearTimeout: id => timers.delete(id) });
-  const api = window.osfui;
+    clearTimeout: id => timers.delete(id),
+  });
+  vm.runInContext(source, context);
+  receive('{bad'); receive('null');
   api.onMessage('{bad'); api.onMessage('null');
   api.action('buy', 3, 25);
   assert.deepEqual(sent.at(-1).payload, { command: 'ui.action', action: 'buy', args: [3, 25] });
@@ -158,10 +154,10 @@ test('legacy chart timeout is carried to the adapter; errors, late replies and m
   const rejected = assert.rejects(chart, error => error.code === 'timeout');
   timers.values().next().value.fn();
   await rejected;
-  api.onMessage(JSON.stringify({ kind: 'reply', id, payload: { __osfuiV1Reply: true, type: 'papyrus.result', payload: { value: [99] } } }));
+  receive({ kind: 'reply', id, payload: { __osfuiV1Reply: true, type: 'papyrus.result', payload: { value: [99] } } });
   const request = api.papyrus.request('intraday', 3);
   assert.equal(sent.at(-1).payload.__osfuiV1TimeoutMs, 15000);
-  api.onMessage(JSON.stringify({ kind: 'error', id: sent.at(-1).id, payload: { code: 'papyrus-timeout' } }));
+  receive({ kind: 'error', id: sent.at(-1).id, payload: { code: 'papyrus-timeout' } });
   await assert.rejects(request, error => error.code === 'papyrus-timeout');
 });
 

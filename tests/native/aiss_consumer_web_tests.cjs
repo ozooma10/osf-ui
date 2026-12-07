@@ -25,17 +25,25 @@ test('original AISS sends populated memory requests and renders memory replies',
       getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
       createElement() { return new Element(); }, addEventListener() {}, visibilityState: 'visible'
     };
+    let deliver;
+    const chrome = { webview: {
+      postMessage: text => sent.push(JSON.parse(text)),
+      addEventListener: (_, fn) => { deliver = fn; },
+    } };
     const window = new EventTarget();
-    window.osfui = { postMessage: text => sent.push(JSON.parse(text)) };
+    window.chrome = chrome;
     class CustomEvent extends Event {
       constructor(type, options) { super(type); this.detail = options.detail; }
     }
-    const context = vm.createContext({ window, document, console, setTimeout, clearTimeout, CustomEvent });
+    const context = vm.createContext({ window, chrome, document, console, setTimeout, clearTimeout, CustomEvent });
+    vm.runInContext(fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8') +
+      fs.readFileSync('tools/webview2_host/scripts/bridge-shim.js', 'utf8'), context);
+    vm.runInContext(fs.readFileSync('src/Compat/V1/web-transport.js', 'utf8'), context);
     vm.runInContext(fs.readFileSync('src/Compat/V1/web/osfui.js', 'utf8'), context);
     context.osfui = window.osfui;
     vm.runInContext(fs.readFileSync(path.join(process.env.OSFUI_AISS_ROOT,
       'SFSE/Plugins/OSFUI/views/x2357aiss.companionlog/companionlog/main.js'), 'utf8'), context);
-    const receive = message => window.osfui.onMessage(JSON.stringify(message));
+    const receive = message => deliver({ data: message });
     receive({ kind: 'ready', payload: { version: '2.1.0' } });
     await Promise.resolve();
     assert.ok(sent.some(m => m.name === 'x2357aiss.companionlog.roster.get'));
