@@ -1,5 +1,6 @@
 #include "Graphics.h"
-#include <d3dcompiler.h>
+#include "OverlayPS.h"
+#include "OverlayVS.h"
 #include <dxgi1_4.h>
 #include <algorithm>
 #include <limits>
@@ -16,15 +17,6 @@ namespace osfui::cefhost
         {
             if (error) throw GraphicsError(error->code, error->operation);
         }
-        constexpr char kShader[] = R"(
-            struct Vertex { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
-            Vertex VS(uint id : SV_VertexID) {
-                Vertex v; v.uv = float2((id << 1) & 2, id & 2);
-                v.position = float4(v.uv.x * 2 - 1, 1 - v.uv.y * 2, 0, 1); return v;
-            }
-            Texture2D image : register(t0); SamplerState linearSampler : register(s0);
-            float4 PS(Vertex v) : SV_TARGET { return image.Sample(linearSampler, v.uv); }
-        )";
     }
     Graphics::~Graphics()
     {
@@ -47,11 +39,8 @@ namespace osfui::cefhost
         Check(device5_->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&copyFence_)), "Create copy fence");
         copyEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!copyEvent_) throw GraphicsError(HRESULT_FROM_WIN32(GetLastError()), "Create copy completion event");
-        ComPtr<ID3DBlob> vertex, pixel, errors;
-        Check(D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "VS", "vs_5_0", 0, 0, &vertex, &errors), "Compile composition vertex shader");
-        Check(D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "PS", "ps_5_0", 0, 0, &pixel, &errors), "Compile composition pixel shader");
-        Check(device_->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), nullptr, &vertex_), "Create vertex shader");
-        Check(device_->CreatePixelShader(pixel->GetBufferPointer(), pixel->GetBufferSize(), nullptr, &pixel_), "Create pixel shader");
+        Check(device_->CreateVertexShader(OverlayVS, sizeof(OverlayVS), nullptr, &vertex_), "Create vertex shader");
+        Check(device_->CreatePixelShader(OverlayPS, sizeof(OverlayPS), nullptr, &pixel_), "Create pixel shader");
         D3D11_SAMPLER_DESC sample{};
         sample.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         sample.AddressU = sample.AddressV = sample.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;

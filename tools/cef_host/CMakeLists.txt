@@ -16,8 +16,37 @@ if(NOT EXISTS "${JSON_INCLUDE}/nlohmann/json.hpp")
   message(FATAL_ERROR "Set JSON_INCLUDE to the nlohmann_json include directory")
 endif()
 
+get_filename_component(WINDOWS_KITS_10 "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots;KitsRoot10]" ABSOLUTE)
+set(_fxc_hints)
+if(DEFINED ENV{WindowsSdkDir} AND DEFINED ENV{WindowsSDKVersion})
+  list(APPEND _fxc_hints "$ENV{WindowsSdkDir}/bin/$ENV{WindowsSDKVersion}/x64")
+endif()
+if(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
+  list(APPEND _fxc_hints "${WINDOWS_KITS_10}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
+endif()
+file(GLOB _fxc_sdk_dirs LIST_DIRECTORIES true "${WINDOWS_KITS_10}/bin/10.*/x64")
+if(_fxc_sdk_dirs)
+  list(SORT _fxc_sdk_dirs ORDER DESCENDING)
+  list(APPEND _fxc_hints ${_fxc_sdk_dirs})
+endif()
+find_program(FXC_EXE NAMES fxc fxc.exe HINTS ${_fxc_hints} REQUIRED)
+
+set(OVERLAY_VS_HEADER "${CMAKE_CURRENT_BINARY_DIR}/OverlayVS.h")
+set(OVERLAY_PS_HEADER "${CMAKE_CURRENT_BINARY_DIR}/OverlayPS.h")
+add_custom_command(
+  OUTPUT "${OVERLAY_VS_HEADER}"
+  COMMAND "${FXC_EXE}" /nologo /O3 /T vs_5_0 /E main /Fh "${OVERLAY_VS_HEADER}" /Vn OverlayVS "${REPO}/src/Composite/OverlayVS.hlsl"
+  DEPENDS "${REPO}/src/Composite/OverlayVS.hlsl"
+  COMMENT "Compiling OverlayVS.hlsl")
+add_custom_command(
+  OUTPUT "${OVERLAY_PS_HEADER}"
+  COMMAND "${FXC_EXE}" /nologo /O3 /T ps_5_0 /E main /Fh "${OVERLAY_PS_HEADER}" /Vn OverlayPS "${REPO}/src/Composite/OverlayPS.hlsl"
+  DEPENDS "${REPO}/src/Composite/OverlayPS.hlsl"
+  COMMENT "Compiling OverlayPS.hlsl")
+
 # CEF 138+ supplies the sandbox in bootstrap.exe. Our entry point lives in a DLL.
 add_library(osfui_cef_host SHARED Host.cpp Graphics.cpp
+  "${OVERLAY_VS_HEADER}" "${OVERLAY_PS_HEADER}"
   "${REPO}/tools/browser_shared/BrowserPipe.cpp" "${REPO}/tools/browser_shared/BrowserTextureRing.cpp")
 SET_LIBRARY_TARGET_PROPERTIES(osfui_cef_host)
 target_compile_features(osfui_cef_host PRIVATE cxx_std_23)
@@ -26,7 +55,7 @@ target_compile_definitions(osfui_cef_host PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_include_directories(osfui_cef_host PRIVATE "${CEF_ROOT}" "${JSON_INCLUDE}"
   "${REPO}/src" "${REPO}/tools/browser_shared" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(osfui_cef_host PRIVATE libcef_dll_wrapper "${CEF_ROOT}/Release/libcef.lib"
-  ${CEF_STANDARD_LIBS} d3d11 dxgi d3dcompiler user32 shell32 ole32 oleaut32 uuid advapi32 taskschd comsuppw)
+  ${CEF_STANDARD_LIBS} d3d11 dxgi user32 shell32 ole32 oleaut32 uuid advapi32 taskschd comsuppw)
 
 
 # Embed the scripts so the helper and bridge are always one matched payload.
