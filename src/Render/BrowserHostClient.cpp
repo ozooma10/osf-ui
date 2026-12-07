@@ -1,24 +1,20 @@
 #include "Render/BrowserHostClient.h"
-#include "Render/BrowserNotifications.h"
 #include "Render/BrowserBuild.h"
-#include "Render/SharedFrameConsumer.h"
-#include "Render/BrowserHostRuntime.h"
+#include "Render/BrowserHostEnvironment.h"
 #include "Render/BrowserHostRetirement.h"
+#include "Render/BrowserHostRuntime.h"
+#include "Render/BrowserNotifications.h"
+#include "Render/SharedFrameConsumer.h"
 
 #include <atomic>
-#include <deque>
-#include <future>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "Composite/EngineD3D12.h"
+#include "Core/Json.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
-#include "Core/Version.h"
-#include "Views/Dev/DevViewFiles.h"
-#include "Views/ViewCache.h"
-#include "Core/Json.h"
 #include "Input/BrowserKeyboard.h"
 #include "Input/OverlayInputHook.h"
 
@@ -26,8 +22,6 @@
 #define NOGDI
 #define NOMINMAX
 #include <Windows.h>
-#include <ShlObj.h>
-#include <TlHelp32.h>
 #include <d3d12.h>
 #include <nlohmann/json.hpp>
 
@@ -40,170 +34,11 @@
 
 using nlohmann::json;
 
-
 namespace OSFUI
 {
 	namespace
 	{
-
 		using osfui::win32::ToUtf8;
-
-		std::filesystem::path LocalOsfuiDir()
-		{
-			// The broker leaves the game's filesystem context. Resolve once so
-			// cache, profile and executable paths identify the same files there.
-			static const auto root = [] {
-				PWSTR value = nullptr;
-				if (FAILED(::SHGetKnownFolderPath(
-						FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &value))) {
-					return ResolveBrowserStorageRoot(std::filesystem::temp_directory_path() / "OSFUI");
-				}
-				std::filesystem::path out(value);
-				::CoTaskMemFree(value);
-				return ResolveBrowserStorageRoot(out / "OSFUI");
-			}();
-			return root;
-		}
-
-
-		bool BrowserHostProcessRunning(const std::wstring& a_name)
-		{
-			const HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-			if (snapshot == INVALID_HANDLE_VALUE) {
-				return false;
-			}
-			PROCESSENTRY32W entry{ .dwSize = sizeof(PROCESSENTRY32W) };
-			bool found = false;
-			if (::Process32FirstW(snapshot, &entry)) {
-				do {
-					if (::_wcsicmp(entry.szExeFile, a_name.c_str()) == 0) {
-						found = true;
-						break;
-					}
-				} while (::Process32NextW(snapshot, &entry));
-			}
-			::CloseHandle(snapshot);
-			return found;
-		}
-
-		void RemoveLegacyMirrors(const std::filesystem::path& a_localRoot)
-		{
-			std::vector<std::filesystem::path> legacy;
-			std::error_code ec;
-			for (std::filesystem::directory_iterator it(a_localRoot, ec), end; !ec && it != end; it.increment(ec)) {
-				const auto name = Utf8Path(it->path().filename());
-				if (name == "views-mirror" || name.starts_with("views-mirror-") || name.starts_with("views-dev-")) {
-					legacy.push_back(it->path());
-				}
-			}
-			std::size_t removed = 0;
-			for (const auto& path : legacy) {
-				std::error_code removeEc;
-				std::filesystem::remove_all(path, removeEc);
-				if (removeEc) {
-					REX::DEBUG("BrowserHostClient: legacy mirror '{}' not removed ({})", Utf8Path(path), removeEc.message());
-				} else {
-					++removed;
-				}
-			}
-			if (removed) {
-				REX::INFO("BrowserHostClient: removed {} legacy mirror folder(s)", removed);
-			}
-		}
-
-		std::optional<std::filesystem::path> PrepareModCaches(const std::filesystem::path& a_source,
-			const std::filesystem::path& a_cacheRoot, std::string_view a_label)
-		{
-			const auto started = std::chrono::steady_clock::now();
-			std::string error;
-			const auto prepared = ViewCache::PrepareMods(a_source, a_cacheRoot, kOsfuiReleaseVersion,
-				std::format("{}-{}", ::GetCurrentProcessId(), ::GetTickCount64()), error);
-			if (!prepared) {
-				REX::ERROR("BrowserHostClient: {} preparation failed ({})", a_label, error);
-				return std::nullopt;
-			}
-			std::size_t reused = 0;
-			std::uint64_t copiedBytes = 0;
-			for (const auto& entry : prepared->entries) {
-				const auto& cache = entry.cache;
-				if (cache.reused) ++reused;
-				else copiedBytes += cache.fingerprint.bytes;
-				REX::INFO("BrowserHostClient: USVFS {} '{}' {} ({} files, {:.2f} MiB; scan={} ms, copy={} ms, verify={} ms)",
-					a_label, entry.name, cache.reused ? "reused" : "published", cache.fingerprint.files,
-					static_cast<double>(cache.fingerprint.bytes) / (1024.0 * 1024.0), cache.scanMs, cache.copyMs, cache.verifyMs);
-			}
-			const auto cleanupStarted = std::chrono::steady_clock::now();
-			const auto scavenged = ViewCache::Scavenge(a_cacheRoot, prepared->root);
-			const auto cleanupMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - cleanupStarted).count();
-			const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-			REX::INFO("BrowserHostClient: USVFS {} ready {} ({} reused, {} rebuilt, {:.2f} MiB copied, {} ms; cleanup={} ms, {} obsolete entries, {} old cache(s) removed)",
-				a_label, ToUtf8(prepared->root.native()), reused, prepared->entries.size() - reused,
-				static_cast<double>(copiedBytes) / (1024.0 * 1024.0), elapsed, cleanupMs, prepared->removed, scavenged.removed);
-			if (scavenged.failed + prepared->failed) {
-				REX::WARN("BrowserHostClient: {} {} item(s) could not be scavenged; they will be retried next launch",
-					scavenged.failed + prepared->failed, a_label);
-			}
-			return prepared->root;
-		}
-
-		// Removes a copy this session no longer uses (MO2 left, dev mode off, legacy views gone).
-		void RemoveUnusedCopy(const std::filesystem::path& a_path)
-		{
-			std::error_code ec;
-			if (!std::filesystem::exists(a_path, ec)) return;
-			ViewCache::RemoveTree(a_path, ec);
-			if (ec) REX::WARN("BrowserHostClient: unused copy '{}' not removed ({}); retrying next launch", Utf8Path(a_path), ec.message());
-			else REX::INFO("BrowserHostClient: removed unused copy '{}'", Utf8Path(a_path));
-		}
-
-		std::vector<std::string> ReadLogTail(const std::filesystem::path& a_file,
-			std::size_t a_maxLines)
-		{
-			std::ifstream stream(a_file, std::ios::binary);
-			if (!stream) {
-				return {};
-			}
-			constexpr std::streamoff kMaxBytes = 8192;
-			stream.seekg(0, std::ios::end);
-			const std::streamoff size = stream.tellg();
-			stream.seekg(size > kMaxBytes ? size - kMaxBytes : 0, std::ios::beg);
-			std::string chunk(static_cast<std::size_t>((std::min)(size, kMaxBytes)), '\0');
-			stream.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-			chunk.resize(static_cast<std::size_t>(stream.gcount()));
-
-			std::vector<std::string> lines;
-			std::size_t start = 0;
-			for (std::size_t i = 0; i <= chunk.size(); ++i) {
-				if (i == chunk.size() || chunk[i] == '\n') {
-					auto line = chunk.substr(start, i - start);
-					while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
-						line.pop_back();
-					}
-					if (!line.empty()) {
-						lines.push_back(std::move(line));
-					}
-					start = i + 1;
-				}
-			}
-			if (lines.size() > a_maxLines) {
-				lines.erase(lines.begin(),
-					lines.begin() + static_cast<std::ptrdiff_t>(lines.size() - a_maxLines));
-			}
-			return lines;
-		}
-
-		// Host log levels: 0 info, 1 warning, 2+ error.
-		void LogBrowserHostLine(int a_level, const std::string& a_text)
-		{
-			if (a_level >= 2) {
-				REX::ERROR("OSF UI browser host: {}", a_text);
-			} else if (a_level == 1) {
-				REX::WARN("OSF UI browser host: {}", a_text);
-			} else {
-				REX::INFO("OSF UI browser host: {}", a_text);
-			}
-		}
-
 		// Copy values while holding stateMutex; do not keep ViewRec references or string_views after unlocking.
 		namespace msg = osfui::browser::msg;
 	}
@@ -212,27 +47,11 @@ namespace OSFUI
 	{
 		using Notify = BrowserNotification;
 
-		BrowserHostConfig    config;
-		std::string          language;  // Resolved before Start; immutable while the worker runs.
-		std::filesystem::path viewsRoot, mappedViewsRoot, legacyViewsRoot, mappedLegacyViewsRoot, userData;
-        // Guards writes to the real-path mirror.
-        inline static std::mutex viewsMirrorMutex; // Shared cache preparation across surface hosts.
-		bool                  usesDevViewsMirror{ false };  // mutable views-dev tree
-		std::shared_future<bool> viewFilesPreparation;  // Started by Runtime; consumed by the transport worker.
-		std::filesystem::path browserHostExeSource, browserHostExe;
-		std::filesystem::path browserBrokerExe;
-		// Every host in this process launches the same helpers, so they are staged once and shared.
-		// Concurrent hosts would otherwise copy into one staging folder, and a later copy could be
-		// scavenged by the prune below.
-		inline static std::mutex helpersMutex;
-		inline static std::optional<std::pair<std::filesystem::path, std::filesystem::path>> stagedHelpers;  // host, broker
-		// Once per process: the first verified worker starts it, and its host's Shutdown stops and
-		// joins it after the worker. Staging is cached by then, so nothing it removes is being written.
-		inline static std::atomic_bool runtimeCopiesPruneStarted{ false };
-		std::jthread          runtimeCopiesPrune;
-		std::filesystem::path browserHostLog;  // set in Initialize; read by worker + notify drain
-		std::uint32_t adapterLuidLow{ 0 }, adapterLuidHigh{ 0 };
-		bool          adapterLuidKnown{ false };
+		BrowserHostConfig      config;
+		BrowserHostEnvironment env;
+		std::string            language;  // Resolved before Start; immutable while the worker runs.
+		std::uint32_t          adapterLuidLow{ 0 }, adapterLuidHigh{ 0 };
+		bool                   adapterLuidKnown{ false };
 
 		WebMessageHandler       onWebMessage;
 		LoadHandler             onLoad;
@@ -412,121 +231,6 @@ namespace OSFUI
 
 		// Startup (worker thread)
 
-		// Copy views outside MO2's USVFS for the browser. Hot reload uses a separate copy.
-		void PrepareViewFiles()
-		{
-			if (viewFilesPreparation.valid()) return;
-			REX::INFO("BrowserHostClient: preparing view files in the background");
-			const auto requested = std::chrono::steady_clock::now();
-			viewFilesPreparation = std::async(std::launch::async, [this, requested] {
-				try {
-					const bool ready = ResolveMappedViewsRoot(requested);
-					if (ready) REX::INFO("BrowserHostClient: view files ready for this session");
-					return ready;
-				} catch (const std::exception& error) {
-					REX::ERROR("BrowserHostClient: view file preparation failed ({})", error.what());
-					return false;
-				}
-			}).share();
-		}
-
-		bool ResolveMappedViewsRoot(std::chrono::steady_clock::time_point requested)
-		{
-			std::scoped_lock mirrorLock(viewsMirrorMutex);
-			struct PreparedRoots {
-				std::filesystem::path dataDir, modern, legacy;
-				std::chrono::steady_clock::time_point completed;
-			};
-			static std::optional<PreparedRoots> lastPreparation;
-			mappedViewsRoot = viewsRoot;
-			mappedLegacyViewsRoot = legacyViewsRoot;
-			usesDevViewsMirror = false;
-
-			const auto localRoot = LocalOsfuiDir();
-			const auto legacyCache = localRoot / "legacy-views-cache";
-			const auto modernCache = localRoot / ViewCache::kCacheDirectory;
-			// Legacy cleanup owns top-level views-dev-*; active instances live outside that namespace.
-			const auto devMirror = config.instanceName.empty() ? localRoot / "views-dev" :
-				localRoot / "view-instances" / config.instanceName / "views-dev";
-			const bool usvfs = UsesVirtualFilesystem();
-			if (usvfs && !config.devMode) {
-				RemoveUnusedCopy(devMirror);
-				// Only overlapping requests can share the scan. Later launches recheck the source.
-				if (lastPreparation && lastPreparation->dataDir == config.dataDir && requested < lastPreparation->completed) {
-					mappedViewsRoot = lastPreparation->modern;
-					mappedLegacyViewsRoot = lastPreparation->legacy;
-					return true;
-				}
-			}
-			lastPreparation.reset();
-			RemoveLegacyMirrors(localRoot);
-			if (!usvfs) {
-				// Real installs serve views in place; copies from earlier MO2 sessions are unused.
-				for (const auto& copy : { legacyCache, modernCache, devMirror }) RemoveUnusedCopy(copy);
-				return true;
-			}
-
-			std::error_code legacyError;
-			if (std::filesystem::is_directory(legacyViewsRoot, legacyError)) {
-				const auto legacy = PrepareModCaches(legacyViewsRoot, legacyCache, "legacy views cache");
-				if (!legacy) return false;
-				mappedLegacyViewsRoot = *legacy;
-			} else {
-				RemoveUnusedCopy(legacyCache);
-			}
-			if (config.devMode) {
-				std::string error;
-				if (!DevViewFiles::ReplaceTree(viewsRoot, devMirror, error)) {
-					REX::ERROR("BrowserHostClient: developer views mirror failed ({})", error);
-					return false;
-				}
-				mappedViewsRoot = devMirror;
-				usesDevViewsMirror = true;
-				REX::INFO("BrowserHostClient: USVFS developer views mirrored to {}", ToUtf8(devMirror.native()));
-				return true;  // The normal views cache stays for reuse when dev mode is turned off.
-			}
-
-			const auto modern = PrepareModCaches(viewsRoot, modernCache, "views cache");
-			if (!modern) return false;
-			mappedViewsRoot = *modern;
-			lastPreparation = PreparedRoots{ config.dataDir, mappedViewsRoot, mappedLegacyViewsRoot, std::chrono::steady_clock::now() };
-			return true;
-		}
-
-        // Refresh the browser's file copy before navigation.
-		bool RefreshModFiles(std::string_view a_mod)
-		{
-			std::scoped_lock mirrorLock(viewsMirrorMutex);
-			if (!usesDevViewsMirror) return true;
-
-			// Copy the whole mod folder because views can share assets.
-			const auto modFolder = std::filesystem::path(a_mod);
-			const auto source = viewsRoot / modFolder;
-			const auto destination = mappedViewsRoot / modFolder;
-			std::string error;
-			if (!DevViewFiles::ReplaceTree(source, destination, error)) {
-				REX::WARN("BrowserHostClient: dev reload could not mirror '{}' ({})", a_mod, error);
-				return false;
-			}
-			return true;
-		}
-
-        bool PrepareHelpers()
-        {
-            std::scoped_lock lock(helpersMutex);
-            if (!stagedHelpers) {
-                // A failure is not cached; the next start attempt stages again.
-                const auto host = PrepareHostExecutable(kCompiledBrowserBackend, browserHostExeSource, LocalOsfuiDir());
-                if (!host) return false;
-                const auto broker = PrepareBrowserBroker(config.dataDir, LocalOsfuiDir());
-                if (!broker) return false;
-                stagedHelpers.emplace(*host, *broker);
-            }
-            browserHostExe = stagedHelpers->first;
-            browserBrokerExe = stagedHelpers->second;
-            return true;
-        }
-
 		bool Start()
 		{
 			auto expected = Lifecycle::Stopped;
@@ -556,68 +260,20 @@ namespace OSFUI
 			}
 
 			pipe.PrepareForOpen();
-			PrepareViewFiles();  // Also covers view demand before the data-load notification.
+			env.PrepareViewFiles();  // Also covers view demand before the data-load notification.
 			worker = std::thread([this] { WorkerMain(); });
 			REX::DEBUG("BrowserHostClient: starting browser-host transport threads");
 			return true;
 		}
-		void LogBrowserHostStartFailureDiagnostics(std::filesystem::file_time_type a_launchTime)
-		{
-			std::error_code ec;
-			const auto exeSize = std::filesystem::file_size(browserHostExe, ec);
-			if (ec) {
-				REX::ERROR("BrowserHostDiag: browser-host executable is GONE from {} ({}) — an "
-						   "antivirus likely quarantined it; restore/exclude it and retry",
-					Utf8Path(browserHostExe), ec.message());
-			} else if (HasMarkOfTheWeb(browserHostExe)) {
-				REX::ERROR("BrowserHostDiag: browser-host executable carries Mark-of-the-Web — "
-						   "SmartScreen has likely blocked the launch silently; unblock {} "
-						   "(file Properties -> Unblock)", Utf8Path(browserHostExe));
-			} else {
-				REX::INFO("BrowserHostDiag: browser-host executable present ({} bytes, no Mark-of-the-Web)",
-					exeSize);
-			}
-
-			if (osfui::win32::IsProcessElevated()) {
-				REX::ERROR("BrowserHostDiag: the game runs elevated (as administrator) — a "
-						   "brokered browser host launches unelevated and cannot open the game "
-						   "process; run the game/MO2 without administrator rights");
-			}
-
-			REX::INFO("BrowserHostDiag: a browser-host process named {} {} running",
-				Utf8Path(browserHostExeSource.filename()),
-				BrowserHostProcessRunning(browserHostExeSource.filename().native()) ? "IS still" : "is NOT");
-
-			ec.clear();
-			const auto logTime = std::filesystem::last_write_time(browserHostLog, ec);
-			if (ec) {
-				REX::ERROR("BrowserHostDiag: browser-host log {} does not exist — the browser-host process never "
-						   "started (SmartScreen/antivirus block, or the exe failed to run)",
-					Utf8Path(browserHostLog));
-				return;
-			}
-			if (logTime < a_launchTime) {
-				REX::ERROR("BrowserHostDiag: browser-host log {} is STALE (predates this launch) — the "
-						   "browser-host process never started this session (SmartScreen/antivirus "
-						   "block, or the exe failed to run)", Utf8Path(browserHostLog));
-				return;
-			}
-			const auto tail = ReadLogTail(browserHostLog, 20);
-			REX::INFO("BrowserHostDiag: browser-host log tail ({} line(s) from {}):",
-					tail.size(), Utf8Path(browserHostLog));
-			for (const auto& line : tail) {
-				REX::INFO("BrowserHostDiag: | {}", line);
-			}
-		}
 
 		void WorkerMain()
 		{
-			if (!viewFilesPreparation.get()) {
+			if (!env.WaitForViewFiles()) {
 				SignalDead("views cache preparation failed");
 				return;
 			}
 			if (lifecycle.load(std::memory_order_acquire) != Lifecycle::Starting) return;
-			if (!PrepareHelpers()) {
+			if (!env.PrepareHelpers()) {
 				SignalDead("browser-host executable preparation failed");
 				return;
 			}
@@ -627,7 +283,7 @@ namespace OSFUI
 			const auto pipeName = std::format(L"{}{}-{:08x}",
 				osfui::browser::kPipePrefix, ::GetCurrentProcessId(), nonce);
 			auto args = std::format(L"--pipe={} --game-pid={} --log=\"{}\"",
-				pipeName, ::GetCurrentProcessId(), browserHostLog.native());
+				pipeName, ::GetCurrentProcessId(), env.BrowserHostLog().native());
 
 			// Claim the first pipe instance before launch to prevent name squatting.
 			if (!pipe.CreateServer(pipeName)) {
@@ -644,7 +300,7 @@ namespace OSFUI
 			}
 			const auto launchTime = std::filesystem::file_time_type::clock::now();
 			const auto launch = osfui::browser::LaunchDetached(
-				browserHostExe.native(), args, browserBrokerExe.native(), /*a_preferBroker=*/usvfs, [this] { return !IsStarting(); });
+				env.BrowserHostExe().native(), args, env.BrowserBrokerExe().native(), /*a_preferBroker=*/usvfs, [this] { return !IsStarting(); });
 			if (!launch.ok) {
 				REX::ERROR("BrowserHostClient: browser-host launch failed [{}]", launch.detail);
 				SignalDead("browser-host launch failed");
@@ -656,8 +312,8 @@ namespace OSFUI
 
 			if (!pipe.WaitForClient(20000)) {
 				REX::ERROR("BrowserHostClient: browser host never connected: {} "
-						   "(browser-host log: {})", pipe.LastErrorText(), Utf8Path(browserHostLog));
-				LogBrowserHostStartFailureDiagnostics(launchTime);
+						   "(browser-host log: {})", pipe.LastErrorText(), Utf8Path(env.BrowserHostLog()));
+				env.LogStartFailureDiagnostics(launchTime);
 				SignalDead("browser host did not connect");
 				return;
 			}
@@ -679,7 +335,7 @@ namespace OSFUI
 						helloDeadline - now))) {
 					REX::ERROR("BrowserHostClient: browser host connected but did not complete hello in {}ms: {}",
 						osfui::browser::kHelloTimeoutMs, pipe.LastErrorText());
-					LogBrowserHostStartFailureDiagnostics(launchTime);
+					env.LogStartFailureDiagnostics(launchTime);
 					SignalDead("browser-host hello timed out");
 					return;
 				}
@@ -696,7 +352,7 @@ namespace OSFUI
 			if (Json::Get(hello, "type", "") != msg::Hello::kType ||
 				greeting.protocolVersion != osfui::browser::kBrowserHostProtocolVersion) {
 				REX::ERROR("BrowserHostClient: rejected browser-host hello (protocol={}, pid={}, browser-host log: {})",
-					greeting.protocolVersion, *peerPid, Utf8Path(browserHostLog));
+					greeting.protocolVersion, *peerPid, Utf8Path(env.BrowserHostLog()));
 				SignalDead("browser-host protocol mismatch; reinstall one complete OSF UI edition", "host-handshake");
 				return;
 			}
@@ -709,19 +365,13 @@ namespace OSFUI
 			hostProcess = browserHostProcess;
 
 			const auto runtimeVersion = greeting.runtimeVersion.empty() ? std::string("?") : greeting.runtimeVersion;
-            if (!msg::IsCompatibleHello(greeting, kCompiledBrowserBackend)) {
-                SignalDead("browser-host backend does not match the selected edition; reinstall one complete OSF UI edition", "host-handshake");
-                return;
-            }
-            REX::INFO("OSF UI: verified {} browser-host pid {} up (runtime {})",
-                osfui::browser::BackendName(kCompiledBrowserBackend), *peerPid, runtimeVersion);
-            if (!runtimeCopiesPruneStarted.exchange(true)) {
-                // Deleting an old ~400 MiB runtime must not delay the first frame.
-                runtimeCopiesPrune = std::jthread([root = LocalOsfuiDir(), host = browserHostExe,
-                    broker = browserBrokerExe](std::stop_token stop) {
-                    PruneBrowserRuntimeCopies(root, host, broker, stop);
-                });
-            }
+			if (!msg::IsCompatibleHello(greeting, kCompiledBrowserBackend)) {
+				SignalDead("browser-host backend does not match the selected edition; reinstall one complete OSF UI edition", "host-handshake");
+				return;
+			}
+			REX::INFO("OSF UI: verified {} browser-host pid {} up (runtime {})",
+				osfui::browser::BackendName(kCompiledBrowserBackend), *peerPid, runtimeVersion);
+			env.StartRuntimeCopiesPruneOnce();
 
 			using OutItem = osfui::browser::BoundedQueue<std::string>::Item;
 			std::vector<OutItem> bootstrap;
@@ -732,11 +382,11 @@ namespace OSFUI
 				std::scoped_lock lock(stateMutex);
 				addBootstrap(ToJson(msg::Init{
 					.topLevelHwnd = reinterpret_cast<std::uint64_t>(OverlayInputHook::GameWindow()),
-					.viewsPath = ToUtf8(mappedViewsRoot.native()),
-					.legacyViewsPath = ToUtf8(mappedLegacyViewsRoot.native()),
+					.viewsPath = ToUtf8(env.MappedViewsRoot().native()),
+					.legacyViewsPath = ToUtf8(env.MappedLegacyViewsRoot().native()),
 					.width = width,
 					.height = height,
-					.userDataDir = ToUtf8(userData.native()),
+					.userDataDir = ToUtf8(env.UserData().native()),
 					.devMode = config.devMode,
 					.language = language,
 					.adapterLuidLow = adapterLuidLow,
@@ -947,7 +597,7 @@ namespace OSFUI
 				case Notify::Kind::Dead:
 					REX::ERROR("BrowserHostClient: browser-host connection lost — the "
 							   "overlay is closing before bounded browser-host recovery begins "
-							   "(browser-host log: {})", Utf8Path(browserHostLog));
+							   "(browser-host log: {})", Utf8Path(env.BrowserHostLog()));
 					if (onFailure) {
 						onFailure(FailureEvent{
 							.stage = "host-connection",
@@ -1038,11 +688,7 @@ namespace OSFUI
 			auto completed = retirement.TakeReady();
 			if (!completed) return;
 			// Successful preparation survives browser recovery; failed preparation can be retried.
-			if (viewFilesPreparation.valid() &&
-				viewFilesPreparation.wait_for(std::chrono::seconds(0)) == std::future_status::ready &&
-				!viewFilesPreparation.get()) {
-				viewFilesPreparation = {};
-			}
+			env.ResetFailedViewFilesPreparation();
 
 			const auto discardedOut = outbound.Size();
 			outbound.Reset();
@@ -1077,46 +723,23 @@ namespace OSFUI
 	{
 		if (m_impl) {
 			m_impl->Stop();
-			// Preparation may be the only active job if no view was ever opened.
-			if (m_impl->viewFilesPreparation.valid()) m_impl->viewFilesPreparation.wait();
-			// Stop() joined the worker that started cleanup; at most one copy removal remains.
-			if (m_impl->runtimeCopiesPrune.joinable()) {
-				m_impl->runtimeCopiesPrune.request_stop();
-				m_impl->runtimeCopiesPrune.join();
-			}
+			m_impl->env.Shutdown();
 		}
 	}
 
 	bool BrowserHostClient::Initialize(const BrowserHostConfig& a_config)
 	{
-        m_impl->config = a_config;
-        const auto layout = HostLayout(kCompiledBrowserBackend, a_config.dataDir);
-        REX::INFO("Browser backend: {}; Starfield retains native focus", osfui::browser::BackendName(kCompiledBrowserBackend));
-        m_impl->viewsRoot = a_config.dataDir / "views";
-        m_impl->legacyViewsRoot = a_config.dataDir.parent_path().parent_path() / "OSFUI" / "views";
-        m_impl->userData = LocalOsfuiDir() / layout.profile;
-        m_impl->browserHostLog = SFSE::log::log_directory().value_or(LocalOsfuiDir()) / layout.log;
-        if (!a_config.instanceName.empty()) {
-            if (a_config.instanceName.size() > 256 || a_config.instanceName.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-~!") != std::string::npos) return false;
-            m_impl->userData /= a_config.instanceName;
-            m_impl->browserHostLog = m_impl->browserHostLog.parent_path() / (a_config.instanceName + ".log");
-        }
-        m_impl->browserHostExeSource = layout.executable;
+		m_impl->config = a_config;
 		m_impl->width = (std::max)(1u, a_config.width);
 		m_impl->height = (std::max)(1u, a_config.height);
 		m_impl->viewportWidth = m_impl->width;
 		m_impl->viewportHeight = m_impl->height;
-        std::string error;
-        if (!ValidateHostPayload(kCompiledBrowserBackend, layout.executable, error)) {
-            REX::ERROR("{}", error);
-            return false;
-        }
-		return true;
+		return m_impl->env.Initialize(a_config.dataDir, a_config.instanceName, a_config.devMode);
 	}
 
 	void BrowserHostClient::PrepareViewFiles()
 	{
-		m_impl->PrepareViewFiles();
+		m_impl->env.PrepareViewFiles();
 	}
 
 	void BrowserHostClient::RestartAfterFailure()
@@ -1148,10 +771,10 @@ namespace OSFUI
 			.logicalHeight = logicalHeight, .legacy = a_manifest.legacy }));
 	}
 
-    bool BrowserHostClient::RefreshModFiles(std::string_view a_mod)
-    {
-        return m_impl && m_impl->RefreshModFiles(a_mod);
-    }
+	bool BrowserHostClient::RefreshModFiles(std::string_view a_mod)
+	{
+		return m_impl && m_impl->env.RefreshModFiles(a_mod);
+	}
 
 	void BrowserHostClient::SetInputTargetView(std::string_view a_id)
 	{
