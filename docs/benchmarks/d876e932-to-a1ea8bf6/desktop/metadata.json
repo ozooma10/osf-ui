@@ -1,0 +1,118 @@
+{
+  "started": "2026-12-06T21:45:05.9332218-05:00",
+  "repetitions": 1,
+  "measureSeconds": 3.0,
+  "warmupSeconds": 1.0,
+  "heights": [
+    1080
+  ],
+  "backends": [
+    "webview2",
+    "cef"
+  ],
+  "lifecycle": false,
+  "coldOpen": false,
+  "requireStarfieldClosed": true,
+  "commit": "d876e932261c5564583ff318d0241d1fdc73c883",
+  "sourceDirty": true,
+  "hosts": {
+    "webview2": "build/windows/x64/releasedbg/osfui_webview2_host.exe",
+    "cef": "build/cef-host/runtime/osfui_cef_host.exe"
+  },
+  "cefHostOverride": false,
+  "sourceHashScope": "Current checkout; an overridden CEF runtime may come from another revision. Binary hashes identify the measured payload.",
+  "cpu": [
+    {
+      "Name": "AMD Ryzen 9 5900X 12-Core Processor            ",
+      "NumberOfCores": 12,
+      "NumberOfLogicalProcessors": 24
+    }
+  ],
+  "gpu": [
+    {
+      "Name": "Parsec Virtual Display Adapter",
+      "DriverVersion": "0.45.0.0",
+      "CurrentHorizontalResolution": null,
+      "CurrentVerticalResolution": null,
+      "CurrentRefreshRate": null
+    },
+    {
+      "Name": "NVIDIA GeForce RTX 3080",
+      "DriverVersion": "32.0.16.2147",
+      "CurrentHorizontalResolution": 3840,
+      "CurrentVerticalResolution": 2160,
+      "CurrentRefreshRate": 60
+    }
+  ],
+  "os": {
+    "Caption": "Microsoft Windows 11 Pro",
+    "Version": "10.0.26300",
+    "BuildNumber": "26300"
+  },
+  "hashes": [
+    {
+      "Path": "build/backend-bench/Release/osfui_backend_bench.exe",
+      "Hash": "F53E00724BF8F32D7BDADBF10CAB1807FD909FC2E93D5A8BEB8779CEA645910E"
+    },
+    {
+      "Path": "build/windows/x64/releasedbg/osfui_webview2_host.exe",
+      "Hash": "91B92796126F9377769A9443693D683D5CB8B0A61B0FF195F6D6D9A95E837CC3"
+    },
+    {
+      "Path": "build/cef-host/runtime/osfui_cef_host.exe",
+      "Hash": "9BD54CAAF52984F5C0A0D5C8C7EE9B0EB9BB8C09AA8222617CDA091573A901AD"
+    },
+    {
+      "Path": "build/cef-host/runtime/osfui_cef_host.dll",
+      "Hash": "B88CDF6631D2A258B5E63C765477958716D3E9CED05948717C4C2E75C6EEB26C"
+    },
+    {
+      "Path": "build/cef-host/runtime/libcef.dll",
+      "Hash": "4B95CC6EE462BC53F8DE39BCAD12B1B190CEE43B595CC72671541F0914BFF997"
+    },
+    {
+      "Path": "tools/profiling/backend-bench/view.html",
+      "Hash": "A0DA9E42C9C10B060050C3A45A736913AF674AA2CA68C7304D84143E9C0EC105"
+    },
+    {
+      "Path": "tools/profiling/backend-bench/main.cpp",
+      "Hash": "8B709F85197C9E0D6D5A7F5782F61E255671B841CCAF90D1096801D795E53F78"
+    },
+    {
+      "Path": "tools/cef_host/Host.cpp",
+      "Hash": "B58EB5D28D67EED82E48DCD8BD3F827E632698800884DDEE9C5F4676B90B776A"
+    },
+    {
+      "Path": "tools/cef_host/Graphics.cpp",
+      "Hash": "959707C1ABB2113ABE813D33B7E6EDDC4132512F6464F2310C5CC73FAF6F18E2"
+    },
+    {
+      "Path": "tools/cef_host/FrameSchedule.h",
+      "Hash": "FA0D3C90AA068130E79C2E7783B729B8CE4A187F37F446D42A4D696ABE6408DF"
+    },
+    {
+      "Path": "tools/cef_host/FrameTimer.h",
+      "Hash": "E0B0C377EC3B249E8E69E73EB1927E3F1E5920004792A99A890037416B8E991E"
+    },
+    {
+      "Path": "tools/cef_host/PaintDamage.h",
+      "Hash": "B9B8DB3A627880C33E1C0D36ADA743139CD674CA4BAC9FB84D8A46CB344C130B"
+    },
+    {
+      "Path": "tools/cef_host/FrameSchedule.h",
+      "Hash": "FA0D3C90AA068130E79C2E7783B729B8CE4A187F37F446D42A4D696ABE6408DF"
+    },
+    {
+      "Path": "tools/cef_host/RevealState.h",
+      "Hash": "BF366AAB8BD80E09A3A54F350654292BB2F35820FBD5FEB8B45FAC7183741B87"
+    },
+    {
+      "Path": "tools/cef_host/HostComposition.inl",
+      "Hash": "796CE7287E0085447841FE48F4C5944D3B0FDDF6B1965398531F56FA30525AF1"
+    },
+    {
+      "Path": "tools/profiling/backend-bench/Marker.h",
+      "Hash": "D914AC7063B09AECE39DEA661371AB4A10B1D556716909118513E7B13B24FACC"
+    }
+  ]
+}

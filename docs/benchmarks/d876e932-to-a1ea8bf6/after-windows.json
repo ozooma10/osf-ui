@@ -1,0 +1,338 @@
+[
+  {
+    "start": 3088160313959,
+    "frequency": 10000000,
+    "rep": 1,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617040128,
+      "snapshotStale": false
+    },
+    "scene": "closed",
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616980063,
+      "snapshotStale": false
+    },
+    "end": 3088760454405,
+    "variant": "after"
+  },
+  {
+    "start": 3088811980026,
+    "frequency": 10000000,
+    "rep": 1,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617105260,
+      "snapshotStale": false
+    },
+    "scene": "menu",
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617045095,
+      "snapshotStale": false
+    },
+    "end": 3089412016239,
+    "variant": "after"
+  },
+  {
+    "start": 3089467004453,
+    "frequency": 10000000,
+    "rep": 1,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617170791,
+      "snapshotStale": false
+    },
+    "scene": "hud",
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617110726,
+      "snapshotStale": false
+    },
+    "end": 3090067010931,
+    "variant": "after"
+  },
+  {
+    "start": 3090102631311,
+    "frequency": 10000000,
+    "rep": 2,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617234289,
+      "snapshotStale": false
+    },
+    "scene": "closed",
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617174225,
+      "snapshotStale": false
+    },
+    "end": 3090702733404,
+    "variant": "after"
+  },
+  {
+    "start": 3090738274446,
+    "frequency": 10000000,
+    "rep": 2,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617297888,
+      "snapshotStale": false
+    },
+    "scene": "menu",
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617237739,
+      "snapshotStale": false
+    },
+    "end": 3091338316950,
+    "variant": "after"
+  },
+  {
+    "start": 3091376945371,
+    "frequency": 10000000,
+    "rep": 2,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617361786,
+      "snapshotStale": false
+    },
+    "scene": "hud",
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617301738,
+      "snapshotStale": false
+    },
+    "end": 3091976960097,
+    "variant": "after"
+  },
+  {
+    "start": 3092012559519,
+    "frequency": 10000000,
+    "rep": 3,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617425384,
+      "snapshotStale": false
+    },
+    "scene": "closed",
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617365236,
+      "snapshotStale": false
+    },
+    "end": 3092612656496,
+    "variant": "after"
+  },
+  {
+    "start": 3092648231281,
+    "frequency": 10000000,
+    "rep": 3,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617488982,
+      "snapshotStale": false
+    },
+    "scene": "menu",
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617428734,
+      "snapshotStale": false
+    },
+    "end": 3093248338343,
+    "variant": "after"
+  },
+  {
+    "start": 3093286783623,
+    "frequency": 10000000,
+    "rep": 3,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617552797,
+      "snapshotStale": false
+    },
+    "scene": "hud",
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796617492549,
+      "snapshotStale": false
+    },
+    "end": 3093886931860,
+    "variant": "after"
+  }
+]

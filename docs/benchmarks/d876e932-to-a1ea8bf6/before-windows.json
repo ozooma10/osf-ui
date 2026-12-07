@@ -1,0 +1,338 @@
+[
+  {
+    "rep": 1,
+    "end": 3082376642434,
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616341539,
+      "snapshotStale": false
+    },
+    "variant": "before",
+    "frequency": 10000000,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616401804,
+      "snapshotStale": false
+    },
+    "start": 3081776493800,
+    "scene": "closed"
+  },
+  {
+    "rep": 1,
+    "end": 3083027764831,
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616406671,
+      "snapshotStale": false
+    },
+    "variant": "before",
+    "frequency": 10000000,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616466936,
+      "snapshotStale": false
+    },
+    "start": 3082427723859,
+    "scene": "menu"
+  },
+  {
+    "rep": 1,
+    "end": 3083683301390,
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616472219,
+      "snapshotStale": false
+    },
+    "variant": "before",
+    "frequency": 10000000,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616532384,
+      "snapshotStale": false
+    },
+    "start": 3083083183542,
+    "scene": "hud"
+  },
+  {
+    "rep": 2,
+    "end": 3084318970360,
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616535817,
+      "snapshotStale": false
+    },
+    "variant": "before",
+    "frequency": 10000000,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616595982,
+      "snapshotStale": false
+    },
+    "start": 3083718934204,
+    "scene": "closed"
+  },
+  {
+    "rep": 2,
+    "end": 3084954674120,
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616599332,
+      "snapshotStale": false
+    },
+    "variant": "before",
+    "frequency": 10000000,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616659497,
+      "snapshotStale": false
+    },
+    "start": 3084354599587,
+    "scene": "menu"
+  },
+  {
+    "rep": 2,
+    "end": 3085593646487,
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616663247,
+      "snapshotStale": false
+    },
+    "variant": "before",
+    "frequency": 10000000,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616723412,
+      "snapshotStale": false
+    },
+    "start": 3084993499443,
+    "scene": "hud"
+  },
+  {
+    "rep": 3,
+    "end": 3086229333131,
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616726845,
+      "snapshotStale": false
+    },
+    "variant": "before",
+    "frequency": 10000000,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616787010,
+      "snapshotStale": false
+    },
+    "start": 3085629239388,
+    "scene": "closed"
+  },
+  {
+    "rep": 3,
+    "end": 3086865040534,
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616790344,
+      "snapshotStale": false
+    },
+    "variant": "before",
+    "frequency": 10000000,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [
+        "OSFUI_FocusMenu"
+      ],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616850525,
+      "snapshotStale": false
+    },
+    "start": 3086264930704,
+    "scene": "menu"
+  },
+  {
+    "rep": 3,
+    "end": 3087503669000,
+    "before": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616854276,
+      "snapshotStale": false
+    },
+    "variant": "before",
+    "frequency": 10000000,
+    "after": {
+      "cellFormId": 2876329,
+      "foreground": true,
+      "gameVersion": "1.16.244.0",
+      "loaded": true,
+      "menus": [],
+      "position": {
+        "x": -4.057644844055176,
+        "y": 3.020155668258667,
+        "z": -5.364417887676609e-08
+      },
+      "snapshotAtUtcMs": 1796616914540,
+      "snapshotStale": false
+    },
+    "start": 3086903606872,
+    "scene": "hud"
+  }
+]

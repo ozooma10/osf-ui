@@ -108,6 +108,8 @@ These paths require a build with `world_views` enabled and the extension install
 
 ## In-game validation
 
+The completed WebView2 comparison measured the closed UI, an open menu and an active HUD on the same save. [In-game results and raw frame times](benchmarks/d876e932-to-a1ea8bf6/report.md)
+
 - Capture the same save and camera with no open view, after first open and close, with a static menu, and with a moving HUD. Record UI-thread p95/p99, shader-setup duration, hidden render-hook CPU and completion polls after the final fence. Compare both editions.
 - For input and bridge changes, record delivered mouse packets, queue depth, bytes per update, oldest queued-message age and page-handler time. Exercise a high-polling mouse, a large inventory update, an unopened destination and several simultaneously active views.
 - For GPU changes, count copied bytes and timed GPU operations through ring saturation, the final static frame, resize, popup/letterbox transitions and multiple queues. For World Screens, also record hook lock hold time and calls per distinct published frame. The repository includes [in-game capture instructions](../tools/profiling/README.md) and a [desktop host benchmark](../tools/profiling/backend-bench/README.md).
