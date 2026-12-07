@@ -16,9 +16,9 @@ namespace OSFUI
         std::uint64_t generation{}, nextFence{}, lastFrame{}, lastGeneration{};
         ID3D12Resource* destination{}; // Identity only; submitted copies retain resources.
         std::uint64_t destinationTag{};
-        ID3D12Resource* validatedOutput{}; // Validated against device + ring generation.
+        ID3D12Resource* validatedOutput{}; // Validated against device + ring generation + dimensions.
         std::uint64_t validatedTag{}, validatedGeneration{};
-        std::uint32_t validatedSlots{};
+        std::uint32_t validatedSlots{}, validatedWidth{}, validatedHeight{};
         struct Copy
         {
             ComPtr<ID3D12CommandAllocator> allocator;
@@ -107,6 +107,8 @@ namespace OSFUI
                 validatedOutput = nullptr;
                 validatedTag = 0;
                 validatedSlots = 0;
+                validatedWidth = 0;
+                validatedHeight = 0;
             }
             if (status.failed || !output || !tag || !Setup(onQueue) || !Adopt()) return status;
             const auto produced = producer->GetCompletedValue();
@@ -115,7 +117,8 @@ namespace OSFUI
             if (!latest || latest->ringGeneration != generation || latest->frameIndex > produced) return status;
             if (latest->sharedSlot >= ring.size() || !ring[latest->sharedSlot]) { Fail("frame names a missing ring slot"); return status; }
             const auto slotBit = 1u << latest->sharedSlot;
-            if (validatedOutput != output || validatedTag != tag || validatedGeneration != generation || !(validatedSlots & slotBit)) {
+            if (validatedOutput != output || validatedTag != tag || validatedGeneration != generation ||
+                validatedWidth != latest->width || validatedHeight != latest->height || !(validatedSlots & slotBit)) {
                 const auto desc = output->GetDesc();
                 if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Width != latest->width || desc.Height != latest->height ||
                     desc.MipLevels != 1 || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 || (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) return status;
@@ -129,10 +132,13 @@ namespace OSFUI
                     ComPtr<ID3D12Device> outputDevice;
                     if (FAILED(output->GetDevice(IID_PPV_ARGS(&outputDevice))) || outputDevice.Get() != device.Get()) return status;
                 }
-                if (validatedOutput != output || validatedTag != tag || validatedGeneration != generation) {
+                if (validatedOutput != output || validatedTag != tag || validatedGeneration != generation ||
+                    validatedWidth != latest->width || validatedHeight != latest->height) {
                     validatedOutput = output;
                     validatedTag = tag;
                     validatedGeneration = generation;
+                    validatedWidth = latest->width;
+                    validatedHeight = latest->height;
                     validatedSlots = 0;
                 }
                 validatedSlots |= slotBit;
