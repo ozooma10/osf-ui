@@ -16,6 +16,9 @@ namespace OSFUI
         std::uint64_t generation{}, nextFence{}, lastFrame{}, lastGeneration{};
         ID3D12Resource* destination{}; // Identity only; submitted copies retain resources.
         std::uint64_t destinationTag{};
+        ID3D12Resource* validatedOutput{}; // Validated against device + ring generation.
+        std::uint64_t validatedTag{}, validatedGeneration{};
+        std::uint32_t validatedSlots{};
         struct Copy
         {
             ComPtr<ID3D12CommandAllocator> allocator;
@@ -99,24 +102,41 @@ namespace OSFUI
             // A newly announced ring publishes under a new generation, so it never matches here.
             if (current && current->ringGeneration == lastGeneration && current->frameIndex == lastFrame &&
                 destination == output && destinationTag == tag && queue.Get() == onQueue) return status;
-            if (destination != output || destinationTag != tag) status.ready = false;
+            if (destination != output || destinationTag != tag) {
+                status.ready = false;
+                validatedOutput = nullptr;
+                validatedTag = 0;
+                validatedSlots = 0;
+            }
             if (status.failed || !output || !tag || !Setup(onQueue) || !Adopt()) return status;
             const auto produced = producer->GetCompletedValue();
             if (produced == UINT64_MAX) { status.ready = false; return status; } // dead host may recover
             auto latest = frames->Latest();
             if (!latest || latest->ringGeneration != generation || latest->frameIndex > produced) return status;
-            const auto desc = output->GetDesc();
-            if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Width != latest->width || desc.Height != latest->height ||
-                desc.MipLevels != 1 || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 || (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) return status;
             if (latest->sharedSlot >= ring.size() || !ring[latest->sharedSlot]) { Fail("frame names a missing ring slot"); return status; }
-            const auto sourceDesc = ring[latest->sharedSlot]->GetDesc();
-            if (sourceDesc.Dimension != desc.Dimension || sourceDesc.Width != desc.Width || sourceDesc.Height != desc.Height ||
-                sourceDesc.MipLevels != 1 || sourceDesc.DepthOrArraySize != 1 || sourceDesc.SampleDesc.Count != 1 ||
-                (sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) {
-                Fail("ring texture does not match the destination"); return status;
+            const auto slotBit = 1u << latest->sharedSlot;
+            if (validatedOutput != output || validatedTag != tag || validatedGeneration != generation || !(validatedSlots & slotBit)) {
+                const auto desc = output->GetDesc();
+                if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Width != latest->width || desc.Height != latest->height ||
+                    desc.MipLevels != 1 || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 || (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) return status;
+                const auto sourceDesc = ring[latest->sharedSlot]->GetDesc();
+                if (sourceDesc.Dimension != desc.Dimension || sourceDesc.Width != desc.Width || sourceDesc.Height != desc.Height ||
+                    sourceDesc.MipLevels != 1 || sourceDesc.DepthOrArraySize != 1 || sourceDesc.SampleDesc.Count != 1 ||
+                    (sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) {
+                    Fail("ring texture does not match the destination"); return status;
+                }
+                if (validatedOutput != output || validatedTag != tag) {
+                    ComPtr<ID3D12Device> outputDevice;
+                    if (FAILED(output->GetDevice(IID_PPV_ARGS(&outputDevice))) || outputDevice.Get() != device.Get()) return status;
+                }
+                if (validatedOutput != output || validatedTag != tag || validatedGeneration != generation) {
+                    validatedOutput = output;
+                    validatedTag = tag;
+                    validatedGeneration = generation;
+                    validatedSlots = 0;
+                }
+                validatedSlots |= slotBit;
             }
-            ComPtr<ID3D12Device> outputDevice;
-            if (FAILED(output->GetDevice(IID_PPV_ARGS(&outputDevice))) || outputDevice.Get() != device.Get()) return status;
             if (lastFrame == latest->frameIndex && lastGeneration == generation && destination == output && destinationTag == tag) return status;
             auto available = std::ranges::find_if(copies, [](const Copy& copy) { return !copy.completion; });
             if (available == copies.end()) return status;

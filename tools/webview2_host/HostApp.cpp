@@ -8,14 +8,12 @@
 #include "Core/Ids.h"
 #include "Core/Json.h"
 #include "BrowserRetryableFailure.h"
-#include "BrowserBoundedQueue.h"
+#include "BrowserHostTransport.h"
 #include "BrowserLocalUri.h"
 #include "BrowserContentPolicy.h"
 #include "BrowserMessages.h"
 #include "BrowserPageMessages.h"
 #include "Wv2CdpInput.h"
-#include "BrowserPipe.h"
-#include "BrowserPipeWriter.h"
 #include "BrowserProtocol.h"
 #include "BrowserTextureRing.h"
 #include "Win32Util.h"
@@ -129,23 +127,30 @@ namespace osfui::webview2
 
 		struct App
 		{
-			Pipe        pipe;
+			static constexpr std::size_t kMaxGameMessages = 1024;
+			static constexpr std::size_t kGameMessagesPerDrain = 128;
+
 			HANDLE      gameProcess{ nullptr };
 			HANDLE      wakeEvent{ nullptr };
-			std::atomic_bool pipeDead{ false };
-			PipeWriter outbound{ pipe, [this] {
-				pipeDead.store(true, std::memory_order_release);
-				if (wakeEvent) ::SetEvent(wakeEvent);
+			HostTransport transport{ kMaxGameMessages, {
+				.onWake = [this] { if (wakeEvent) ::SetEvent(wakeEvent); },
+				.onWriteFailed = [this] { if (wakeEvent) ::SetEvent(wakeEvent); },
+				.onOverflow = [this] {
+					quit.store(true, std::memory_order_release);
+					log.Error(std::format(
+						"game-message queue exceeded {} messages; closing the browser host",
+						kMaxGameMessages));
+				},
+				.onMalformed = [this] { log.Warn("dropping unparseable pipe message"); },
 			} };
-			Logger      log{ outbound };
-			std::thread reader;
+			Logger      log{ transport.Outbound() };
 			std::atomic_bool quit{ false };
 			bool             rendererFatal{ false };  // STA thread only; first failure wins
 			std::string      byeReason;  // overrides the default bye reason (STA thread only); first reason wins
 
 			~App()
 			{
-				StopTransport();
+				transport.Stop();
 				if (gameProcess) ::CloseHandle(gameProcess);
 				if (wakeEvent) ::CloseHandle(wakeEvent);
 			}
@@ -158,9 +163,6 @@ namespace osfui::webview2
 				if (wakeEvent) ::SetEvent(wakeEvent);
 			}
 
-			static constexpr std::size_t kMaxGameMessages = 1024;
-			static constexpr std::size_t kGameMessagesPerDrain = 128;
-			BoundedQueue<json> gameMessages{ kMaxGameMessages };
 			std::uint64_t nextHeartbeatAt{ 0 };  // STA thread only
 
 			bool                  initialized{ false };
@@ -278,54 +280,15 @@ namespace osfui::webview2
 
 			bool SendWire(std::string a_wire, std::unique_ptr<PipeWriter::HandleBatch> a_handles)
 			{
-				const auto result = outbound.Enqueue(std::move(a_wire), std::move(a_handles));
+				const auto result = transport.SendWire(std::move(a_wire), std::move(a_handles));
 				if (result == PipeWriter::Result::Queued) return true;
 				if (result == PipeWriter::Result::InvalidPayload) {
 					log.Warn("dropping oversized outbound message");
 					return false;
 				}
-				pipeDead.store(true, std::memory_order_release);
 				captureClosing = true;
 				RequestQuit(result == PipeWriter::Result::Full ? "pipe-queue-full" : "pipe-write");
 				return false;
-			}
-
-			void StopTransport(std::chrono::milliseconds a_drain = std::chrono::milliseconds::zero())
-			{
-				gameMessages.Close();
-				outbound.Stop(a_drain); // Cancels blocked reads/writes before either thread is joined.
-				if (reader.joinable()) reader.join();
-			}
-
-			void ReaderMain()
-			{
-				std::string payload;
-				while (pipe.ReadMessage(payload)) {
-					auto message = Json::Parse(payload);
-					if (!message) {
-						log.Warn("dropping unparseable pipe message");
-						continue;
-					}
-					json&      parsed = *message;
-					const auto type = Json::Get(parsed, "type", "");
-					const auto coalesceKey = GameMessageCoalesceKey(type,
-						Json::Get(parsed, "kind", ""),
-						Json::Get(parsed, "view", ""));
-					const auto result =
-						gameMessages.Push(std::move(parsed), coalesceKey);
-					if (result == decltype(gameMessages)::PushResult::Full) {
-						quit.store(true, std::memory_order_release);
-						log.Error(std::format(
-							"game-message queue exceeded {} messages; closing the browser host",
-							kMaxGameMessages));
-						::SetEvent(wakeEvent);
-						break;
-					}
-					if (result == decltype(gameMessages)::PushResult::Closed) break;
-					::SetEvent(wakeEvent);
-				}
-				pipeDead.store(true, std::memory_order_release);
-				::SetEvent(wakeEvent);
 			}
 #include "HostGraphics.inl"
 #include "CdpInput.inl"
@@ -1492,13 +1455,13 @@ namespace osfui::webview2
 
 			void DrainGameMessages()
 			{
-				decltype(gameMessages)::Item item;
+				BoundedQueue<json>::Item item;
 				std::size_t drained = 0;
-				while (!quit.load() && drained < kGameMessagesPerDrain && gameMessages.TryPop(item)) {
+				while (!quit.load() && drained < kGameMessagesPerDrain && transport.TryPop(item)) {
 					HandleGameMessage(item.value);
 					++drained;
 				}
-				if (gameMessages.Size() != 0) ::SetEvent(wakeEvent);
+				if (transport.PendingInbound() != 0) ::SetEvent(wakeEvent);
 			}
 
 			void CloseWebResources()
@@ -1591,7 +1554,7 @@ namespace osfui::webview2
 							captureGameExit();
 							break;
 						}
-						if (pipeDead.load()) {
+						if (transport.Disconnected()) {
 							if (!captureGameExit()) log.Info("game pipe closed - shutting down");
 							break;
 						}
@@ -1612,16 +1575,16 @@ namespace osfui::webview2
 					exitCode = 5;
 				}
 
-				if (outbound.Failed() == PipeWriter::Failure::Overflow) {
+				if (transport.WriterFailure() == PipeWriter::Failure::Overflow) {
 					log.Info("outbound pipe queue exceeded its message/byte limit - shutting down");
-				} else if (outbound.Failed() == PipeWriter::Failure::Write) {
-					log.Info("outbound pipe write failed: " + pipe.LastErrorText());
+				} else if (transport.WriterFailure() == PipeWriter::Failure::Write) {
+					log.Info("outbound pipe write failed: " + transport.LastErrorText());
 				}
 				Send(msg::ToJson(msg::Bye{
 					.reason = !byeReason.empty() ? byeReason
 						: exitCode == 0          ? "shutdown"
 												 : "init-failed" }));
-				StopTransport(std::chrono::milliseconds{ 250 });
+				transport.Stop(std::chrono::milliseconds{ 250 });
 				CloseWebResources();
 				if (dispatcher) {
 					try { dispatcher.ShutdownQueueAsync(); }
@@ -1665,9 +1628,8 @@ namespace osfui::webview2
 			::GetCurrentProcessId(), a_options.gamePid, ToUtf8(a_options.pipeName),
 			elevated ? "yes" : "no", ToUtf8(exePath.native())));
 
-		app.pipe.PrepareForOpen();
-		if (!app.pipe.Connect(a_options.pipeName, 15000)) {
-			app.log.Error("pipe connect failed: " + app.pipe.LastErrorText());
+		if (!app.transport.Connect(a_options.pipeName, 15000, a_options.gamePid)) {
+			app.log.Error("pipe connect failed: " + app.transport.LastErrorText());
 			return 2;
 		}
 
@@ -1690,7 +1652,7 @@ namespace osfui::webview2
 			app.log.Error(std::format("CreateEvent(wake) failed (Win32 error {})", ::GetLastError()));
 			return 10;
 		}
-		app.outbound.Start();
+		app.transport.StartWriter();
 
 		LPWSTR webView2RuntimeVersionRaw = nullptr;
 		std::string webView2RuntimeVersion = "unknown";
@@ -1711,7 +1673,7 @@ namespace osfui::webview2
 		}
 		app.log.Info("hello queued (WebView2 Runtime " + webView2RuntimeVersion + ")");
 
-		app.reader = std::thread([&app] { app.ReaderMain(); });
+		app.transport.StartReader();
 		int code = 10;
 		try {
 			code = app.Run();
@@ -1721,7 +1683,7 @@ namespace osfui::webview2
 		// Run() normally stops both transport threads; this also covers the exception path.
 		app.quit.store(true);
 		::SetEvent(app.wakeEvent);
-		app.StopTransport();
+		app.transport.Stop();
 		return code;
 	}
 }

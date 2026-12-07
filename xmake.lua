@@ -278,7 +278,7 @@ for _, suite in ipairs({
     {"wv2_cdp_input", {"src/Core/Json.cpp"}},
     {"wv2_document_navigation"},
     {"wv2_messages", {"src/Core/Json.cpp"}},
-    {"wv2_pipe", {"tools/browser_shared/BrowserPipe.cpp"}, {syslinks = {"advapi32"}}},
+    {"wv2_pipe", {"tools/browser_shared/BrowserPipe.cpp", "src/Core/Json.cpp"}, {syslinks = {"advapi32"}}},
 }) do
     local variant = suite[3] and suite[3].variant
     native_test("osfui-" .. suite[1]:gsub("_", "-") .. (variant and ("-" .. variant) or "") .. "-tests",

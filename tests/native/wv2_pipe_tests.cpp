@@ -1,3 +1,4 @@
+#include "BrowserHostTransport.h"
 #include "BrowserPipe.h"
 #include "BrowserPipeWriter.h"
 #include "BrowserProtocol.h"
@@ -389,6 +390,69 @@ int main()
 		CHECK(got == "second-session");
 		game.Close();
 		host.Close();
+	}
+
+	// HostTransport: peer PID verification, initial handshake, coalescing reader, malformed skip, and overflow.
+	{
+		Pipe transportServer;
+		transportServer.PrepareForOpen();
+		const auto name = NextPipeName();
+		CHECK(transportServer.CreateServer(name));
+		bool accepted = false;
+		std::thread accept([&] { accepted = transportServer.WaitForClient(5000); });
+		osfui::browser::HostTransport badPid(8);
+		CHECK(!badPid.Connect(name, 5000, ::GetCurrentProcessId() + 1));
+		accept.join();
+		transportServer.Close();
+
+		transportServer.PrepareForOpen();
+		const auto name2 = NextPipeName();
+		CHECK(transportServer.CreateServer(name2));
+		accepted = false;
+		std::thread accept2([&] { accepted = transportServer.WaitForClient(5000); });
+		std::atomic_int wakes{}, malformed{}, overflows{};
+		const HANDLE wake = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+		osfui::browser::HostTransport transport(2, {
+			.onWake = [&] { ++wakes; ::SetEvent(wake); },
+			.onOverflow = [&] { ++overflows; },
+			.onMalformed = [&] { ++malformed; },
+		});
+		CHECK(transport.Connect(name2, 5000, ::GetCurrentProcessId()));
+		accept2.join();
+		CHECK(accepted);
+		transport.StartWriter();
+		CHECK(transport.SendJson(nlohmann::json{ { "type", "hello" } }) == PipeWriter::Result::Queued);
+		std::string hello;
+		CHECK(transportServer.ReadMessage(hello, 5000) && hello == R"({"type":"hello"})");
+		CHECK(transportServer.WriteMessage(R"({"type":"init"})") == Pipe::WriteResult::Written);
+		std::string init;
+		CHECK(transport.ReadInitialMessage(init, 5000) && init == R"({"type":"init"})");
+
+		transport.StartReader();
+		CHECK(transportServer.WriteMessage("not json") == Pipe::WriteResult::Written);
+		CHECK(transportServer.WriteMessage(R"({"type":"mouse","kind":"move","x":1})") == Pipe::WriteResult::Written);
+		CHECK(transportServer.WriteMessage(R"({"type":"mouse","kind":"move","x":2})") == Pipe::WriteResult::Written);
+		CHECK(transportServer.WriteMessage(R"({"type":"postWeb","view":"a/b","json":"{}"})") == Pipe::WriteResult::Written);
+		const auto deadline = std::chrono::steady_clock::now() + 2s;
+		while (transport.PendingInbound() < 2 && std::chrono::steady_clock::now() < deadline) {
+			::WaitForSingleObject(wake, 20);
+		}
+		CHECK(malformed.load() == 1);
+		osfui::browser::BoundedQueue<nlohmann::json>::Item item;
+		CHECK(transport.TryPop(item) && item.value["type"] == "mouse" && item.value["x"] == 2);
+		CHECK(transport.TryPop(item) && item.value["type"] == "postWeb");
+		// Non-coalescable overflow triggers onOverflow + disconnect.
+		for (int i = 0; i < 4; ++i) {
+			(void)transportServer.WriteMessage(R"({"type":"postWeb","view":"a/b","json":"{}"})");
+		}
+		const auto overflowDeadline = std::chrono::steady_clock::now() + 2s;
+		while (!transport.Disconnected() && std::chrono::steady_clock::now() < overflowDeadline) {
+			::WaitForSingleObject(wake, 20);
+		}
+		CHECK(overflows.load() == 1 && transport.TakeQueueOverflow() && transport.Disconnected());
+		transport.Stop();
+		transportServer.Close();
+		::CloseHandle(wake);
 	}
 
 	::SetEvent(watchdogDone);
