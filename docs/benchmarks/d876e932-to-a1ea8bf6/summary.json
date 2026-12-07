@@ -1,0 +1,332 @@
+{
+  "environment": {
+    "before": {
+      "host": "F53245AF547FC4429B2DB14732D80158E0B544BF1ADDFA6D57D4B2AB99340EC4",
+      "core": "8FA18A69E0CC08AAE5B6CBE60E2283262A95870DA4BE764F4642B279056F0966",
+      "save": "D715230C33DCAC3100ED70156F143DAA92D0F0B692E481435559C1F999FECC68",
+      "settings": "138D92A1FBAC981037B0D2FB317993ECE761E80C3D05B0A5E83C1E9E1BB1E650",
+      "clientSize": [
+        2560,
+        1440
+      ],
+      "prefs": [
+        "fRenderResolutionScaleFactor=1.0000",
+        "iSize H=2160",
+        "iSize W=3840",
+        "uiFrameGenerationTech=0",
+        "bEnableVsync=0",
+        "bBorderless=1"
+      ]
+    },
+    "after": {
+      "host": "91B92796126F9377769A9443693D683D5CB8B0A61B0FF195F6D6D9A95E837CC3",
+      "core": "F990E84AFEA4B45433CEF4FFA3E1451682625EBEF8C7094D62B5951484F29681",
+      "save": "D715230C33DCAC3100ED70156F143DAA92D0F0B692E481435559C1F999FECC68",
+      "settings": "138D92A1FBAC981037B0D2FB317993ECE761E80C3D05B0A5E83C1E9E1BB1E650",
+      "clientSize": [
+        2560,
+        1440
+      ],
+      "prefs": [
+        "fRenderResolutionScaleFactor=1.0000",
+        "iSize H=2160",
+        "iSize W=3840",
+        "uiFrameGenerationTech=0",
+        "bEnableVsync=0",
+        "bBorderless=1"
+      ]
+    }
+  },
+  "median_of_repetitions": {
+    "before/closed": {
+      "mean_ms": 16.665888333333335,
+      "p50_ms": 16.6546,
+      "p95_ms": 17.25467,
+      "p99_ms": 17.697618000000002
+    },
+    "before/menu": {
+      "mean_ms": 16.6659338149486,
+      "p50_ms": 16.6563,
+      "p95_ms": 17.142149999999997,
+      "p99_ms": 17.912602
+    },
+    "before/hud": {
+      "mean_ms": 16.665939844401223,
+      "p50_ms": 16.66035,
+      "p95_ms": 17.244249999999997,
+      "p99_ms": 18.158786999999997
+    },
+    "after/closed": {
+      "mean_ms": 16.665864,
+      "p50_ms": 16.6557,
+      "p95_ms": 17.31779,
+      "p99_ms": 18.004503
+    },
+    "after/menu": {
+      "mean_ms": 16.66599097222222,
+      "p50_ms": 16.657449999999997,
+      "p95_ms": 17.20722,
+      "p99_ms": 18.031867999999996
+    },
+    "after/hud": {
+      "mean_ms": 16.66597813888889,
+      "p50_ms": 16.6583,
+      "p95_ms": 17.296525,
+      "p99_ms": 18.229376999999996
+    }
+  },
+  "runs": [
+    {
+      "build": "before",
+      "scene": "closed",
+      "rep": 1,
+      "intervals": 3600,
+      "seconds": 59.9974522,
+      "mean_ms": 16.665958944444444,
+      "p50_ms": 16.6636,
+      "p95_ms": 17.25467,
+      "p99_ms": 17.844746999999998,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "before",
+      "scene": "menu",
+      "rep": 1,
+      "intervals": 3599,
+      "seconds": 59.9806958,
+      "mean_ms": 16.6659338149486,
+      "p50_ms": 16.6599,
+      "p95_ms": 17.26285,
+      "p99_ms": 17.866302,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "before",
+      "scene": "hud",
+      "rep": 1,
+      "intervals": 3600,
+      "seconds": 59.997375,
+      "mean_ms": 16.6659375,
+      "p50_ms": 16.66635,
+      "p95_ms": 17.39294,
+      "p99_ms": 18.158786999999997,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "before",
+      "scene": "closed",
+      "rep": 2,
+      "intervals": 3599,
+      "seconds": 59.980312299999994,
+      "mean_ms": 16.665827257571546,
+      "p50_ms": 16.6546,
+      "p95_ms": 17.25651,
+      "p99_ms": 17.697618000000002,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "before",
+      "scene": "menu",
+      "rep": 2,
+      "intervals": 3600,
+      "seconds": 59.9972453,
+      "mean_ms": 16.665901472222224,
+      "p50_ms": 16.6528,
+      "p95_ms": 17.142149999999997,
+      "p99_ms": 17.912602,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "before",
+      "scene": "hud",
+      "rep": 2,
+      "intervals": 3600,
+      "seconds": 59.997657399999994,
+      "mean_ms": 16.666015944444446,
+      "p50_ms": 16.66035,
+      "p95_ms": 17.244249999999997,
+      "p99_ms": 18.172821,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "before",
+      "scene": "closed",
+      "rep": 3,
+      "intervals": 3600,
+      "seconds": 59.997198,
+      "mean_ms": 16.665888333333335,
+      "p50_ms": 16.64985,
+      "p95_ms": 17.22531,
+      "p99_ms": 17.685372,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "before",
+      "scene": "menu",
+      "rep": 3,
+      "intervals": 3599,
+      "seconds": 59.980924,
+      "mean_ms": 16.665997221450404,
+      "p50_ms": 16.6563,
+      "p95_ms": 17.128,
+      "p99_ms": 18.037194,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "before",
+      "scene": "hud",
+      "rep": 3,
+      "intervals": 3599,
+      "seconds": 59.9807175,
+      "mean_ms": 16.665939844401223,
+      "p50_ms": 16.655,
+      "p95_ms": 17.20525,
+      "p99_ms": 17.754057999999997,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "after",
+      "scene": "closed",
+      "rep": 1,
+      "intervals": 3600,
+      "seconds": 59.9974858,
+      "mean_ms": 16.66596827777778,
+      "p50_ms": 16.6557,
+      "p95_ms": 17.299780000000002,
+      "p99_ms": 18.004503,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "after",
+      "scene": "menu",
+      "rep": 1,
+      "intervals": 3599,
+      "seconds": 59.9811089,
+      "mean_ms": 16.666048596832454,
+      "p50_ms": 16.6623,
+      "p95_ms": 17.20722,
+      "p99_ms": 18.12182,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "after",
+      "scene": "hud",
+      "rep": 1,
+      "intervals": 3600,
+      "seconds": 59.9975213,
+      "mean_ms": 16.66597813888889,
+      "p50_ms": 16.6583,
+      "p95_ms": 17.35364,
+      "p99_ms": 18.229376999999996,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "after",
+      "scene": "closed",
+      "rep": 2,
+      "intervals": 3600,
+      "seconds": 59.9968788,
+      "mean_ms": 16.66579966666667,
+      "p50_ms": 16.660249999999998,
+      "p95_ms": 17.367160000000002,
+      "p99_ms": 18.102292999999996,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "after",
+      "scene": "menu",
+      "rep": 2,
+      "intervals": 3600,
+      "seconds": 59.997144500000005,
+      "mean_ms": 16.665873472222223,
+      "p50_ms": 16.64865,
+      "p95_ms": 17.234004999999996,
+      "p99_ms": 17.966603,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "after",
+      "scene": "hud",
+      "rep": 2,
+      "intervals": 3600,
+      "seconds": 59.9974759,
+      "mean_ms": 16.66596552777778,
+      "p50_ms": 16.66075,
+      "p95_ms": 17.296525,
+      "p99_ms": 18.250796999999995,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "after",
+      "scene": "closed",
+      "rep": 3,
+      "intervals": 3600,
+      "seconds": 59.9971104,
+      "mean_ms": 16.665864,
+      "p50_ms": 16.6431,
+      "p95_ms": 17.31779,
+      "p99_ms": 17.911675,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "after",
+      "scene": "menu",
+      "rep": 3,
+      "intervals": 3600,
+      "seconds": 59.997567499999995,
+      "mean_ms": 16.66599097222222,
+      "p50_ms": 16.657449999999997,
+      "p95_ms": 17.12791,
+      "p99_ms": 18.031867999999996,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    },
+    {
+      "build": "after",
+      "scene": "hud",
+      "rep": 3,
+      "intervals": 3600,
+      "seconds": 59.9978264,
+      "mean_ms": 16.666062888888888,
+      "p50_ms": 16.6582,
+      "p95_ms": 17.25466,
+      "p99_ms": 18.120064,
+      "over_33ms": 0,
+      "foreground_start": true,
+      "foreground_end": true
+    }
+  ]
+}

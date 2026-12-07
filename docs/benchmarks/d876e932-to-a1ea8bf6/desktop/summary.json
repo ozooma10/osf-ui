@@ -1,0 +1,1271 @@
+{
+  "metadata": {
+    "started": "2026-12-06T21:45:05.9332218-05:00",
+    "repetitions": 1,
+    "measureSeconds": 3.0,
+    "warmupSeconds": 1.0,
+    "heights": [
+      1080
+    ],
+    "backends": [
+      "webview2",
+      "cef"
+    ],
+    "lifecycle": false,
+    "coldOpen": false,
+    "requireStarfieldClosed": true,
+    "commit": "d876e932261c5564583ff318d0241d1fdc73c883",
+    "sourceDirty": true,
+    "hosts": {
+      "webview2": "build/windows/x64/releasedbg/osfui_webview2_host.exe",
+      "cef": "build/cef-host/runtime/osfui_cef_host.exe"
+    },
+    "cefHostOverride": false,
+    "sourceHashScope": "Current checkout; an overridden CEF runtime may come from another revision. Binary hashes identify the measured payload.",
+    "cpu": [
+      {
+        "Name": "AMD Ryzen 9 5900X 12-Core Processor            ",
+        "NumberOfCores": 12,
+        "NumberOfLogicalProcessors": 24
+      }
+    ],
+    "gpu": [
+      {
+        "Name": "Parsec Virtual Display Adapter",
+        "DriverVersion": "0.45.0.0",
+        "CurrentHorizontalResolution": null,
+        "CurrentVerticalResolution": null,
+        "CurrentRefreshRate": null
+      },
+      {
+        "Name": "NVIDIA GeForce RTX 3080",
+        "DriverVersion": "32.0.16.2147",
+        "CurrentHorizontalResolution": 3840,
+        "CurrentVerticalResolution": 2160,
+        "CurrentRefreshRate": 60
+      }
+    ],
+    "os": {
+      "Caption": "Microsoft Windows 11 Pro",
+      "Version": "10.0.26300",
+      "BuildNumber": "26300"
+    },
+    "hashes": [
+      {
+        "Path": "build/backend-bench/Release/osfui_backend_bench.exe",
+        "Hash": "F53E00724BF8F32D7BDADBF10CAB1807FD909FC2E93D5A8BEB8779CEA645910E"
+      },
+      {
+        "Path": "build/windows/x64/releasedbg/osfui_webview2_host.exe",
+        "Hash": "91B92796126F9377769A9443693D683D5CB8B0A61B0FF195F6D6D9A95E837CC3"
+      },
+      {
+        "Path": "build/cef-host/runtime/osfui_cef_host.exe",
+        "Hash": "9BD54CAAF52984F5C0A0D5C8C7EE9B0EB9BB8C09AA8222617CDA091573A901AD"
+      },
+      {
+        "Path": "build/cef-host/runtime/osfui_cef_host.dll",
+        "Hash": "B88CDF6631D2A258B5E63C765477958716D3E9CED05948717C4C2E75C6EEB26C"
+      },
+      {
+        "Path": "build/cef-host/runtime/libcef.dll",
+        "Hash": "4B95CC6EE462BC53F8DE39BCAD12B1B190CEE43B595CC72671541F0914BFF997"
+      },
+      {
+        "Path": "tools/profiling/backend-bench/view.html",
+        "Hash": "A0DA9E42C9C10B060050C3A45A736913AF674AA2CA68C7304D84143E9C0EC105"
+      },
+      {
+        "Path": "tools/profiling/backend-bench/main.cpp",
+        "Hash": "8B709F85197C9E0D6D5A7F5782F61E255671B841CCAF90D1096801D795E53F78"
+      },
+      {
+        "Path": "tools/cef_host/Host.cpp",
+        "Hash": "B58EB5D28D67EED82E48DCD8BD3F827E632698800884DDEE9C5F4676B90B776A"
+      },
+      {
+        "Path": "tools/cef_host/Graphics.cpp",
+        "Hash": "959707C1ABB2113ABE813D33B7E6EDDC4132512F6464F2310C5CC73FAF6F18E2"
+      },
+      {
+        "Path": "tools/cef_host/FrameSchedule.h",
+        "Hash": "FA0D3C90AA068130E79C2E7783B729B8CE4A187F37F446D42A4D696ABE6408DF"
+      },
+      {
+        "Path": "tools/cef_host/FrameTimer.h",
+        "Hash": "E0B0C377EC3B249E8E69E73EB1927E3F1E5920004792A99A890037416B8E991E"
+      },
+      {
+        "Path": "tools/cef_host/PaintDamage.h",
+        "Hash": "B9B8DB3A627880C33E1C0D36ADA743139CD674CA4BAC9FB84D8A46CB344C130B"
+      },
+      {
+        "Path": "tools/cef_host/FrameSchedule.h",
+        "Hash": "FA0D3C90AA068130E79C2E7783B729B8CE4A187F37F446D42A4D696ABE6408DF"
+      },
+      {
+        "Path": "tools/cef_host/RevealState.h",
+        "Hash": "BF366AAB8BD80E09A3A54F350654292BB2F35820FBD5FEB8B45FAC7183741B87"
+      },
+      {
+        "Path": "tools/cef_host/HostComposition.inl",
+        "Hash": "796CE7287E0085447841FE48F4C5944D3B0FDDF6B1965398531F56FA30525AF1"
+      },
+      {
+        "Path": "tools/profiling/backend-bench/Marker.h",
+        "Hash": "D914AC7063B09AECE39DEA661371AB4A10B1D556716909118513E7B13B24FACC"
+      }
+    ]
+  },
+  "runs": 2,
+  "phases": [
+    {
+      "height": 1080,
+      "backend": "webview2",
+      "phase": "idle",
+      "unique_fps": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 4.141463377196133,
+        "min": 4.141463377196133,
+        "max": 4.141463377196133,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 262.4970703125,
+        "min": 262.4970703125,
+        "max": 262.4970703125,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 262.62109375,
+        "min": 262.62109375,
+        "max": 262.62109375,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.3480000304989517,
+        "min": 0.3480000304989517,
+        "max": 0.3480000304989517,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 0.4474000306800008,
+        "min": 0.4474000306800008,
+        "max": 0.4474000306800008,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 0.00078558461131645,
+        "min": 0.00078558461131645,
+        "max": 0.00078558461131645,
+        "n": 1
+      },
+      "processes": {
+        "median": 7.0,
+        "min": 7.0,
+        "max": 7.0,
+        "n": 1
+      }
+    },
+    {
+      "height": 1080,
+      "backend": "webview2",
+      "phase": "canvas",
+      "unique_fps": {
+        "median": 3.988629083270291,
+        "min": 3.988629083270291,
+        "max": 3.988629083270291,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 3.988629083270291,
+        "min": 3.988629083270291,
+        "max": 3.988629083270291,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 15.580582356524575,
+        "min": 15.580582356524575,
+        "max": 15.580582356524575,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 273.8125,
+        "min": 273.8125,
+        "max": 273.8125,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 277.8046875,
+        "min": 277.8046875,
+        "max": 277.8046875,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.3358999965712428,
+        "min": 0.3358999965712428,
+        "max": 0.3358999965712428,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 0.7335999980568886,
+        "min": 0.7335999980568886,
+        "max": 0.7335999980568886,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 265.9636000171304,
+        "min": 265.9636000171304,
+        "max": 265.9636000171304,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 265.9636000171304,
+        "min": 265.9636000171304,
+        "max": 265.9636000171304,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 5.641199997626245,
+        "min": 5.641199997626245,
+        "max": 5.641199997626245,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 6.127993879229145,
+        "min": 6.127993879229145,
+        "max": 6.127993879229145,
+        "n": 1
+      },
+      "processes": {
+        "median": 7.0,
+        "min": 7.0,
+        "max": 7.0,
+        "n": 1
+      }
+    },
+    {
+      "height": 1080,
+      "backend": "webview2",
+      "phase": "dom",
+      "unique_fps": {
+        "median": 3.6496535632414595,
+        "min": 3.6496535632414595,
+        "max": 3.6496535632414595,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 3.6496535632414595,
+        "min": 3.6496535632414595,
+        "max": 3.6496535632414595,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 27.47608506417576,
+        "min": 27.47608506417576,
+        "max": 27.47608506417576,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 294.8697916666667,
+        "min": 294.8697916666667,
+        "max": 294.8697916666667,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 295.42578125,
+        "min": 295.42578125,
+        "max": 295.42578125,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.3436999977566302,
+        "min": 0.3436999977566302,
+        "max": 0.3436999977566302,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 0.6133000133559108,
+        "min": 0.6133000133559108,
+        "max": 0.6133000133559108,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 267.5108999828808,
+        "min": 267.5108999828808,
+        "max": 267.5108999828808,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 267.5108999828808,
+        "min": 267.5108999828808,
+        "max": 267.5108999828808,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 6.6086999722756445,
+        "min": 6.6086999722756445,
+        "max": 6.6086999722756445,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 8.85659255819513,
+        "min": 8.85659255819513,
+        "max": 8.85659255819513,
+        "n": 1
+      },
+      "processes": {
+        "median": 7.0,
+        "min": 7.0,
+        "max": 7.0,
+        "n": 1
+      }
+    },
+    {
+      "height": 1080,
+      "backend": "webview2",
+      "phase": "three_views",
+      "unique_fps": {
+        "median": 3.6369394149878653,
+        "min": 3.6369394149878653,
+        "max": 3.6369394149878653,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 3.6369394149878653,
+        "min": 3.6369394149878653,
+        "max": 3.6369394149878653,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 46.49496411206078,
+        "min": 46.49496411206078,
+        "max": 46.49496411206078,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 469.32421875,
+        "min": 469.32421875,
+        "max": 469.32421875,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 473.41015625,
+        "min": 473.41015625,
+        "max": 473.41015625,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.34410000080242753,
+        "min": 0.34410000080242753,
+        "max": 0.34410000080242753,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 0.5982000147923827,
+        "min": 0.5982000147923827,
+        "max": 0.5982000147923827,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 265.2654999983497,
+        "min": 265.2654999983497,
+        "max": 265.2654999983497,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 265.2654999983497,
+        "min": 265.2654999983497,
+        "max": 265.2654999983497,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 7.281399972271174,
+        "min": 7.281399972271174,
+        "max": 7.281399972271174,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 18.58084548756717,
+        "min": 18.58084548756717,
+        "max": 18.58084548756717,
+        "n": 1
+      },
+      "processes": {
+        "median": 9.0,
+        "min": 9.0,
+        "max": 9.0,
+        "n": 1
+      }
+    },
+    {
+      "height": 1080,
+      "backend": "webview2",
+      "phase": "mixed10",
+      "unique_fps": {
+        "median": 3.98662248958181,
+        "min": 3.98662248958181,
+        "max": 3.98662248958181,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 3.98662248958181,
+        "min": 3.98662248958181,
+        "max": 3.98662248958181,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 24.916390559886313,
+        "min": 24.916390559886313,
+        "max": 24.916390559886313,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 465.2486979166667,
+        "min": 465.2486979166667,
+        "max": 465.2486979166667,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 474.83984375,
+        "min": 474.83984375,
+        "max": 474.83984375,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.3386000171303749,
+        "min": 0.3386000171303749,
+        "max": 0.3386000171303749,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 0.806500029284507,
+        "min": 0.806500029284507,
+        "max": 0.806500029284507,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 265.29090001713485,
+        "min": 265.29090001713485,
+        "max": 265.29090001713485,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 265.29090001713485,
+        "min": 265.29090001713485,
+        "max": 265.29090001713485,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 5.18269999884069,
+        "min": 5.18269999884069,
+        "max": 5.18269999884069,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 9.875035679317707,
+        "min": 9.875035679317707,
+        "max": 9.875035679317707,
+        "n": 1
+      },
+      "processes": {
+        "median": 9.0,
+        "min": 9.0,
+        "max": 9.0,
+        "n": 1
+      },
+      "layers": [
+        {
+          "name": "menu",
+          "unique_fps": {
+            "median": 3.98662248958181,
+            "min": 3.98662248958181,
+            "max": 3.98662248958181,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 265.29090001713485,
+            "min": 265.29090001713485,
+            "max": 265.29090001713485,
+            "n": 1
+          }
+        },
+        {
+          "name": "hud",
+          "unique_fps": {
+            "median": 3.98662248958181,
+            "min": 3.98662248958181,
+            "max": 3.98662248958181,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 265.29090001713485,
+            "min": 265.29090001713485,
+            "max": 265.29090001713485,
+            "n": 1
+          }
+        },
+        {
+          "name": "static_overlay",
+          "unique_fps": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "n": 1
+          }
+        }
+      ]
+    },
+    {
+      "height": 1080,
+      "backend": "webview2",
+      "phase": "mixed30",
+      "unique_fps": {
+        "median": 3.6640993543874534,
+        "min": 3.6640993543874534,
+        "max": 3.6640993543874534,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 3.6640993543874534,
+        "min": 3.6640993543874534,
+        "max": 3.6640993543874534,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 35.91233742226339,
+        "min": 35.91233742226339,
+        "max": 35.91233742226339,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 445.41796875,
+        "min": 445.41796875,
+        "max": 445.41796875,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 445.484375,
+        "min": 445.484375,
+        "max": 445.484375,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.33920002169907093,
+        "min": 0.33920002169907093,
+        "max": 0.33920002169907093,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 0.7771000382490456,
+        "min": 0.7771000382490456,
+        "max": 0.7771000382490456,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 264.6470000036061,
+        "min": 264.6470000036061,
+        "max": 264.6470000036061,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 264.6470000036061,
+        "min": 264.6470000036061,
+        "max": 264.6470000036061,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 7.614300004206598,
+        "min": 7.614300004206598,
+        "max": 7.614300004206598,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 12.286987739011495,
+        "min": 12.286987739011495,
+        "max": 12.286987739011495,
+        "n": 1
+      },
+      "processes": {
+        "median": 9.0,
+        "min": 9.0,
+        "max": 9.0,
+        "n": 1
+      },
+      "layers": [
+        {
+          "name": "menu",
+          "unique_fps": {
+            "median": 3.6640993543874534,
+            "min": 3.6640993543874534,
+            "max": 3.6640993543874534,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 264.6470000036061,
+            "min": 264.6470000036061,
+            "max": 264.6470000036061,
+            "n": 1
+          }
+        },
+        {
+          "name": "hud",
+          "unique_fps": {
+            "median": 3.6640993543874534,
+            "min": 3.6640993543874534,
+            "max": 3.6640993543874534,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 264.6470000036061,
+            "min": 264.6470000036061,
+            "max": 264.6470000036061,
+            "n": 1
+          }
+        },
+        {
+          "name": "static_overlay",
+          "unique_fps": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "n": 1
+          }
+        }
+      ]
+    },
+    {
+      "height": 1080,
+      "backend": "cef",
+      "phase": "idle",
+      "unique_fps": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 17.12410143925466,
+        "min": 17.12410143925466,
+        "max": 17.12410143925466,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 308.49609375,
+        "min": 308.49609375,
+        "max": 308.49609375,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 308.859375,
+        "min": 308.859375,
+        "max": 308.859375,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.3895999980159104,
+        "min": 0.3895999980159104,
+        "max": 0.3895999980159104,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 0.5339999916031957,
+        "min": 0.5339999916031957,
+        "max": 0.5339999916031957,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 1
+      },
+      "processes": {
+        "median": 6.0,
+        "min": 6.0,
+        "max": 6.0,
+        "n": 1
+      }
+    },
+    {
+      "height": 1080,
+      "backend": "cef",
+      "phase": "canvas",
+      "unique_fps": {
+        "median": 60.16520167760023,
+        "min": 60.16520167760023,
+        "max": 60.16520167760023,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 60.16520167760023,
+        "min": 60.16520167760023,
+        "max": 60.16520167760023,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 30.643533313004262,
+        "min": 30.643533313004262,
+        "max": 30.643533313004262,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 323.8515625,
+        "min": 323.8515625,
+        "max": 323.8515625,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 326.734375,
+        "min": 326.734375,
+        "max": 326.734375,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.34140003845095634,
+        "min": 0.34140003845095634,
+        "max": 0.34140003845095634,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 0.7459000335074961,
+        "min": 0.7459000335074961,
+        "max": 0.7459000335074961,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 17.009400005917996,
+        "min": 17.009400005917996,
+        "max": 17.009400005917996,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 17.009400005917996,
+        "min": 17.009400005917996,
+        "max": 17.009400005917996,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 3.41659999685362,
+        "min": 3.41659999685362,
+        "max": 3.41659999685362,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 2.3197428924376444,
+        "min": 2.3197428924376444,
+        "max": 2.3197428924376444,
+        "n": 1
+      },
+      "processes": {
+        "median": 6.0,
+        "min": 6.0,
+        "max": 6.0,
+        "n": 1
+      }
+    },
+    {
+      "height": 1080,
+      "backend": "cef",
+      "phase": "dom",
+      "unique_fps": {
+        "median": 60.28385034052461,
+        "min": 60.28385034052461,
+        "max": 60.28385034052461,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 60.28385034052461,
+        "min": 60.28385034052461,
+        "max": 60.28385034052461,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 38.510056329409714,
+        "min": 38.510056329409714,
+        "max": 38.510056329409714,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 343.1770833333333,
+        "min": 343.1770833333333,
+        "max": 343.1770833333333,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 343.32421875,
+        "min": 343.32421875,
+        "max": 343.32421875,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.3208999987691641,
+        "min": 0.3208999987691641,
+        "max": 0.3208999987691641,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 1.3051999849267304,
+        "min": 1.3051999849267304,
+        "max": 1.3051999849267304,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 18.665699986740947,
+        "min": 18.665699986740947,
+        "max": 18.665699986740947,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 18.665699986740947,
+        "min": 18.665699986740947,
+        "max": 18.665699986740947,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 2.410299959592521,
+        "min": 2.410299959592521,
+        "max": 2.410299959592521,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 2.198269107438162,
+        "min": 2.198269107438162,
+        "max": 2.198269107438162,
+        "n": 1
+      },
+      "processes": {
+        "median": 6.0,
+        "min": 6.0,
+        "max": 6.0,
+        "n": 1
+      }
+    },
+    {
+      "height": 1080,
+      "backend": "cef",
+      "phase": "three_views",
+      "unique_fps": {
+        "median": 59.16661954965702,
+        "min": 59.16661954965702,
+        "max": 59.16661954965702,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 59.83141302774306,
+        "min": 59.83141302774306,
+        "max": 59.83141302774306,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 77.9054857132071,
+        "min": 77.9054857132071,
+        "max": 77.9054857132071,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 546.1484375,
+        "min": 546.1484375,
+        "max": 546.1484375,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 552.38671875,
+        "min": 552.38671875,
+        "max": 552.38671875,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.3347000456415117,
+        "min": 0.3347000456415117,
+        "max": 0.3347000456415117,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 1.0513000306673348,
+        "min": 1.0513000306673348,
+        "max": 1.0513000306673348,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 17.10510003613308,
+        "min": 17.10510003613308,
+        "max": 17.10510003613308,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 17.363900027703494,
+        "min": 17.363900027703494,
+        "max": 17.363900027703494,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 2.54690001020208,
+        "min": 2.54690001020208,
+        "max": 2.54690001020208,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 6.717794219303975,
+        "min": 6.717794219303975,
+        "max": 6.717794219303975,
+        "n": 1
+      },
+      "processes": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0,
+        "n": 1
+      }
+    },
+    {
+      "height": 1080,
+      "backend": "cef",
+      "phase": "mixed10",
+      "unique_fps": {
+        "median": 60.315891988505165,
+        "min": 60.315891988505165,
+        "max": 60.315891988505165,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 60.315891988505165,
+        "min": 60.315891988505165,
+        "max": 60.315891988505165,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 42.69598707749848,
+        "min": 42.69598707749848,
+        "max": 42.69598707749848,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 553.2565104166666,
+        "min": 553.2565104166666,
+        "max": 553.2565104166666,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 553.46875,
+        "min": 553.46875,
+        "max": 553.46875,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.29550003819167614,
+        "min": 0.29550003819167614,
+        "max": 0.29550003819167614,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 1.2764999992214143,
+        "min": 1.2764999992214143,
+        "max": 1.2764999992214143,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 20.78849996905774,
+        "min": 20.78849996905774,
+        "max": 20.78849996905774,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 20.78849996905774,
+        "min": 20.78849996905774,
+        "max": 20.78849996905774,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 5.3341000457294285,
+        "min": 5.3341000457294285,
+        "max": 5.3341000457294285,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 2.4077701121484005,
+        "min": 2.4077701121484005,
+        "max": 2.4077701121484005,
+        "n": 1
+      },
+      "processes": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0,
+        "n": 1
+      },
+      "layers": [
+        {
+          "name": "menu",
+          "unique_fps": {
+            "median": 60.315891988505165,
+            "min": 60.315891988505165,
+            "max": 60.315891988505165,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 20.78849996905774,
+            "min": 20.78849996905774,
+            "max": 20.78849996905774,
+            "n": 1
+          }
+        },
+        {
+          "name": "hud",
+          "unique_fps": {
+            "median": 9.997109169365498,
+            "min": 9.997109169365498,
+            "max": 9.997109169365498,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 100.25509999832138,
+            "min": 100.25509999832138,
+            "max": 100.25509999832138,
+            "n": 1
+          }
+        },
+        {
+          "name": "static_overlay",
+          "unique_fps": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "n": 1
+          }
+        }
+      ]
+    },
+    {
+      "height": 1080,
+      "backend": "cef",
+      "phase": "mixed30",
+      "unique_fps": {
+        "median": 60.11904900321809,
+        "min": 60.11904900321809,
+        "max": 60.11904900321809,
+        "n": 1
+      },
+      "delivered_fps": {
+        "median": 60.11904900321809,
+        "min": 60.11904900321809,
+        "max": 60.11904900321809,
+        "n": 1
+      },
+      "cpu_core_percent": {
+        "median": 46.18953177906086,
+        "min": 46.18953177906086,
+        "max": 46.18953177906086,
+        "n": 1
+      },
+      "private_commit_mean_mib": {
+        "median": 551.1940104166666,
+        "min": 551.1940104166666,
+        "max": 551.1940104166666,
+        "n": 1
+      },
+      "private_commit_peak_mib": {
+        "median": 551.328125,
+        "min": 551.328125,
+        "max": 551.328125,
+        "n": 1
+      },
+      "bridge_rtt_p50_ms": {
+        "median": 0.3548000240698457,
+        "min": 0.3548000240698457,
+        "max": 0.3548000240698457,
+        "n": 1
+      },
+      "bridge_rtt_p95_ms": {
+        "median": 2.004500012844801,
+        "min": 2.004500012844801,
+        "max": 2.004500012844801,
+        "n": 1
+      },
+      "frame_interval_p95_ms": {
+        "median": 17.919100006110966,
+        "min": 17.919100006110966,
+        "max": 17.919100006110966,
+        "n": 1
+      },
+      "unique_interval_p95_ms": {
+        "median": 17.919100006110966,
+        "min": 17.919100006110966,
+        "max": 17.919100006110966,
+        "n": 1
+      },
+      "consumer_copy_p95_ms": {
+        "median": 5.5469999788329005,
+        "min": 5.5469999788329005,
+        "max": 5.5469999788329005,
+        "n": 1
+      },
+      "gpu_engine_sum_mean_percent": {
+        "median": 3.4941573913156154,
+        "min": 3.4941573913156154,
+        "max": 3.4941573913156154,
+        "n": 1
+      },
+      "processes": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0,
+        "n": 1
+      },
+      "layers": [
+        {
+          "name": "menu",
+          "unique_fps": {
+            "median": 60.11904900321809,
+            "min": 60.11904900321809,
+            "max": 60.11904900321809,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 17.919100006110966,
+            "min": 17.919100006110966,
+            "max": 17.919100006110966,
+            "n": 1
+          }
+        },
+        {
+          "name": "hud",
+          "unique_fps": {
+            "median": 30.22559922261241,
+            "min": 30.22559922261241,
+            "max": 30.22559922261241,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 45.62729998724535,
+            "min": 45.62729998724535,
+            "max": 45.62729998724535,
+            "n": 1
+          }
+        },
+        {
+          "name": "static_overlay",
+          "unique_fps": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "n": 1
+          },
+          "gap_p95_ms": {
+            "median": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "n": 1
+          }
+        }
+      ]
+    }
+  ],
+  "startup": [
+    {
+      "height": 1080,
+      "backend": "webview2",
+      "runtime": "158.0.4370.61",
+      "first_content_ms": {
+        "median": 827.1652000257745,
+        "min": 827.1652000257745,
+        "max": 827.1652000257745,
+        "n": 1
+      },
+      "shutdown_ms": {
+        "median": 35.7495000353083,
+        "min": 35.7495000353083,
+        "max": 35.7495000353083,
+        "n": 1
+      }
+    },
+    {
+      "height": 1080,
+      "backend": "cef",
+      "runtime": "CEF 150.0.22+gc1a097e+chromium-150.0.7871.256",
+      "first_content_ms": {
+        "median": 641.1061999970116,
+        "min": 641.1061999970116,
+        "max": 641.1061999970116,
+        "n": 1
+      },
+      "shutdown_ms": {
+        "median": 126.44190003629774,
+        "min": 126.44190003629774,
+        "max": 126.44190003629774,
+        "n": 1
+      }
+    }
+  ]
+}

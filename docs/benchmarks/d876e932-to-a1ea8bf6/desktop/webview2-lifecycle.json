@@ -1,0 +1,43 @@
+{
+  "adapter": "NVIDIA GeForce RTX 3080",
+  "adapter_index": 0,
+  "adapter_luid": {
+    "high": 0,
+    "low": 58276
+  },
+  "consumer": "D3D11 GPU copy plus 32x32 binary marker (3 and HUD erase/bar/background probes for mixed views) in one readback; acknowledgements after GPU completion",
+  "exit_code": 0,
+  "height": 1080,
+  "hello_ms": 27.29279996128753,
+  "lifecycle": [
+    "full ring stops publication",
+    "messages remain responsive under backpressure",
+    "ack publishes latest static pixels without another paint stream",
+    "hidden view produces no output",
+    "reshow produces current epoch",
+    "message burst drains beyond one 128-message batch",
+    "ring filled before resize",
+    "resize replaces blocked ring",
+    "destroy and reopen publishes fresh stable document pixels",
+    "three views preserve transparency and every overlapping layer",
+    "z-order changes recomposite static layers",
+    "hiding a layer exposes the correct pixels below it",
+    "reshowing a static layer restores fresh complete composition",
+    "static upper layers do not stall lower-layer animation",
+    "destroying the top layer preserves lower views"
+  ],
+  "phases": [],
+  "pid": 19260,
+  "runtime": "158.0.4370.61",
+  "shutdown_clean": true,
+  "shutdown_ms": 37.29060001205653,
+  "startup_ms": {
+    "first_content": 929.1421999805607,
+    "first_frame": 929.1421999805607,
+    "hello": 27.29279996128753,
+    "load": 716.1421999917366
+  },
+  "status": "passed",
+  "transition_invalid_frames": 1,
+  "width": 1920
+}
