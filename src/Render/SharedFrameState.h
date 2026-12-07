@@ -172,6 +172,10 @@ namespace OSFUI
 		}
 
 		bool HasReads() const { return !m_reads.empty(); }
+		bool HasReleases() const
+		{
+			return m_generation && std::ranges::any_of(m_generation->released, [](std::uint64_t a_serial) { return a_serial != 0; });
+		}
 		Releases TakeReleases() { return m_generation ? std::exchange(m_generation->released, {}) : Releases{}; }
 
 	private:

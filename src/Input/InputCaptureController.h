@@ -19,6 +19,7 @@ namespace OSFUI
 
 		bool ReconcileSuppression(bool a_wantsCapture, OSFSettingsClient& a_settings);
 		void ReconcileFocusMenu(bool a_wantsCapture, bool a_engineOpen, double a_now);
+		bool FocusMenuRequested() const { return m_focusMenuOpen; }
 		void PublishCapture(bool a_wantsCapture);
 		bool CaptureRequested() const;
 		void ReconcileBrowserFocus(BrowserHostClient* a_renderer, bool a_visible, bool a_hasActiveMenu, bool a_focusMenuInEngine);

@@ -155,5 +155,8 @@ namespace OSFUI::API
 		void*                                         m_legacyReadyUser{ nullptr };
 		std::atomic_bool                              m_legacyReadyFired{ false };
 		std::atomic_bool                              m_bridgeAvailable{ false };
+		std::atomic_bool                              m_hasPendingState{ false };
+		std::atomic_bool                              m_hasPendingViewRegs{ false };
+		std::atomic_bool                              m_hasRuntimeWork{ false };
 	};
 }

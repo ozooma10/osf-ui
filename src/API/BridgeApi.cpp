@@ -59,6 +59,7 @@ namespace OSFUI::API
 		if (!CanRegisterEndpointLocked(name, "RegisterSend")) return false;
 		m_sends[name] = { a_handler, a_user };
 		m_dirty = true;
+		if (m_bridge) m_hasRuntimeWork.store(true, std::memory_order_release);
 		return true;
 	}
 
@@ -70,6 +71,7 @@ namespace OSFUI::API
 		if (!CanRegisterEndpointLocked(name, "RegisterRequest")) return false;
 		m_requests[name] = { a_handler, a_user };
 		m_dirty = true;
+		if (m_bridge) m_hasRuntimeWork.store(true, std::memory_order_release);
 		return true;
 	}
 
@@ -159,6 +161,7 @@ namespace OSFUI::API
 		if (pending.size() == kMaxPendingSendsPerView) pending.pop_front();
 		if (pending.empty() && (m_instantiatedViews.contains(a_viewId) || (m_viewCatalogReady && !m_knownViews.contains(a_viewId)))) {
 			m_checkSendViews.emplace(a_viewId);
+			if (m_bridgeAvailable.load(std::memory_order_relaxed)) m_hasRuntimeWork.store(true, std::memory_order_release);
 		}
 		pending.push_back({ m_nextSendSequence++, {}, a_type, std::move(canonicalPayload) });
 		return true;
@@ -174,6 +177,7 @@ namespace OSFUI::API
 		std::lock_guard lock(m_mutex);
 		if (m_pendingStateOps.size() >= 256) return false;
 		m_pendingStateOps.push_back({ a_modId, a_key, std::move(*parsed) });
+		m_hasPendingState.store(true, std::memory_order_release);
 		return true;
 	}
 
@@ -214,6 +218,9 @@ namespace OSFUI::API
 		m_instantiatedViews.clear();
 		m_viewCatalogReady = true;
 		for (const auto& [view, _] : m_pendingSends) m_checkSendViews.insert(view);
+		if (!m_checkSendViews.empty() && m_bridgeAvailable.load(std::memory_order_relaxed)) {
+			m_hasRuntimeWork.store(true, std::memory_order_release);
+		}
 	}
 
 	void BridgeApi::SetViewInstantiated(std::string_view a_viewId, bool a_instantiated)
@@ -223,7 +230,10 @@ namespace OSFUI::API
 		const std::string id = known != m_knownViews.end() ? *known : std::string(a_viewId);
 		if (a_instantiated) {
 			m_instantiatedViews.emplace(id);
-			if (m_pendingSends.contains(id)) m_checkSendViews.insert(id);
+			if (m_pendingSends.contains(id)) {
+				m_checkSendViews.insert(id);
+				if (m_bridgeAvailable.load(std::memory_order_relaxed)) m_hasRuntimeWork.store(true, std::memory_order_release);
+			}
 			m_legacyReadyFired = false;
 		}
 		else {
@@ -236,6 +246,7 @@ namespace OSFUI::API
 		if (!a_viewId || !Ids::IsValidQualifiedViewId(a_viewId) || !Ids::IsValidModId(Ids::ModOf(a_viewId))) return false;
 		std::lock_guard lock(m_mutex);
 		m_pendingViewRegs.emplace_back(a_viewId);
+		m_hasPendingViewRegs.store(true, std::memory_order_release);
 		return true;
 	}
 
@@ -243,17 +254,27 @@ namespace OSFUI::API
 	{
 		PendingBatch batch;
 		batch.presentation = m_viewRequests.Take();
+		if (!m_hasPendingState.load(std::memory_order_acquire) &&
+			!m_hasPendingViewRegs.load(std::memory_order_acquire)) {
+			return batch;
+		}
 		std::lock_guard lock(m_mutex);
 		batch.state.swap(m_pendingStateOps);
 		batch.viewRegistrations.swap(m_pendingViewRegs);
+		m_hasPendingState.store(false, std::memory_order_release);
+		m_hasPendingViewRegs.store(false, std::memory_order_release);
 		return batch;
 	}
 
 	std::vector<BridgeApi::ViewStateOp> BridgeApi::TakePendingState()
 	{
 		std::vector<ViewStateOp> state;
+		if (!m_hasPendingState.load(std::memory_order_acquire)) {
+			return state;
+		}
 		std::lock_guard lock(m_mutex);
 		state.swap(m_pendingStateOps);
+		m_hasPendingState.store(false, std::memory_order_release);
 		return state;
 	}
 
@@ -292,6 +313,7 @@ namespace OSFUI::API
 			return;
 		}
 		m_queuedReplies.push_back(std::move(a_reply));
+		if (m_bridgeAvailable.load(std::memory_order_relaxed)) m_hasRuntimeWork.store(true, std::memory_order_release);
 	}
 
 	void BridgeApi::DispatchRequest(const std::string& a_name,
@@ -331,6 +353,7 @@ namespace OSFUI::API
 		std::lock_guard lock(m_mutex);
 		assert(!m_bridge);
 		m_bridge = &a_bridge;
+		if (m_dirty) m_hasRuntimeWork.store(true, std::memory_order_release);
 	}
 
 	void BridgeApi::SetBridgeAvailability(bool a_available)
@@ -341,6 +364,8 @@ namespace OSFUI::API
 			m_legacyReadyFired = false;
 			if (!a_available) {
 				m_queuedReplies.clear();  // discard replies queued before the host failed
+			} else if (!m_checkSendViews.empty() || !m_queuedReplies.empty()) {
+				m_hasRuntimeWork.store(true, std::memory_order_release);
 			}
 		}
 		// A replacement page may call native endpoints before its load notification.
@@ -358,75 +383,81 @@ namespace OSFUI::API
 		else return;
 		m_removedEndpoints.emplace_back(a_name);
 		m_dirty = true;
+		if (m_bridge) m_hasRuntimeWork.store(true, std::memory_order_release);
 	}
 
 	void BridgeApi::PumpRuntimeCallbacks()
 	{
-		MessageBridge* bridge = nullptr;
-		std::vector<std::pair<std::string, Registration>> sendsToRegister;
-		std::vector<std::pair<std::string, RequestRegistration>> requestsToRegister;
-		std::vector<PendingSend> sends;
-		std::size_t deliveredDestinations{};
-		std::vector<QueuedReply> replies;
-		std::vector<std::string> removed;
-		{
-			std::lock_guard lock(m_mutex);
-			bridge = m_bridge;
-			if (bridge && m_dirty) {
-				removed.swap(m_removedEndpoints);
-				for (const auto& item : m_sends) {
-					sendsToRegister.push_back(item);
-				}
-				for (const auto& item : m_requests) {
-					requestsToRegister.push_back(item);
-				}
-				m_dirty = false;
-			}
-			if (m_bridgeAvailable.load(std::memory_order_acquire)) {
-				for (const auto& view : m_checkSendViews) {
-					auto pending = m_pendingSends.find(view);
-					if (pending == m_pendingSends.end()) continue;
-					const auto canonical = m_instantiatedViews.find(view);
-					if (canonical != m_instantiatedViews.end()) {
-						++deliveredDestinations;
-						for (auto& send : pending->second) {
-							send.view = *canonical;
-							sends.push_back(std::move(send));
-						}
-					} else if (!m_viewCatalogReady || m_knownViews.contains(view)) {
-						continue; // waking this destination again requires an instantiation or catalog change
+		if (m_hasRuntimeWork.load(std::memory_order_acquire)) {
+			MessageBridge* bridge = nullptr;
+			std::vector<std::pair<std::string, Registration>> sendsToRegister;
+			std::vector<std::pair<std::string, RequestRegistration>> requestsToRegister;
+			std::vector<PendingSend> sends;
+			std::size_t deliveredDestinations{};
+			std::vector<QueuedReply> replies;
+			std::vector<std::string> removed;
+			{
+				std::lock_guard lock(m_mutex);
+				bridge = m_bridge;
+				if (bridge && m_dirty) {
+					removed.swap(m_removedEndpoints);
+					for (const auto& item : m_sends) {
+						sendsToRegister.push_back(item);
 					}
-					m_pendingSends.erase(pending);
+					for (const auto& item : m_requests) {
+						requestsToRegister.push_back(item);
+					}
+					m_dirty = false;
 				}
-				m_checkSendViews.clear();
-				replies.swap(m_queuedReplies);
+				const bool available = m_bridgeAvailable.load(std::memory_order_acquire);
+				if (available) {
+					for (const auto& view : m_checkSendViews) {
+						auto pending = m_pendingSends.find(view);
+						if (pending == m_pendingSends.end()) continue;
+						const auto canonical = m_instantiatedViews.find(view);
+						if (canonical != m_instantiatedViews.end()) {
+							++deliveredDestinations;
+							for (auto& send : pending->second) {
+								send.view = *canonical;
+								sends.push_back(std::move(send));
+							}
+						} else if (!m_viewCatalogReady || m_knownViews.contains(view)) {
+							continue; // waking this destination again requires an instantiation or catalog change
+						}
+						m_pendingSends.erase(pending);
+					}
+					m_checkSendViews.clear();
+					replies.swap(m_queuedReplies);
+				}
+				m_hasRuntimeWork.store((bridge && m_dirty) || (available && (!m_checkSendViews.empty() || !m_queuedReplies.empty())),
+					std::memory_order_release);
 			}
-		}
-		if (bridge) {
-			for (const auto& name : removed) bridge->RemoveEndpoint(name);
-			for (const auto& [name, registration] : sendsToRegister) {
-				bridge->RegisterSend(name, [name, registration](const nlohmann::json& payload,
-					MessageBridge& source) {
-					const auto json = Json::Dump(payload);
-					const std::string view(source.CurrentSource());
-					registration.fn(name.c_str(), json.c_str(), view.c_str(), registration.user);
-				});
-			}
-			for (const auto& [name, registration] : requestsToRegister) {
-				bridge->RegisterRequest(name, [this, name, registration](
-					const nlohmann::json& payload, MessageBridge& source) {
-					DispatchRequest(name, registration, payload, source);
-				});
-			}
-			// Reconstruct producer FIFO order across destinations that became deliverable together.
-			if (deliveredDestinations > 1) std::ranges::sort(sends, {}, &PendingSend::sequence);
-			for (const auto& send : sends)
-				bridge->EmitJson(send.view, send.type, send.payloadJson);
-			for (const auto& reply : replies) {
-				if (reply.rejected) {
-					bridge->RejectTo(reply.token, reply.code, reply.message);
-				} else {
-					bridge->RespondJsonTo(reply.token, reply.payloadJson);
+			if (bridge) {
+				for (const auto& name : removed) bridge->RemoveEndpoint(name);
+				for (const auto& [name, registration] : sendsToRegister) {
+					bridge->RegisterSend(name, [name, registration](const nlohmann::json& payload,
+						MessageBridge& source) {
+						const auto json = Json::Dump(payload);
+						const std::string view(source.CurrentSource());
+						registration.fn(name.c_str(), json.c_str(), view.c_str(), registration.user);
+					});
+				}
+				for (const auto& [name, registration] : requestsToRegister) {
+					bridge->RegisterRequest(name, [this, name, registration](
+						const nlohmann::json& payload, MessageBridge& source) {
+						DispatchRequest(name, registration, payload, source);
+					});
+				}
+				// Reconstruct producer FIFO order across destinations that became deliverable together.
+				if (deliveredDestinations > 1) std::ranges::sort(sends, {}, &PendingSend::sequence);
+				for (const auto& send : sends)
+					bridge->EmitJson(send.view, send.type, send.payloadJson);
+				for (const auto& reply : replies) {
+					if (reply.rejected) {
+						bridge->RejectTo(reply.token, reply.code, reply.message);
+					} else {
+						bridge->RespondJsonTo(reply.token, reply.payloadJson);
+					}
 				}
 			}
 		}

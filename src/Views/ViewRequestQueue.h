@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <vector>
 #include <string>
 #include <mutex>
@@ -54,5 +55,6 @@ namespace OSFUI
     private:
         std::mutex m_mutex;
         std::vector<Operation> m_presentation;
+        std::atomic_bool m_hasPending{ false };
     };
 }

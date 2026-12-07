@@ -265,6 +265,8 @@ namespace OSFUI
 		bool                 pointerInputEnabled{ true };
 		bool                 focusRequested{ false };
 		bool                 windowActive{ true };  // activation messages, reconciled against the foreground window each tick
+		std::atomic_bool     windowActiveAtomic{ true };
+		std::atomic_bool     hasViews{ false };
 
 		// Failed persists until RestartAfterFailure.
 		enum class Lifecycle : std::uint8_t
@@ -1131,6 +1133,7 @@ namespace OSFUI
 		if (!view) {
 			view = &m_impl->views.emplace_back();
 			view->id = a_manifest.id;
+			m_impl->hasViews.store(true, std::memory_order_release);
 		}
 		m_impl->notifications.DiscardView(a_manifest.id);
 		view->entry = a_manifest.entry;
@@ -1209,7 +1212,7 @@ namespace OSFUI
 	{
 		m_impl->FinishRestartIfReady();
 		if (m_impl->lifecycle.load(std::memory_order_acquire) ==
-			Impl::Lifecycle::Stopped) {
+			Impl::Lifecycle::Stopped && m_impl->hasViews.load(std::memory_order_acquire)) {
 			bool wantsView = false;
 			{
 				std::scoped_lock lock(m_impl->stateMutex);
@@ -1225,10 +1228,12 @@ namespace OSFUI
 			}
 		}
 		// Tick thread, even while hidden. Release unused frames now; wait for GPU reads on recorded frames.
-		const auto released = m_impl->frames->TakeReleases();
-		for (std::uint32_t slot = 0; slot < released.size(); ++slot) {
-			if (released[slot] && m_impl->IsRunning())
-				m_impl->EnqueueWire(msg::Encode(msg::FrameAck{ .slot = slot, .serial = released[slot] }), {}, false);
+		if (m_impl->IsRunning()) {
+			const auto released = m_impl->frames->TakeReleases();
+			for (std::uint32_t slot = 0; slot < released.size(); ++slot) {
+				if (released[slot])
+					m_impl->EnqueueWire(msg::Encode(msg::FrameAck{ .slot = slot, .serial = released[slot] }), {}, false);
+			}
 		}
 
 	}
@@ -1241,7 +1246,7 @@ namespace OSFUI
 	void BrowserHostClient::SendMessageToWeb(
 		std::string_view a_viewId, std::string_view a_json)
 	{
-		auto wire = Json::Dump(ToJson(msg::PostWeb{ .view = std::string(a_viewId), .json = std::string(a_json) }));
+		auto wire = msg::EncodePostWeb(a_viewId, a_json);
 		std::scoped_lock lock(m_impl->stateMutex);
 		if (!m_impl->FindView(a_viewId)) return;
 		m_impl->EnqueueWire(std::move(wire), {}, true);
@@ -1303,9 +1308,11 @@ namespace OSFUI
 	}
 	void BrowserHostClient::SetWindowActive(bool a_active)
 	{
+		if (m_impl->windowActiveAtomic.load(std::memory_order_acquire) == a_active) return;
 		std::scoped_lock lock(m_impl->stateMutex);
 		if (m_impl->windowActive == a_active) return;
 		m_impl->windowActive = a_active;
+		m_impl->windowActiveAtomic.store(a_active, std::memory_order_release);
 		m_impl->Send(ToJson(msg::WindowActive{ .active = a_active }));
 		REX::INFO("BrowserHostClient: game window active -> {}", a_active);
 	}
@@ -1403,6 +1410,7 @@ namespace OSFUI
 			m_impl->notifications.DiscardView(a_viewId);
 			std::erase_if(m_impl->views,
 				[&](const Impl::ViewRec& a_rec) { return a_rec.id == a_viewId; });
+			m_impl->hasViews.store(!m_impl->views.empty(), std::memory_order_release);
 			if (m_impl->inputTargetId == a_viewId) {
 				m_impl->inputTargetId = m_impl->views.empty() ? std::string{} : m_impl->views.front().id;
 			}

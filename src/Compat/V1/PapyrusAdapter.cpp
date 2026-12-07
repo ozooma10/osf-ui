@@ -83,6 +83,7 @@ namespace OSFUI::Compat::V1::Papyrus
             bool suspended{};
             std::set<std::pair<std::string, std::string>> resetKeys;
             std::set<std::pair<std::string, std::string>> dirtyValues;
+            std::atomic_bool active{};
             std::atomic_bool hotkeysPending{};
             Clock::time_point nextReceiverScan{}, nextKeyScan{};
             Settings::Client settings;
@@ -146,6 +147,7 @@ namespace OSFUI::Compat::V1::Papyrus
             if (receiver->handle) S().nextReceiverScan = {};
             S().entries.emplace(token, Entry{kind, std::move(*receiver), ToLowerAscii(fn.c_str()), id,
                 ToLowerAscii(key.c_str()), arrayArgs, {}});
+            S().active.store(true, std::memory_order_release);
             if (kind == Kind::Hotkey) S().nextKeyScan = {};
             return token;
         }
@@ -241,6 +243,7 @@ namespace OSFUI::Compat::V1::Papyrus
             if (!S().values.contains(address) && S().values.size() >= 1024) return;
             S().values[address] = {std::move(value), {}};
             S().dirtyValues.insert(address);
+            S().active.store(true, std::memory_order_release);
         }
         bool Reply(const Str& token, Value value, std::string code = {}, std::string message = {}, bool rejected = false)
         {
@@ -468,6 +471,7 @@ namespace OSFUI::Compat::V1::Papyrus
     }
     void Pump(MessageBridge& bridge, const std::vector<std::string>& views, bool allowHotkeys, Clock::time_point now)
     {
+        if (!S().active.load(std::memory_order_acquire)) return;
         std::lock_guard lock(S().lock);
         // Receiver loss cancels an in-flight request before its queued reply can reach the page.
         if (!S().requests.empty() || now >= S().nextReceiverScan) {

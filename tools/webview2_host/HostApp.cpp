@@ -1016,8 +1016,7 @@ namespace osfui::webview2
 								navigation.greeted = true;
 								DrainQueuedViewWork(*view);
 							}
-							Send(msg::ToJson(msg::WebMessage{ .view = view->id,
-								.json = std::move(text) }));
+							SendWire(msg::EncodeWebMessage(view->id, text), {});
 							return S_OK;
 						}).Get(), &token);
 				a_view.webView->add_NewWindowRequested(

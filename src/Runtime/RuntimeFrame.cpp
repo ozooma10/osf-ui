@@ -70,14 +70,22 @@ namespace OSFUI
 
 	void Runtime::ReconcileFrameState()
 	{
-		// Open/Close only queue UI messages, so one menuArray scan holds for this whole pass.
-		const bool focusMenuInEngine = FocusMenu::IsOpenInEngine();
 		const auto surface = m_surfaces.InputRenderer();
 		const auto* menu = m_presentation.ActiveView();
 		const bool menuCapture = menu && menu->capturesInput;
 		const bool fullscreen = m_surfaces.FullscreenActive();
 		const bool capture = menuCapture || surface;
-		m_inputCapture.ReconcileFocusMenu(capture, focusMenuInEngine, m_nowSeconds);
+		// While closed and not requesting FocusMenu, only poll menuArray on a 250 ms watchdog cadence.
+		bool focusMenuInEngine = false;
+		if (capture || m_inputCapture.FocusMenuRequested()) {
+			focusMenuInEngine = FocusMenu::IsOpenInEngine();
+			m_nextIdleFocusMenuCheck = 0.0;
+			m_inputCapture.ReconcileFocusMenu(capture, focusMenuInEngine, m_nowSeconds);
+		} else if (m_nowSeconds >= m_nextIdleFocusMenuCheck) {
+			focusMenuInEngine = FocusMenu::IsOpenInEngine();
+			m_nextIdleFocusMenuCheck = m_nowSeconds + 0.25;
+			m_inputCapture.ReconcileFocusMenu(false, focusMenuInEngine, m_nowSeconds);
+		}
 		m_inputCapture.ReconcileBrowserFocus(surface ? surface.get() : m_renderer.get(), m_visible.load() || surface, menu || surface, focusMenuInEngine);
 		m_inputCapture.ReconcileControlLayer(capture, IsInputCaptured());
 		// A fullscreen surface behaves like a pausing menu.

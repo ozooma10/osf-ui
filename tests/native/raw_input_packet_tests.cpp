@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "Input/RawInputPacket.h"
+#include "Input/KeyOwnership.h"
 #include "check.h"
 #include <iostream>
 #include <utility>
@@ -41,6 +42,29 @@ int main()
 	OSFUI::ForEachRawMouseButton(RI_MOUSE_BUTTON_5_DOWN | RI_MOUSE_BUTTON_4_UP, collect);
 	const decltype(edges) expected{ {0,false}, {3,true}, {4,false}, {3,false}, {4,true} };
 	CHECK(edges == expected);
+
+	OSFUI::KeyOwnership keys;
+	CHECK(!keys.HasOverlayOwned());
+	// Keys held when capture begins belong to the game; their releases stay forwarded.
+	keys.SeedGameHeld('W');
+	CHECK(!keys.HasOverlayOwned());
+	CHECK(!keys.Consume('W', false, true));
+	// Keys pressed during capture stay overlay-owned until released after capture ends.
+	CHECK(keys.Consume('A', true, true));
+	CHECK(keys.HasOverlayOwned());
+	// Clearing stale game-owned keys on re-capture preserves still-held overlay-owned keys.
+	keys.SeedGameHeld('D');
+	keys.ClearGameOwned();
+	CHECK(keys.HasOverlayOwned());
+	CHECK(keys.Consume('D', true, true));
+	CHECK(keys.Consume('A', false, false));
+	CHECK(keys.HasOverlayOwned());
+	CHECK(keys.Consume('D', false, false));
+	CHECK(!keys.HasOverlayOwned());
+	// Reset clears all ownership cleanly.
+	CHECK(keys.Consume('E', true, true));
+	keys.Reset();
+	CHECK(!keys.HasOverlayOwned());
 
 	std::cout << "Raw input packet tests: " << g_checks
 		<< " checks, " << g_failures << " failures (packet=" << bytes

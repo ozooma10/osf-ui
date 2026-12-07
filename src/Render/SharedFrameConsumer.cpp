@@ -33,29 +33,29 @@ namespace OSFUI
 		}
 		a_ring.generation = ++m_nextGeneration;
 		m_state.BeginRing(a_ring);
+		m_hasReleases.store(false, std::memory_order_release);
 		m_pendingRing = a_ring;
+		m_hasPendingRing.store(true, std::memory_order_release);
 	}
 
 	void SharedFrameConsumer::Disconnect()
 	{
 		std::scoped_lock lock(m_mutex);
 		m_state.Disconnect();
+		m_hasReleases.store(false, std::memory_order_release);
 		if (m_pendingRing) {
 			CloseHandles(*m_pendingRing);
 		}
 		m_pendingRing.reset();
-	}
-
-	bool SharedFrameConsumer::HasPendingRing() const
-	{
-		std::scoped_lock lock(m_mutex);
-		return m_pendingRing.has_value();
+		m_hasPendingRing.store(false, std::memory_order_release);
 	}
 
 	std::optional<SharedRingDesc> SharedFrameConsumer::TakeRingIfIdle()
 	{
+		if (!m_hasPendingRing.load(std::memory_order_acquire)) return std::nullopt;
 		std::scoped_lock lock(m_mutex);
 		if (m_state.HasReads()) return std::nullopt;
+		m_hasPendingRing.store(false, std::memory_order_release);
 		return std::exchange(m_pendingRing, std::nullopt);
 	}
 }

@@ -38,6 +38,13 @@ int main()
 		Check(msg::Encode(frame) == msg::ToJson(frame).dump(), "direct frame encoding preserves the wire schema and full serial");
 		Check(msg::Encode(ack) == msg::ToJson(ack).dump(), "direct acknowledgment matches generic encoding");
 		Check(msg::Encode(msg::Frame{}) == msg::ToJson(msg::Frame{}).dump(), "default full frame matches generic encoding");
+		const std::string tricky = std::string("{\"quote\":\"a\\\"b\\\\c\b\f\n\r\t") + std::string(1, '\x01') + std::string(1, '\x1f') + "\xC3\xA9\"}";
+		Check(msg::EncodePostWeb("acme/panel", tricky) == msg::ToJson(msg::PostWeb{ .view = "acme/panel", .json = tricky }).dump(),
+			"direct postWeb encoding matches generic JSON encoding for escapes and UTF-8");
+		Check(msg::EncodeWebMessage("acme/panel", tricky) == msg::ToJson(msg::WebMessage{ .view = "acme/panel", .json = tricky }).dump(),
+			"direct webMessage encoding matches generic JSON encoding for escapes and UTF-8");
+		Check(msg::EncodePostWeb("", "") == msg::ToJson(msg::PostWeb{}).dump(),
+			"direct postWeb encoding matches empty payload");
 	}
 	{
 		Check(msg::IsPageGreeting(R"({"payload":{},"name":"osfui.hello","kind":"send"})"), "page greeting permits early replay");

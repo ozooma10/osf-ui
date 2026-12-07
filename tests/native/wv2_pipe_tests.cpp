@@ -363,6 +363,34 @@ int main()
 		::CloseHandle(failed);
 	}
 
+	// Buffered reads and coalesced writes preserve exact framing across inline/buffer boundaries.
+	{
+		Pipe game, host;
+		CHECK(ConnectPair(game, host));
+		const std::vector<std::size_t> sizes{ 1, 4, 63, 4095, 4096, 4097, 16380, 16384, 16385, 65536 };
+		std::vector<std::string> expected;
+		for (std::size_t i = 0; i < sizes.size(); ++i) {
+			expected.emplace_back(sizes[i], static_cast<char>('A' + (i % 26)));
+			CHECK(host.WriteMessage(expected.back()) == Pipe::WriteResult::Written);
+		}
+		for (const auto& want : expected) {
+			std::string got;
+			CHECK(game.ReadMessage(got, 5000));
+			CHECK(got == want);
+		}
+		// Reusing a pipe after Close must discard any previously buffered unread bytes.
+		CHECK(host.WriteMessage("first-session") == Pipe::WriteResult::Written);
+		game.Close();
+		host.Close();
+		CHECK(ConnectPair(game, host));
+		CHECK(host.WriteMessage("second-session") == Pipe::WriteResult::Written);
+		std::string got;
+		CHECK(game.ReadMessage(got, 5000));
+		CHECK(got == "second-session");
+		game.Close();
+		host.Close();
+	}
+
 	::SetEvent(watchdogDone);
 	std::fprintf(stderr, "wv2_pipe_tests: %d checks, %d failure(s)\n",
 		g_checks, g_failures);

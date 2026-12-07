@@ -3,6 +3,8 @@
 #include "BrowserProtocol.h"
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <utility>
 
 #include <sddl.h>
@@ -12,6 +14,9 @@ namespace osfui::browser
 	namespace
 	{
 		constexpr wchar_t kOwnerOnlySddl[] = L"D:P(A;;GA;;;OW)";
+		constexpr std::size_t kInlineWriteBytes = 4096;
+		constexpr std::size_t kMaxRetainedWriteBuffer = 256 * 1024;
+		constexpr std::size_t kReadBufferBytes = 16384;
 	}
 
 	class Pipe::CallGuard
@@ -316,56 +321,82 @@ namespace osfui::browser
 		return true;
 	}
 
+	bool Pipe::ReadOnce(std::uint8_t* a_buffer, std::uint32_t a_bytes,
+		std::uint64_t a_deadline, DWORD& a_got)
+	{
+		DWORD waitMs = INFINITE;
+		if (a_deadline != 0) {
+			const auto now = ::GetTickCount64();
+			if (now >= a_deadline) {
+				SetError("ReadFile wait", WAIT_TIMEOUT);
+				return false;
+			}
+			waitMs = static_cast<DWORD>(std::min<std::uint64_t>(
+				a_deadline - now, MAXDWORD - 1));
+		}
+
+		OVERLAPPED ov{};
+		HANDLE pipe = INVALID_HANDLE_VALUE;
+		DWORD got = 0;
+		DWORD error = ERROR_SUCCESS;
+		{
+			std::scoped_lock lock(m_stateMutex);
+			if (m_closing || m_pipe == INVALID_HANDLE_VALUE) return false;
+			pipe = m_pipe;
+			ov.hEvent = m_readEvent;
+			::ResetEvent(m_readEvent);
+			if (!::ReadFile(pipe, a_buffer, a_bytes, &got, &ov)) {
+				error = ::GetLastError();
+			}
+		}
+		if (error != ERROR_SUCCESS && error != ERROR_IO_PENDING) {
+			if (!IsClosing()) SetError("ReadFile", error);
+			return false;
+		}
+		if (error == ERROR_IO_PENDING) {
+			if (const auto waitError = WaitOverlapped(pipe, ov, waitMs); waitError != ERROR_SUCCESS) {
+				if (!IsClosing()) SetError("ReadFile wait", waitError);
+				return false;
+			}
+			if (!::GetOverlappedResult(pipe, &ov, &got, FALSE)) {
+				const auto resultError = ::GetLastError();
+				if (!IsClosing()) SetError("ReadFile overlapped", resultError);
+				return false;
+			}
+		}
+		if (got == 0) {
+			if (!IsClosing()) SetError("ReadFile", ERROR_BROKEN_PIPE);
+			return false;
+		}
+		a_got = got;
+		return true;
+	}
+
 	bool Pipe::ReadExact(std::uint8_t* a_buffer, std::uint32_t a_bytes,
 		std::uint64_t a_deadline)
 	{
 		std::uint32_t done = 0;
 		while (done < a_bytes) {
-			DWORD waitMs = INFINITE;
-			if (a_deadline != 0) {
-				const auto now = ::GetTickCount64();
-				if (now >= a_deadline) {
-					SetError("ReadFile wait", WAIT_TIMEOUT);
-					return false;
-				}
-				waitMs = static_cast<DWORD>(std::min<std::uint64_t>(
-					a_deadline - now, MAXDWORD - 1));
+			if (m_readOffset < m_readEnd) {
+				const auto take = (std::min)(static_cast<std::size_t>(a_bytes - done), m_readEnd - m_readOffset);
+				std::memcpy(a_buffer + done, m_readBuffer.data() + m_readOffset, take);
+				m_readOffset += take;
+				if (m_readOffset == m_readEnd) m_readOffset = m_readEnd = 0;
+				done += static_cast<std::uint32_t>(take);
+				continue;
 			}
-
-			OVERLAPPED ov{};
-			HANDLE pipe = INVALID_HANDLE_VALUE;
-			DWORD got = 0;
-			DWORD error = ERROR_SUCCESS;
-			{
-				std::scoped_lock lock(m_stateMutex);
-				if (m_closing || m_pipe == INVALID_HANDLE_VALUE) return false;
-				pipe = m_pipe;
-				ov.hEvent = m_readEvent;
-				::ResetEvent(m_readEvent);
-				if (!::ReadFile(pipe, a_buffer + done, a_bytes - done, &got, &ov)) {
-					error = ::GetLastError();
-				}
+			const auto remaining = a_bytes - done;
+			if (remaining >= kReadBufferBytes) {
+				DWORD got = 0;
+				if (!ReadOnce(a_buffer + done, remaining, a_deadline, got)) return false;
+				done += got;
+			} else {
+				if (m_readBuffer.size() < kReadBufferBytes) m_readBuffer.resize(kReadBufferBytes);
+				DWORD got = 0;
+				if (!ReadOnce(m_readBuffer.data(), static_cast<std::uint32_t>(m_readBuffer.size()), a_deadline, got)) return false;
+				m_readOffset = 0;
+				m_readEnd = got;
 			}
-			if (error != ERROR_SUCCESS && error != ERROR_IO_PENDING) {
-				if (!IsClosing()) SetError("ReadFile", error);
-				return false;
-			}
-			if (error == ERROR_IO_PENDING) {
-				if (const auto waitError = WaitOverlapped(pipe, ov, waitMs); waitError != ERROR_SUCCESS) {
-					if (!IsClosing()) SetError("ReadFile wait", waitError);
-					return false;
-				}
-				if (!::GetOverlappedResult(pipe, &ov, &got, FALSE)) {
-					const auto resultError = ::GetLastError();
-					if (!IsClosing()) SetError("ReadFile overlapped", resultError);
-					return false;
-				}
-			}
-			if (got == 0) {
-				if (!IsClosing()) SetError("ReadFile", ERROR_BROKEN_PIPE);
-				return false;
-			}
-			done += got;
 		}
 		return true;
 	}
@@ -406,11 +437,23 @@ namespace osfui::browser
 			static_cast<std::uint8_t>((length >> 16) & 0xFF),
 			static_cast<std::uint8_t>((length >> 24) & 0xFF),
 		};
-		// The write lock keeps header and payload contiguous in the byte stream.
+		// The write lock keeps header and payload contiguous in one WriteFile syscall.
 		std::scoped_lock writeLock(m_writeMutex);
-		const auto result = WriteAll(header, sizeof(header));
-		if (result != WriteResult::Written) return result;
-		return WriteAll(reinterpret_cast<const std::uint8_t*>(a_payload.data()), length);
+		const auto frameBytes = static_cast<std::uint32_t>(sizeof(header) + length);
+		if (length <= kInlineWriteBytes) {
+			std::array<std::uint8_t, sizeof(header) + kInlineWriteBytes> frame;
+			std::memcpy(frame.data(), header, sizeof(header));
+			std::memcpy(frame.data() + sizeof(header), a_payload.data(), length);
+			return WriteAll(frame.data(), frameBytes);
+		}
+		m_writeBuffer.resize(frameBytes);
+		std::memcpy(m_writeBuffer.data(), header, sizeof(header));
+		std::memcpy(m_writeBuffer.data() + sizeof(header), a_payload.data(), length);
+		const auto result = WriteAll(m_writeBuffer.data(), frameBytes);
+		if (m_writeBuffer.capacity() > kMaxRetainedWriteBuffer) {
+			std::vector<std::uint8_t>().swap(m_writeBuffer);
+		}
+		return result;
 	}
 
 	Pipe::WriteResult Pipe::WriteAll(const std::uint8_t* a_data, std::uint32_t a_bytes)
@@ -469,6 +512,8 @@ namespace osfui::browser
 			m_accepting = false;
 			m_readerActive = false;
 			m_connected = false;
+			m_readOffset = 0;
+			m_readEnd = 0;
 		}
 		if (pipe != INVALID_HANDLE_VALUE) ::CloseHandle(pipe);
 		if (readEvent) ::CloseHandle(readEvent);

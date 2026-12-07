@@ -57,6 +57,7 @@ namespace osfui::browser
 		void CloseLocked();
 		[[nodiscard]] bool IsClosing() const;
 		bool ReadExact(std::uint8_t* a_buffer, std::uint32_t a_bytes, std::uint64_t a_deadline);
+		bool ReadOnce(std::uint8_t* a_buffer, std::uint32_t a_bytes, std::uint64_t a_deadline, DWORD& a_got);
 		WriteResult WriteAll(const std::uint8_t* a_data, std::uint32_t a_bytes);
 		// Waits for pending overlapped I/O; on timeout or failure cancels and drains it, then returns the error.
 		DWORD WaitOverlapped(HANDLE a_pipe, OVERLAPPED& a_ov, DWORD a_waitMs);
@@ -70,6 +71,10 @@ namespace osfui::browser
 		HANDLE      m_readEvent{ nullptr };   // overlapped read (cancellable)
 		HANDLE      m_writeEvent{ nullptr };  // overlapped write
 		std::mutex  m_writeMutex;
+		std::vector<std::uint8_t> m_writeBuffer; // guarded by m_writeMutex
+		std::vector<std::uint8_t> m_readBuffer;  // owned by the single active reader
+		std::size_t m_readOffset{ 0 };
+		std::size_t m_readEnd{ 0 };
 		std::mutex  m_lifecycleMutex;
 		mutable std::mutex m_stateMutex;
 		std::condition_variable m_idle;

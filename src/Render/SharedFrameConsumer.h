@@ -15,7 +15,7 @@ namespace OSFUI
 		~SharedFrameConsumer();
 		void AnnounceRing(SharedRingDesc a_ring);
 		void Disconnect();
-		bool HasPendingRing() const;
+		bool HasPendingRing() const { return m_hasPendingRing.load(std::memory_order_acquire); }
 		std::optional<SharedRingDesc> TakeRingIfIdle();
 		static void CloseHandles(SharedRingDesc& a_ring);
 
@@ -23,21 +23,25 @@ namespace OSFUI
 		{
 			std::scoped_lock lock(m_mutex);
 			m_state.SetPresentation(a_epoch, a_accept);
+			SyncReleasesLocked();
 		}
 		void SetVisible(bool a_visible)
 		{
 			std::scoped_lock lock(m_mutex);
 			m_state.SetVisible(a_visible);
+			SyncReleasesLocked();
 		}
 		void BeginPreparation()
 		{
 			std::scoped_lock lock(m_mutex);
 			m_state.BeginPreparation();
+			SyncReleasesLocked();
 		}
 		void EndPreparation(bool a_commit)
 		{
 			std::scoped_lock lock(m_mutex);
 			m_state.EndPreparation(a_commit);
+			SyncReleasesLocked();
 		}
 		bool PreparationReady(std::uint64_t a_generation, std::uint64_t a_produced, std::uint32_t a_width, std::uint32_t a_height) const
 		{
@@ -47,7 +51,9 @@ namespace OSFUI
 		SharedFrameState::PublishResult Publish(std::uint32_t a_slot, std::uint64_t a_serial, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_epoch, bool a_complete = true)
 		{
 			std::scoped_lock lock(m_mutex);
-			return m_state.Publish(a_slot, a_serial, a_width, a_height, a_epoch, a_complete);
+			const auto result = m_state.Publish(a_slot, a_serial, a_width, a_height, a_epoch, a_complete);
+			SyncReleasesLocked();
+			return result;
 		}
 		std::optional<FrameBufferView> Latest() const
 		{
@@ -59,6 +65,7 @@ namespace OSFUI
 			std::scoped_lock lock(m_mutex);
 			auto result = m_state.Record(a_list, a_generation, a_produced);
 			m_hasRecorded.store(m_state.HasRecorded(), std::memory_order_release);
+			SyncReleasesLocked();
 			return result;
 		}
 		bool HasRecorded() const { return m_hasRecorded.load(std::memory_order_acquire); }
@@ -67,6 +74,7 @@ namespace OSFUI
 			std::scoped_lock lock(m_mutex);
 			m_state.DiscardRecorded(a_list);
 			m_hasRecorded.store(m_state.HasRecorded(), std::memory_order_release);
+			SyncReleasesLocked();
 		}
 		bool HasRecorded(std::span<const std::uintptr_t> a_lists) const
 		{
@@ -83,6 +91,7 @@ namespace OSFUI
 		{
 			std::scoped_lock lock(m_mutex);
 			m_state.Completed(a_queue, a_value);
+			SyncReleasesLocked();
 		}
 		bool HasReads() const
 		{
@@ -91,14 +100,23 @@ namespace OSFUI
 		}
 		SharedFrameState::Releases TakeReleases()
 		{
+			if (!m_hasReleases.load(std::memory_order_acquire)) return {};
 			std::scoped_lock lock(m_mutex);
+			m_hasReleases.store(false, std::memory_order_release);
 			return m_state.TakeReleases();
 		}
 
 	private:
+		void SyncReleasesLocked()
+		{
+			if (m_state.HasReleases()) m_hasReleases.store(true, std::memory_order_release);
+		}
+
 		mutable std::mutex m_mutex;
 		SharedFrameState m_state;
-		std::atomic_bool m_hasRecorded{ false }; // queue-hook fast path; state owns the truth
+		std::atomic_bool m_hasRecorded{ false };    // queue-hook fast path; state owns the truth
+		std::atomic_bool m_hasPendingRing{ false }; // tick-thread fast path; m_pendingRing owns the truth
+		std::atomic_bool m_hasReleases{ false };    // tick-thread fast path; m_state owns the truth
 		std::optional<SharedRingDesc> m_pendingRing;
 		std::uint64_t m_nextGeneration{ 0 };
 	};

@@ -999,7 +999,7 @@ namespace osfui::cefhost
             if (!admitted(pageGate.AdmitRate(GetTickCount64()))) return true;
             // A trusted document can greet and receive its replay before OnLoadEnd.
             if (!webMessagesReady && msg::IsPageGreeting(payload)) EnableWebMessages();
-            owner.Send(msg::ToJson(msg::WebMessage{ .view = id, .json = payload }));
+            owner.SendWire(msg::EncodeWebMessage(id, payload), {});
         } else if (message->GetName() == "osfui.reveal") {
             if (!hidden && loaded && payload == std::to_string(reveal.Token()) && reveal.Sentinel())
                 InvalidateForReveal();

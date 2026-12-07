@@ -159,11 +159,22 @@ namespace OSFUI::OverlayInputHook
 
 			// Apply capture changes on the window thread.
 			const bool keyboardCaptured = runtime.IsInputCaptured();
-			const bool wantHwCursor = keyboardCaptured &&
-				(!runtime.Surfaces().InputRenderer() || runtime.Surfaces().FullscreenActive()) && ::GetForegroundWindow() == a_hwnd;
+			const bool foreground = keyboardCaptured && ::GetForegroundWindow() == a_hwnd;
+			const bool wantHwCursor = foreground &&
+				(!runtime.Surfaces().InputRenderer() || runtime.Surfaces().FullscreenActive());
 			if (keyboardCaptured != g_keyboardCaptured) {
 				g_keyboardCaptured = keyboardCaptured;
 				g_textInput.Reset();
+				if (keyboardCaptured) {
+					// Seed keys already held by the game so their raw releases stay forwarded;
+					// while uncaptured with no overlay-owned keys we skip GetRawInputData on WM_INPUT.
+					g_rawKeyOwnership.ClearGameOwned();
+					for (std::uint32_t vk = 1; vk < 256; ++vk) {
+						if (::GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) {
+							g_rawKeyOwnership.SeedGameHeld(vk);
+						}
+					}
+				}
 				const bool cancelComposition = !keyboardCaptured && g_imeComposing;
 				g_imeComposing = false;
 				if (cancelComposition) {
@@ -288,20 +299,23 @@ namespace OSFUI::OverlayInputHook
 				}
 				break;
 			case WM_INPUT: {
+				if (!keyboardCaptured && !g_rawKeyOwnership.HasOverlayOwned()) {
+					break;
+				}
 				RAWINPUT raw{};
 				UINT size = sizeof(raw);
 				const auto bytes = ::GetRawInputData(reinterpret_cast<HRAWINPUT>(a_lparam), RID_INPUT, &raw, &size,
 					sizeof(RAWINPUTHEADER));
 				if (IsCompleteRawKeyboard(raw, bytes)) {
 					if (g_rawKeyOwnership.Consume(raw.data.keyboard.VKey,
-						(raw.data.keyboard.Flags & RI_KEY_BREAK) == 0, runtime.IsInputCaptured())) {
+						(raw.data.keyboard.Flags & RI_KEY_BREAK) == 0, keyboardCaptured)) {
 						return ::DefWindowProcW(a_hwnd, a_msg, a_wparam, a_lparam);
 					}
 					break; // forward releases whose down reached the game before capture
 				}
-				if (runtime.IsInputCaptured()) {
+				if (keyboardCaptured) {
 					// DefWindowProc only releases the raw-input buffer.
-					if (IsCompleteRawMouse(raw, bytes) && ::GetForegroundWindow() == a_hwnd) RouteRawMouse(a_hwnd, raw.data.mouse);
+					if (IsCompleteRawMouse(raw, bytes) && foreground) RouteRawMouse(a_hwnd, raw.data.mouse);
 					return ::DefWindowProcW(a_hwnd, a_msg, a_wparam, a_lparam);
 				}
 				break;

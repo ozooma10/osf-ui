@@ -168,6 +168,7 @@ namespace OSFUI
 		bool m_developerMode{ false };       // startup-latched; changes apply next launch
 		// Monotonic seconds, sampled once at the start of each update.
 		double m_nowSeconds{ 0.0 };
+		double m_nextIdleFocusMenuCheck{ 0.0 };
 		// SFSE lifecycle producer -> runtime consumer.
 		std::atomic_bool m_engineIntegrationPending{ false };
 

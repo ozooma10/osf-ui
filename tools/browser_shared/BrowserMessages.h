@@ -50,6 +50,51 @@ namespace osfui::browser::msg
 				a_out = OSFUI::Json::Get(a_msg, a_key, a_out);
 			}
 		}
+
+		inline void AppendJsonString(std::string& a_out, std::string_view a_text)
+		{
+			a_out.push_back('"');
+			const char* data = a_text.data();
+			const std::size_t size = a_text.size();
+			std::size_t runStart = 0;
+			for (std::size_t i = 0; i < size; ++i) {
+				const auto c = static_cast<unsigned char>(data[i]);
+				if (c >= 0x20 && c != '"' && c != '\\') continue;
+				if (i > runStart) a_out.append(data + runStart, i - runStart);
+				switch (c) {
+				case '"':  a_out.append("\\\""); break;
+				case '\\': a_out.append("\\\\"); break;
+				case '\b': a_out.append("\\b"); break;
+				case '\f': a_out.append("\\f"); break;
+				case '\n': a_out.append("\\n"); break;
+				case '\r': a_out.append("\\r"); break;
+				case '\t': a_out.append("\\t"); break;
+				default: {
+					static constexpr char kHex[] = "0123456789abcdef";
+					const char esc[6]{ '\\', 'u', '0', '0', kHex[c >> 4], kHex[c & 0x0F] };
+					a_out.append(esc, sizeof(esc));
+					break;
+				}
+				}
+				runStart = i + 1;
+			}
+			if (size > runStart) a_out.append(data + runStart, size - runStart);
+			a_out.push_back('"');
+		}
+
+		inline std::string EncodeWebEnvelope(std::string_view a_type, std::string_view a_view, std::string_view a_json)
+		{
+			std::string out;
+			out.reserve(a_type.size() + a_view.size() + a_json.size() + a_json.size() / 8 + 32);
+			out.append(R"({"json":)");
+			AppendJsonString(out, a_json);
+			out.append(R"(,"type":")");
+			out.append(a_type);
+			out.append(R"(","view":)");
+			AppendJsonString(out, a_view);
+			out.push_back('}');
+			return out;
+		}
 	}
 
 	// Serialize a message, stamping its `type`.
@@ -393,6 +438,14 @@ namespace osfui::browser::msg
 	inline std::string Encode(const FrameAck& ack)
 	{
 		return std::format(R"({{"serial":{},"slot":{},"type":"frameAck"}})", ack.serial, ack.slot);
+	}
+	inline std::string EncodePostWeb(std::string_view a_view, std::string_view a_json)
+	{
+		return detail::EncodeWebEnvelope("postWeb", a_view, a_json);
+	}
+	inline std::string EncodeWebMessage(std::string_view a_view, std::string_view a_json)
+	{
+		return detail::EncodeWebEnvelope("webMessage", a_view, a_json);
 	}
 
 	struct LoadEvent
