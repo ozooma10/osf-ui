@@ -1,0 +1,282 @@
+			void ReorderVisuals()
+			{
+				if (!rootVisual) return;
+				auto children = rootVisual.Children();
+				children.RemoveAll();
+				std::vector<View*> sorted;
+				for (auto& view : views) {
+					if (view->visual) sorted.push_back(view.get());
+				}
+				std::stable_sort(sorted.begin(), sorted.end(),
+					[](const View* a_a, const View* a_b) { return a_a->order < a_b->order; });
+				for (auto* view : sorted) {
+					children.InsertAtTop(view->visual);
+				}
+			}
+
+			std::string NewRevealToken()
+			{
+				GUID guid{};
+				wchar_t guidText[40]{};
+				if (SUCCEEDED(::CoCreateGuid(&guid)) &&
+					::StringFromGUID2(guid, guidText, static_cast<int>(std::size(guidText))) > 0) {
+					return std::string(kRevealSentinelPrefix) + ToUtf8(guidText);
+				}
+				static std::atomic<std::uint64_t> fallback{ 0 };
+				return std::format("{}{}-{}",
+					kRevealSentinelPrefix,
+					::GetCurrentProcessId(),
+					fallback.fetch_add(1, std::memory_order_relaxed) + 1);
+			}
+
+			bool AnyRevealPending() const
+			{
+				return !pendingReveals.empty();
+			}
+
+			void CancelReveal(View& a_view)
+			{
+				if (!a_view.revealPending) return;
+				a_view.revealPending = false;
+				a_view.revealToken.clear();
+				std::erase(pendingReveals, &a_view);
+			}
+
+			void RefreshCaptureVisibility()
+			{
+				CaptureVisibility next;
+				for (const auto& view : views) {
+					if (!view->hidden) next.AddVisibleView(view->visual && view->visual.IsVisible());
+				}
+				const auto previous = std::exchange(captureVisibility, next);
+				if (previous.presented != next.presented || previous.complete != next.complete) pendingCaptureEpoch = 0;
+				if (previous.requested != next.requested) ApplyCaptureCadence();
+			}
+
+			void HideView(View& a_view)
+			{
+				if (captureOpening.view == a_view.id) {
+					captureOpening = {};
+					pendingCaptureEpoch = 0;
+				}
+				if (a_view.hidden && !a_view.revealPending) return;
+				RecoverPressedMouseButtons(a_view, "view hide");
+				SetCdpFocus(a_view, false);
+				a_view.hidden = true;
+				RefreshCaptureVisibility();
+				a_view.pendingPresentationEpoch = 0;
+				CancelReveal(a_view);
+				if (a_view.visual) a_view.visual.IsVisible(false);
+				if (a_view.controller) a_view.controller->put_IsVisible(FALSE);
+				log.Info(std::format("view '{}': hide", a_view.id));
+			}
+
+			void ShowView(View& a_view)
+			{
+				if (!a_view.hidden) {
+					log.Info(std::format("view '{}': show - already visible (visual={})",
+						a_view.id, a_view.visual && a_view.visual.IsVisible()));
+					if (!a_view.visual || !a_view.visual.IsVisible()) return; // promoted on reveal
+					if (captureOpening.view == a_view.id) {
+						PromoteChangedPresentation(a_view); // require a fresh capture even when already shown
+					} else if (PromotePresentation(a_view)) {
+						RepublishLatest();
+					}
+					if (focusGranted && inputTarget == &a_view && a_view.controller) {
+						ReconcileCdpFocus();
+					}
+					return;
+				}
+				a_view.hidden = false;
+				RefreshCaptureVisibility();
+				if (a_view.controller) a_view.controller->put_IsVisible(TRUE);
+				ReconcileCdpFocus();
+				RevealDocumentWhenReady(a_view);
+			}
+
+			void RevealDocumentWhenReady(View& a_view)
+			{
+				if (a_view.hidden || !a_view.domSeen || !a_view.visual ||
+					a_view.visual.IsVisible() || a_view.revealPending) return;
+				pendingReveals.push_back(&a_view);
+				a_view.revealPending = true;
+				a_view.revealToken = NewRevealToken();
+				a_view.revealDeadline = ::GetTickCount64() + kRevealTimeoutMs;
+				log.Info(std::format("view '{}': show - reveal pending ({} ms timeout)",
+					a_view.id, kRevealTimeoutMs));
+				const auto revealScript = std::format(
+					L"requestAnimationFrame(function(){{requestAnimationFrame(function(){{"
+					L"chrome.webview.postMessage('{}');}});}});",
+					ToWide(a_view.revealToken));
+				a_view.webView->ExecuteScript(revealScript.c_str(),
+					Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+						[](HRESULT, LPCWSTR) -> HRESULT { return S_OK; }).Get());
+			}
+
+			void CompleteReveal(View& a_view, bool a_timedOut)
+			{
+				if (!a_view.revealPending) return;
+				CancelReveal(a_view);
+				if (a_timedOut) {
+					log.Info(std::format(
+						"view '{}': reveal sentinel timed out - showing anyway", a_view.id));
+				} else {
+					log.Info(std::format("view '{}': reveal sentinel arrived - showing", a_view.id));
+				}
+				// A show before controller creation has no pixels until this first reveal.
+				// Use the same compositor settling path as a cold launcher open.
+				if (!ring.Serial() && captureOpening.view.empty()) {
+					captureOpening = { .view = a_view.id, .epoch = (std::max)(presentationEpoch, a_view.pendingPresentationEpoch) };
+				}
+				if (a_view.visual && !a_view.hidden) a_view.visual.IsVisible(true);
+				RefreshCaptureVisibility();
+				PromoteChangedPresentation(a_view);
+			}
+
+			void TickReveals()
+			{
+				if (!pendingReveals.empty()) {
+					const auto now = ::GetTickCount64();
+					for (std::size_t i = 0; i < pendingReveals.size();) {
+						if (now >= pendingReveals[i]->revealDeadline) CompleteReveal(*pendingReveals[i], true);
+						else ++i;
+					}
+				}
+				if (nextCdpCheck == CdpInputQueue::Clock::time_point::max()) return;
+				const auto now = CdpInputQueue::Clock::now();
+				if (now < nextCdpCheck) return;
+				nextCdpCheck = CdpInputQueue::Clock::time_point::max();
+				for (const auto& view : views) {
+					if (view->cdpInput) nextCdpCheck = (std::min)(nextCdpCheck, view->cdpInput->CheckTimeout(now));
+				}
+			}
+
+			void DestroyOneView(View& a_view)
+			{
+				CancelReveal(a_view);
+				a_view.documentNavigation = {};
+				if (captureOpening.view == a_view.id) {
+					captureOpening = {};
+					pendingCaptureEpoch = 0;
+				}
+				SuspendCdpInput(a_view);
+				RecoverPressedMouseButtons(a_view, "view destruction");
+				if (a_view.compositionController) {
+					a_view.compositionController->put_RootVisualTarget(nullptr);
+				}
+				if (a_view.controller) {
+					a_view.controller->Close();
+				}
+				if (a_view.visual) {
+					if (rootVisual) rootVisual.Children().Remove(a_view.visual);
+					a_view.visual = nullptr;
+				}
+				a_view.consoleReceiver.Reset();
+				a_view.exceptionReceiver.Reset();
+				a_view.webView.Reset();
+				a_view.compositionController.Reset();
+				a_view.controller.Reset();
+				if (a_view.window) {
+					::DestroyWindow(a_view.window);
+					a_view.window = nullptr;
+				}
+			}
+
+			void DrainQueuedViewWork(View& a_view)
+			{
+				// The controller arrives before the async document script and FinishControllerSetup complete.
+				if (!a_view.webView || !a_view.securityReady) return;
+				if (a_view.pendingNavigate) {
+					a_view.domSeen = false;
+					a_view.documentNavigation.greeted = false;
+					SuspendCdpInput(a_view);
+					a_view.currentUrl = *a_view.pendingNavigate;
+					a_view.pendingNavigate.reset();
+					const auto hr = a_view.webView->Navigate(a_view.currentUrl.c_str());
+					if (FAILED(hr)) {
+						Send(msg::ToJson(msg::LoadEvent{ .view = a_view.id,
+							.failed = true,
+							.url = ToUtf8(a_view.currentUrl),
+							.description = "Navigate returned failure",
+							.code = static_cast<std::int32_t>(hr) }));
+					}
+				}
+				if (!a_view.domSeen && !(a_view.documentNavigation.loading && a_view.documentNavigation.greeted)) return;
+				for (const auto& message : a_view.queuedPostWeb.Take()) {
+					const auto wide = ToWide(message);
+					a_view.webView->PostWebMessageAsString(wide.c_str());
+				}
+			}
+
+			void ApplyScale(View& a_view)
+			{
+				if (!a_view.controller) return;
+				ComPtr<ICoreWebView2Controller4> controller4;
+				if (FAILED(a_view.controller.As(&controller4)) || !controller4) {
+					log.Warn(std::format("view '{}': ICoreWebView2Controller4 unavailable - "
+						"rasterization scale not applied (WebView2 Runtime too old)", a_view.id));
+					return;
+				}
+				controller4->put_ShouldDetectMonitorScaleChanges(FALSE);
+				const auto logical = (std::max)(1u, a_view.logicalHeight);
+				controller4->put_RasterizationScale(
+					static_cast<double>(viewportHeight) / static_cast<double>(logical));
+			}
+
+			void ApplyViewLayout()
+			{
+				const float offsetX =
+					(static_cast<float>(width) - static_cast<float>(viewportWidth)) * 0.5f;
+				const float offsetY =
+					(static_cast<float>(height) - static_cast<float>(viewportHeight)) * 0.5f;
+				for (auto& view : views) {
+					if (view->visual) {
+						view->visual.Size({ static_cast<float>(viewportWidth), static_cast<float>(viewportHeight) });
+						view->visual.Offset({ offsetX, offsetY, 0.0f });
+					}
+					if (view->controller) {
+						view->controller->put_Bounds(RECT{ 0, 0,
+							static_cast<LONG>(viewportWidth), static_cast<LONG>(viewportHeight) });
+						ApplyScale(*view);
+					}
+				}
+			}
+
+			void ApplyViewport(const std::uint32_t a_width,
+				const std::uint32_t a_height,
+				const std::uint64_t a_presentationEpoch)
+			{
+				RecoverAllPressedMouseButtons("viewport change");
+				viewportWidth = std::clamp((std::max)(1u, a_width), 1u, width);
+				viewportHeight = std::clamp((std::max)(1u, a_height), 1u, height);
+				ApplyViewLayout();
+				AdvanceChangedPresentation(a_presentationEpoch);
+				log.Info(std::format(
+					"content viewport -> {}x{} inside stable {}x{} capture",
+					viewportWidth, viewportHeight, width, height));
+			}
+
+			void ApplyResize(std::uint32_t a_width, std::uint32_t a_height)
+			{
+				pendingCaptureEpoch = 0;
+				if (captureOpening.settleUntil) captureOpening.settleUntil = ::GetTickCount64() + kColdOpenSettleMs;
+				RecoverAllPressedMouseButtons("viewport resize");
+				width = (std::max)(1u, a_width);
+				height = (std::max)(1u, a_height);
+				if (rootVisual) {
+					rootVisual.Size({ static_cast<float>(width), static_cast<float>(height) });
+				}
+				viewportWidth = (std::min)(viewportWidth, width);
+				viewportHeight = (std::min)(viewportHeight, height);
+				ApplyViewLayout();
+				if (!framePool) return;
+				try {
+					framePool.Recreate(captureDevice,
+						winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+						3, winrt::Windows::Graphics::SizeInt32{
+							static_cast<std::int32_t>(width), static_cast<std::int32_t>(height) });
+				} catch (const winrt::hresult_error& a_error) {
+					FailHost("capture-resize", a_error.code(),
+						std::format("frame pool resize failed: {}", ToUtf8(a_error.message())));
+				}
+			}
