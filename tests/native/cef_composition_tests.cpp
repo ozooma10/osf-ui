@@ -178,7 +178,6 @@ int main()
     CHECK(view.publishedPaintSerial == view.paintSerial);
 
     auto& sibling = *host.views.emplace("sibling", std::make_unique<View>()).first->second;
-    host.orderDirty = true;
     host.output.Invalidate(); host.Compose();
     CHECK(host.graphics.calls == 2 && !host.graphics.complete); // Healthy view keeps updating.
     CHECK(host.graphics.layers.size() == 1 && host.graphics.layers[0].surface == &view.surface);
@@ -205,9 +204,9 @@ int main()
     sibling.closing = false; view.hidden = false;
     host.output.Invalidate(); host.Compose();
     CHECK(host.graphics.layers[0].surface == &view.surface); // equal z uses map order
-    sibling.order = -1; host.orderDirty = true; host.output.Invalidate(); host.Compose();
+    sibling.order = -1; host.output.Invalidate(); host.Compose();
     CHECK(host.graphics.layers[0].surface == &sibling.surface);
-    host.views.erase("sibling"); host.orderDirty = true; host.output.Invalidate(); host.Compose();
+    host.views.erase("sibling"); host.output.Invalidate(); host.Compose();
     CHECK(host.graphics.layers.size() == 1 && host.graphics.layers[0].surface == &view.surface);
 
     std::printf("cef_composition_tests: %d checks, %d failures\n", g_checks, g_failures);

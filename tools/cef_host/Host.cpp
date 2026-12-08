@@ -450,9 +450,9 @@ namespace osfui::cefhost
             auto extra = CefDictionaryValue::Create();
             extra->SetString("view", nav.id); extra->SetBool("legacy", nav.legacy);
             extra->SetBool("devMode", init.devMode);
-            if (found == views.end()) { views.emplace(nav.id, view); orderDirty = true; }
+            if (found == views.end()) views.emplace(nav.id, view);
             auto browser = CefBrowserHost::CreateBrowserSync(window, view, url, settings, extra, nullptr);
-            if (!browser) { views.erase(nav.id); orderDirty = true; Fatal("cef-browser", E_FAIL, "CEF browser creation failed: " + nav.id); return; }
+            if (!browser) { views.erase(nav.id); Fatal("cef-browser", E_FAIL, "CEF browser creation failed: " + nav.id); return; }
             // Hidden documents may load and receive bridge messages without
             // allocating/copying full-size paint surfaces until they are shown.
             browser->GetHost()->WasHidden(view->hidden);
@@ -575,7 +575,7 @@ namespace osfui::cefhost
                 MarkDirty(); ReconcileFocus();
             } else if (type == msg::SetOrder::kType) {
                 const int order = msg::FromJson<msg::SetOrder>(raw).order;
-                if (view->order != order) { view->order = order; orderDirty = true; MarkDirty(); }
+                if (view->order != order) { view->order = order; MarkDirty(); }
             }
             else if (type == msg::SetInputTarget::kType) { inputTarget = view->id; ReconcileFocus(); }
             else if (type == msg::PostWeb::kType) view->Deliver(msg::FromJson<msg::PostWeb>(raw).json);
@@ -589,7 +589,6 @@ namespace osfui::cefhost
             } else if (type == msg::DestroyView::kType) {
                 view->ReleaseInput(); view->closing = true; view->hidden = true;
                 retiring.push_back(view); views.erase(found);
-                orderDirty = true;
                 if (view->browser) {
                     view->browser->GetHost()->CloseDevTools();
                     view->browser->GetHost()->CloseBrowser(true);

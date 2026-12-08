@@ -31,7 +31,10 @@
 
 			bool AnyRevealPending() const
 			{
-				return !pendingReveals.empty();
+				for (const auto& view : views) {
+					if (view->revealPending) return true;
+				}
+				return false;
 			}
 
 			void CancelReveal(View& a_view)
@@ -39,7 +42,6 @@
 				if (!a_view.revealPending) return;
 				a_view.revealPending = false;
 				a_view.revealToken.clear();
-				std::erase(pendingReveals, &a_view);
 			}
 
 			void RefreshCaptureVisibility()
@@ -101,7 +103,6 @@
 			{
 				if (a_view.hidden || !a_view.domSeen || !a_view.webView || !a_view.visual ||
 					a_view.visual.IsVisible() || a_view.revealPending) return;
-				pendingReveals.push_back(&a_view);
 				a_view.revealPending = true;
 				a_view.revealToken = NewRevealToken();
 				a_view.revealDeadline = ::GetTickCount64() + kRevealTimeoutMs;
@@ -138,12 +139,9 @@
 
 			void TickReveals()
 			{
-				if (!pendingReveals.empty()) {
-					const auto now = ::GetTickCount64();
-					for (std::size_t i = 0; i < pendingReveals.size();) {
-						if (now >= pendingReveals[i]->revealDeadline) CompleteReveal(*pendingReveals[i], true);
-						else ++i;
-					}
+				const auto tick = ::GetTickCount64();
+				for (auto& view : views) {
+					if (view->revealPending && tick >= view->revealDeadline) CompleteReveal(*view, true);
 				}
 				if (nextCdpCheck == CdpInputQueue::Clock::time_point::max()) return;
 				const auto now = CdpInputQueue::Clock::now();

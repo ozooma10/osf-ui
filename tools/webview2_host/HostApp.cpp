@@ -235,7 +235,6 @@ namespace osfui::webview2
 				CdpInputState cdp;
 			};
 			std::vector<std::unique_ptr<View>> views;  // creation order (= z tie-break)
-			std::vector<View*> pendingReveals;
 			CdpInputQueue::Clock::time_point nextCdpCheck{ CdpInputQueue::Clock::time_point::max() };
 			std::uint64_t nextViewGeneration{ 1 };
 			View* inputTarget{ nullptr };  // mouse/focus/synthetic-key target
