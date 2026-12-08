@@ -12,10 +12,12 @@ Measurements:
 
 - Fresh-process/fresh-profile time to hello, document load, first frame, and first validated content. OS caches are not cleared, so these are not cold-boot startup numbers.
 - New output frames per second, delivered messages, frame-gap percentiles, and consumer copy/wait timing. A static page producing zero new frames is expected.
-- Native-to-JavaScript echo round-trip latency at 10 Hz. This does not measure mouse/controller input-to-photon latency.
-- CPU time summed across the helper and its descendants. 100% means one logical CPU; divide by logical CPU count for whole-machine percentage. Exited discovered processes remain in the CPU accounting.
+- Native-to-JavaScript echo round-trip latency at 10 Hz. Each phase records p50, p95, p99, its slowest reply and the count above the configured p95 limit. The summary shows the slowest individual reply across repetitions and the total exceeding the limit. `Compare-Backends.ps1 -Budgets <path>` selects the threshold from `desktop.bridge_rtt_p95_ms`. The qualification gate still uses p95. The echo measures page messaging independently of mouse/controller input-to-photon latency.
+- CPU time summed across processes in the benchmark's Windows job, including nested Chromium sandbox jobs. 100% means one logical CPU. Exited processes discovered during earlier samples remain in the CPU accounting.
 - Summed process-private committed memory, working set, and process counts, with per-process memory snapshots for attribution. Private commit is not resident RAM or VRAM. Summed working set may count shared pages multiple times.
 - Optional Windows GPU Engine counters, summed across descendant processes/engines. This is not a whole-GPU utilization percentage, and excludes DWM and other shared services.
+
+`Test-Performance.ps1 -Desktop` measures peak private commit across view creation, mode changes, warmup and steady rendering. For direct historical comparisons, `Compare-Backends.ps1` enables this additional series with `-SampleTransitionMemory`. A dedicated worker queries process memory approximately every 50 ms and checks the benchmark job for new processes every 250 ms. These counter reads add a small sampling cost outside the frame loop. Each raw phase includes `transition_memory.samples` and the highest observed total for the transition, warmup, steady interval and entire phase. The peak records include each process ID, its role when known and its contribution at that instant. Spikes between samples or in processes that exit before discovery can be missed. The one-second steady-state series remains available for comparison. Desktop qualification checks the full-phase peak and rejects incomplete evidence. See [the current budgets](../budgets.json).
 
 Workloads in `view.html`: static 160-card menu; 700-circle canvas animation targeting 60 updates/s; animated DOM transforms and width changes; three overlapping full-size canvas views. The static page retains a lightweight requestAnimationFrame callback, one stats message per second, and the 10 Hz echo. Browser animation timers and OS composition cadence can limit output below the page's target update rate.
 
@@ -33,9 +35,58 @@ sparse painting and mixed cadences; they do not represent a specific content mod
 
 The runner records binary, fixture and CEF scheduling source hashes, OS/CPU/GPU details, and actual runtime versions. The bundled CEF runtime and installed Evergreen may use different Chromium versions: results compare these shipped implementations, not CEF and WebView2 in the abstract. Developer mode stays off. Each helper and its children belong to a benchmark-owned kill-on-close job; normal pipe shutdown is attempted first and reported. A failed workload stops the run and preserves evidence.
 
-`Summarize-Backends.ps1 -RunDir <path>` requires all expected runs to pass with valid markers and clean exit. It writes `summary.json` and a readable `comparison.html`, showing medians and observed ranges. The output/s column includes repeated top-view markers, while new frames/s counts changes; their difference helps expose redundant composites. A lower layer may legitimately change while the top-view marker stays unchanged. Raw JSON, logs, and PNGs remain available for inspection. No runtime instrumentation is compiled into either backend.
+`Summarize-Backends.ps1 -RunDir <path>` requires all expected runs to pass with valid markers and clean exit. It writes `summary.json` and a readable `comparison.html`, showing medians and observed ranges. The output/s column includes repeated top-view markers, while new frames/s counts changes; their difference helps expose redundant composites. A lower layer may legitimately change while the top-view marker stays unchanged. Raw JSON, logs, and PNGs remain available for inspection. Detailed bridge and capture timing are opt-in.
 
-For an explicitly requested scheduler/lifecycle check, run this separately from the performance measurements:
+### Diagnosing timing outliers
+
+The consumer collects process, CPU, private memory and PDH GPU counters on a worker so a slow 1 Hz sample leaves the main thread available to acknowledge shared frames. Frame rates and intervals use reader receipt times within the measured window. CPU percentages use the interval between process counter readings. Use `-SynchronousProcessSamples` to repeat the run with inline sampling and quantify its effect. `-BenchExecutable` selects a separately built consumer and skips the default build.
+
+Add `-TraceTiming` to record `timing-<phase>.json` beside each result. Frame rows contain the slot, serial, marker and times for pipe receipt, main-thread dispatch, completed GPU readback and acknowledgement. Sample rows distinguish process discovery (including WMI for new processes), process counters and PDH collection. Native timestamps are microseconds relative to the steady measurement start and include the baseline and final samples. Page stats include rAF timestamps and drawn marker serials in each document’s performance clock. Each draw row contains the marker serial, rAF timestamp and time after drawing, in microseconds since the document’s time origin. WebView2 helpers with capture tracing also record their WGC stages. Use `-TraceBridge` with a trace-capable host for individual ping stages.
+
+`Compare-Backends.ps1 -TraceBridge` traces each measured WebView2 ping through the existing page-message API. Use a matching rebuilt WebView2 host, consumer and fixture. Both native processes use Windows QPC. `bridge-client.csv` records the send, pipe-write completion, pipe-reader receipt and consumer dispatch. `bridge-host.csv` records pipe read, host UI-thread dispatch, entry and return of `PostWebMessageAsString`, the WebView message callback, outbound enqueue and the writer thread. Each marked echo includes the page listener’s entry and reply times. The regular workload sends the original payload and collects its usual RTT sample.
+
+The runner writes per-phase distributions to `bridge-summary.json` and individual timings to `bridge-probes.jsonl`. Regenerate either file with `python tools/profiling/summarize_bridge.py <session-directory>`. The report retains every measured send and counts late and missing replies. Page timestamps use a separate document clock. The analyzer estimates its offset from the tightest host-call/callback bracket for that document. The two estimated one-way times carry the reported half-interval uncertainty, plus browser timer precision and any clock drift. The full post-to-callback time and native queue intervals use QPC directly. Correlate traces using the probe's `send_qpc` and `qpc_hz`.
+
+The existing once-per-second page statistics also carry the time each page-side `postMessage` call returned. `js_send_to_post_returned` includes echo serialization and that call. `page_post_returned_to_callback_estimate` covers subsequent asynchronous delivery to the host. On browsers that expose the Long Tasks API, the page also reports tasks of at least 50 ms. The analyzer checks which tasks overlap the estimated interval from host post to page listener and reports coverage gaps. A match identifies an occupied page event loop during delivery. Task entries carry browsing-context attribution and millisecond duration precision. [W3C Long Tasks API](https://w3c.github.io/longtasks/)
+
+For WebView2, run `python tools/profiling/summarize_capture.py <session-directory>` to correlate Windows capture timestamps with each publication and pipe receipt. The host holds up to 32,768 trace records per diagnostic session. The analyzer rejects a truncated trace. Leave per-frame tracing off for long budget soaks.
+
+Use `Compare-Backends.ps1 -BridgeIdleOnly -Heights 1440 -Seconds 90 -Repetitions 1` for an isolated idle bridge trace. It records the native UI thread’s time in its message wait. For a Windows Chromium JSON trace with `blink.user_timing` and `toplevel.flow`, pass `--chromium-trace <file>` to `summarize_bridge.py` to match renderer sends by probe ID. Ordinary workload results also retain slow reply IDs and send/receipt times, plus gaps of at least two probe intervals between sends.
+
+After summarizing a soak, grade each repetition with the worst observed value for each metric. This uses the existing thresholds and exposes a slow repetition even when the median passes.
+
+```powershell
+python tools/profiling/check_budgets.py --desktop build/soak/summary.json --every-run --report build/soak/budgets.json
+```
+
+### Matched WebView2 quality at 150%
+
+The historical 1440p WebView2 workload used a 2560×1440 shared texture, a 2560×1440 CSS viewport and a page-reported device pixel ratio of 1.5. Each full-size scene canvas therefore allocated 3840×2160 backing pixels. Use the same Windows display scaling, adapter and WebView2 runtime for both captures. The check observes the reported scale and never forces it in the fixture.
+
+```powershell
+& tools/profiling/Compare-Backends.ps1 -QualityOnly -Repetitions 1 -WebView2Host $oldHost -OutDir build/quality-before
+& tools/profiling/Compare-Backends.ps1 -Quality150 -Repetitions 1 -WebView2Host $newHost -OutDir build/quality-after -QualityReference build/quality-before/webview2-1440p-r1/result.json
+```
+
+`-QualityOnly` captures a static three-view reference. `-Quality150` also runs the six standard workloads and checks the scene canvas, CSS bounds, drawing transform, marker dimensions and DPR on every mode acknowledgement and measured page report. The consumer checks the real D3D11 slot descriptors, three independent markers, overlapping translucent layers, premultiplied half-alpha white and a transparent area. Horizontal stripes, vertical stripes and checkerboards alternate at the final texture's one-pixel pitch. Each pattern must retain at least 24 grayscale levels of mean contrast. When a reference is supplied, all 64 sampled detail values on each view must match within eight levels. The static readbacks run after the timed phases and save `quality.png` and measurements under `quality` in `result.json`.
+
+### Rendered text, images and GPU APIs
+
+For a Skia or GPU-backend change, add `-GraphicsQuality` to **both** reference and candidate commands above. This loads a separate local document after the timed phases and the 150% check. It captures a curved canvas path, small DOM text and an 8×8 PNG scaled to 32×32 pixels into `graphics.png`. It retains all RGB values for the three 32×32 regions in the result JSON. Each region must show contrast and intermediate colors. Reference comparison allows a mean absolute channel difference of 2 and a 99th-percentile difference of 20 on the 0–255 scale.
+
+The graphics document draws a shader-colored triangle and reads the actual RGBA pixel in WebGL and WebGL2 when available. It requests a WebGPU adapter and device, runs a four-element compute shader, copies the output to a map-readable buffer and checks all four integers. The result records whether the secure origin exposes WebGPU and whether an adapter is available. Comparing a candidate checks the same capability values, extension and feature sets, adapter details and computed outputs as the reference. These capability probes run outside the standard performance workload.
+
+The visible WebGL canvas preserves its drawing buffer after one shader draw. Alongside it, a muted inline video loops an embedded 640×360 H.264 clip. The generated clip has eight frames at 4 fps and reverses the two gray halves after one second. The document verifies that decoded frames advance. The native consumer checks both WebGL bands and both video bands in the same shared texture, then observes the reversed video bands with WebGL still present. Both playback phases and their RGBA values are recorded in `quality.graphics.captured_surfaces`. The reference comparison allows four levels per channel. Capture a fresh reference with the same graphics fixture when testing delegated composition.
+
+The checked-in 1440p reference contains the measured pixels and GPU capabilities of the original WebView2 158.0.4370.61 helper on an RTX 3080 with Windows driver 32.0.16.2147 at 150% display scale. Its provenance includes SHA-256 hashes for the full result, capture metadata, both executables and both HTML fixtures. Use it directly on a matching system. For a different graphics stack or fixture, capture a reference with the original helper on that system. [1440p RTX 3080 reference](../../../docs/benchmarks/webview2-1440p-rtx3080-reference.json)
+
+```powershell
+& tools/profiling/Compare-Backends.ps1 -QualityOnly -GraphicsQuality -Repetitions 1 -WebView2Host $newHost -QualityReference docs/benchmarks/webview2-1440p-rtx3080-reference.json -OutDir build/graphics-reference-check
+```
+
+### Scheduler and lifecycle checks
+
+Run these separately from the performance measurements:
 
 ```powershell
 & tools/profiling/Compare-Backends.ps1 -SkipBuild -Lifecycle -Backends cef -Repetitions 1 -Heights 1080 -OutDir build/cef-scheduling/lifecycle-check
@@ -95,10 +146,11 @@ completed GPU texture reads. They do not use the game or installed profiles.
 - Media checks HEAD, bounded/open/suffix/clipped ranges, 416, unmatched If-Range,
   and data/blob fetches. A generated 20-second PCM WAV must decode after forward,
   backward and near-end seeks. This does not qualify every video codec.
-- View isolation checks fresh healthy-view pixels during a sibling's slow parser,
-  pending-message overflow, failed navigation, missed reveal and renderer crash,
-  then checks recovery. Partial frames must retain the healthy pixels; complete
-  frames must resume when the sibling becomes ready.
+- View isolation checks fresh healthy-view pixels while a sibling closes its own
+  browser, stalls during parsing, overflows its pending-message queue, fails to
+  navigate, misses a reveal or loses its renderer. It checks that a game-requested
+  navigation restores the sibling's presentation. Partial frames must retain
+  the healthy pixels and complete frames must resume when the sibling is ready.
 
 Only the crash check enables a temporary loopback debugging port. The runner
 targets the private helper's `bench/second` page with `Page.crash`; the consumer

@@ -63,6 +63,13 @@ namespace osfui::browser
 
 		void StartWriter() { m_outbound.Start(); }
 
+		// Install before starting either worker. Observers run on their respective pipe threads.
+		void SetWireObservers(std::function<void(const std::string&)> a_read, std::function<void(const std::string&)> a_write)
+		{
+			m_readObserver = std::move(a_read);
+			m_outbound.SetWriteObserver(std::move(a_write));
+		}
+
 		void StartReader()
 		{
 			if (!m_reader.joinable()) {
@@ -107,6 +114,7 @@ namespace osfui::browser
 		{
 			std::string payload;
 			while (m_pipe.ReadMessage(payload)) {
+				if (m_readObserver) m_readObserver(payload);
 				auto message = OSFUI::Json::Parse(payload);
 				if (!message) {
 					if (m_callbacks.onMalformed) m_callbacks.onMalformed();
@@ -130,6 +138,7 @@ namespace osfui::browser
 		}
 
 		Callbacks                    m_callbacks;
+		std::function<void(const std::string&)> m_readObserver;
 		Pipe                         m_pipe;
 		BoundedQueue<nlohmann::json> m_inbound;
 		PipeWriter                   m_outbound;

@@ -5,8 +5,8 @@
   Capture OSF UI process, CPU, memory, GPU, and frame-pacing evidence.
 
 .DESCRIPTION
-  Samples Starfield, the OSF UI browser host, and only the WebView2 processes
-  descended from that host. Optionally records a CPU/GPU WPR trace and a
+  Samples Starfield, its OSF UI browser hosts, and their WebView2 or CEF
+  descendants. Optionally records a CPU/GPU WPR trace and a
   PresentMon CSV. Captures are written beneath build/profiles/osfui by default.
 
 .PARAMETER Label
@@ -61,6 +61,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ProcessRoles.ps1')
 
 function Convert-ToSafeLabel([string] $Value)
 {
@@ -100,32 +101,8 @@ function Export-CaptureCsv([Collections.IEnumerable] $Rows, [string] $Path)
 function Get-OSFUIProcessInventory([int] $TargetGamePid)
 {
     $processes = @(Get-CimInstance Win32_Process -Filter (
-        "Name='Starfield.exe' OR Name='osfui_webview2_host.exe' OR Name='msedgewebview2.exe'"))
-
-    $roles = @{}
-    $roles[$TargetGamePid] = 'Game'
-
-    foreach ($process in $processes) {
-        if ($process.Name -ieq 'osfui_webview2_host.exe' -and
-            $process.CommandLine -match "(?:^|\s)--game-pid=$TargetGamePid(?:\s|$)") {
-            $roles[[int]$process.ProcessId] = 'OSFUIHost'
-        }
-    }
-
-    do {
-        $added = $false
-        foreach ($process in $processes) {
-            $processId = [int]$process.ProcessId
-            $parentPid = [int]$process.ParentProcessId
-            if ($roles.ContainsKey($processId) -or -not $roles.ContainsKey($parentPid)) {
-                continue
-            }
-            if ($process.Name -ieq 'msedgewebview2.exe') {
-                $roles[$processId] = 'WebView2'
-                $added = $true
-            }
-        }
-    } while ($added)
+        "Name='Starfield.exe' OR Name='osfui_webview2_host.exe' OR Name='msedgewebview2.exe' OR Name='osfui_cef_host.exe'"))
+    $roles = Get-OSFUIProcessRoles $TargetGamePid $processes
 
     foreach ($process in $processes) {
         $processId = [int]$process.ProcessId

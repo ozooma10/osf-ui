@@ -13,7 +13,10 @@
 			{
 				if (!captureSession) return;
 				const bool visible = captureVisibility.requested;
-				const std::uint32_t desiredHz = visible ? 60u : 4u;
+				// WGC rounds the minimum interval up to compositor ticks. A 60 Hz
+				// request on a 144 Hz desktop delivers only every third tick (~48 Hz).
+				// Keep acquisition independent of the 60 Hz single-view / 75 Hz multi-view publication target.
+				const std::uint32_t desiredHz = visible ? 120u : 4u;
 				if (captureCadenceHz == desiredHz) return;
 				if (visible) {
 					EnableCaptureTiming();
@@ -31,10 +34,11 @@
 						const auto applied = cadence.MinUpdateInterval();
 						captureCadenceHz = desiredHz;
 						log.Info(std::format(
-							"WGC cadence -> {} mode, up to {} Hz ({:.3f} ms)",
+							"WGC acquisition -> {} mode, up to {} Hz ({:.3f} ms){}",
 							visible ? "visible" : "hidden",
 							desiredHz,
-							std::chrono::duration<double, std::milli>(applied).count()));
+							std::chrono::duration<double, std::milli>(applied).count(),
+							visible ? "; texture publication 60 Hz for one visible view, 75 Hz for multiple" : ""));
 					} else {
 						captureCadenceHz = desiredHz;
 						log.Info("WGC explicit cadence control unavailable; using the system default");
@@ -79,22 +83,35 @@
 			void OnFrameArrived(const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& a_pool)
 			{
 				if (quit.load() || captureClosing) return;
+				auto* trace = captureTrace.Begin("capture", presentationEpoch);
+				CaptureTrace::Finish finish{ trace };
 				try {
 					const auto framePresentationEpoch = presentationEpoch;
 					const auto capturedFrame = a_pool.TryGetNextFrame();
+					if (trace) {
+						trace->acquired = CaptureTrace::Now();
+						if (capturedFrame) trace->sourceTime = capturedFrame.SystemRelativeTime().count();
+					}
 					if (!capturedFrame) return;
 					// Drain captures while hidden so the WGC pool stays current.
-					if (!captureVisibility.presented) return;
+					if (captureVisibility.presentedViews == 0) {
+						if (trace) trace->outcome = "hidden";
+						return;
+					}
 					if (!captureOpening.view.empty() &&
-						(framePresentationEpoch != captureOpening.epoch || AnyRevealPending())) return;
+						(framePresentationEpoch != captureOpening.epoch || AnyRevealPending())) {
+						if (trace) trace->outcome = "reveal";
+						return;
+					}
 					auto access = capturedFrame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
 					ComPtr<ID3D11Texture2D> source;
 					winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(&source)));
 					D3D11_TEXTURE2D_DESC desc{};
 					source->GetDesc(&desc);
-					PublishFrame(source.Get(), desc.Width, desc.Height, framePresentationEpoch);
+					PublishFrame(source.Get(), desc.Width, desc.Height, framePresentationEpoch, trace);
 					captureCallbackFailures = 0;
 				} catch (const winrt::hresult_error& a_error) {
+					if (trace) trace->outcome = "error";
 					// Preserve 2.0's tolerance of an isolated callback error. Device loss
 					// needs immediate recovery; persistent unknown failures still surface.
 					if (!osfui::browser::IsRetryableFailure("capture-frame", static_cast<std::uint32_t>(a_error.code().value)) &&

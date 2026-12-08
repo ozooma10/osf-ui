@@ -1,5 +1,41 @@
 # Profiling
 
+## Check a change against the budgets
+
+From the repository root, with Starfield closed, run the first command for a routine change. Run the second on a quiet Windows desktop for rendering, input or transport changes. It builds both browser helpers from the checkout before measuring them.
+
+```powershell
+pwsh tools/profiling/Test-Performance.ps1
+pwsh tools/profiling/Test-Performance.ps1 -Desktop -EveryRun -Web
+```
+
+`-Desktop` checks the process-private commit ceiling across each entire phase, including view creation, mode changes, warmup and steady rendering. A dedicated worker reads the memory counters for the benchmark job about 20 times a second, adding a small sampling cost outside the frame loop. The earlier `-SampleTransitionMemory` argument remains accepted. For output comparisons, use the [matched 1440p pixel and graphics checks](backend-bench/README.md#matched-webview2-quality-at-150).
+
+For a timing soak, use at least `-Seconds 30 -Warmup 3 -Repetitions 3`. With `-EveryRun`, a single repetition over a desktop limit fails the check. Phase results also record the bridge maximum, p99, late replies and the number above the configured p95 limit. See the [1440p timing investigation](../../docs/benchmarks/webview2-timing-1440p.md) and the [1440p memory comparison](../../docs/benchmarks/webview2-memory-1440p.md).
+
+The runner builds optimized fixtures with CMake and Visual Studio 2026 x64, runs the profiler tests, and retains raw samples, executable hashes, revision, machine and budget results under `build/performance/`. It needs PowerShell 7, Python 3 and the repository's nlohmann_json headers. Use `-JsonInclude` for an alternate include directory. The desktop build uses xmake and the project's browser SDKs. To measure an existing package, pass `-WebView2Host` and `-CefHost` with the exact executables.
+
+| Measurement | Workload | Budget statistic |
+| --- | --- | --- |
+| Native bridge | Two pumps with 256 parked events and 128 registered views. Replace a 512-item retained inventory and publish it to eight pages before and after hello | Median of 21 warmed batch means, µs per operation |
+| Input and frame transport | Encode mouse IPC, drain eight relative-pointer packets, publish/record/submit/retire a shared frame | Same batch statistic, CPU only |
+| World Screens | Read unchanged demand and rebind at 4,096 bindings across 64 views | Same batch statistic with engine doubles |
+| Page SDK and navigation (`-Web`) | Dispatch a 512-item state envelope through the shipped bridge and navigate a 512-button grid using the shipped gamepad helper | Median µs per update or focus move in headless Edge with DOM layout. Requires Node and Edge, optionally `OSFUI_EDGE_EXE` |
+| View cache | Prepare 1, 8, 32 and 128 providers on disk, change one provider, remove a stale entry | Elapsed ms for cold, changed and cleanup operations, and the median of seven warm preparations. CSV includes I/O counters |
+| Both desktop hosts | Startup, static menu, canvas, animated DOM, overlapping views, and menus with 10/30 Hz HUDs | Highest observed process-tree private commit and static-layer change rate. Median across repetitions for startup, shutdown, CPU, bridge p95, copy/wait p95, new frames/s, p95 gap between changes and HUD freshness |
+| In-game | Whole-game frame intervals for a matched save, camera, frame cap and UI state | PresentMon p95 and p99 in ms for each supplied capture |
+
+[budgets.json](budgets.json) contains editable starting limits. The desktop floor of 30 distinct animated frames/s, 8 ms bridge p95 and 16.67 ms consumer copy/wait p95 apply to each active scenario where measured. The game limits of 20 ms p95 and 25 ms p99 assume a 60 Hz target. Select a separate budget file with `-Budgets` for a different target. Keep limits fixed across a comparison and retain the raw samples to detect smaller regressions inside the ceilings.
+
+The checker exits **0** when the requested evidence passes, **1** on a budget miss, and **2** for invalid or missing measurements. Cache retries invalidate a timed run. A measurement or build failure also stops the runner. To check an existing desktop summary or an in-game capture:
+
+```powershell
+python tools/profiling/check_budgets.py --desktop build/backend-comparison/<run>/summary.json --every-run
+python tools/profiling/check_budgets.py --game build/profiles/osfui/<capture>/summary.json --report build/game-budget.json
+```
+
+For game-specific costs, record the closed UI, focused menu, animated HUD and (when enabled) a bound World Screen. Use WPR stacks for OSFUI.dll and the World Screens DLL, PresentMon for frame pacing and the lifecycle soak below for resource drift. The desktop fixtures measure isolated costs. Live engine hooks, D3D12 blending in Starfield, actual controller latency and long-session resource growth require a game capture.
+
 ## Desktop backend comparison
 
 For provider-density startup preparation, use the isolated
@@ -15,13 +51,14 @@ pwsh tools/profiling/Summarize-Backends.ps1 -RunDir build/backend-comparison/<ti
 
 ## In-game capture
 
-Measure OSF UI from outside the shipping DLL. `Capture-OSFUI.ps1` samples three roles and writes `summary.md` and `summary.json` to `build/profiles/osfui/<timestamp>-<label>/`.
+Measure OSF UI from outside the shipping DLL. `Capture-OSFUI.ps1` samples the following roles and writes `summary.md` and `summary.json` to `build/profiles/osfui/<timestamp>-<label>/`.
 
 | Role | Processes |
 | --- | --- |
 | `Game` | Starfield with the in-process `OSFUI.dll` compositor and runtime |
-| `OSFUIHost` | `osfui_webview2_host.exe`: WGC capture and the D3D11 copy into the shared texture ring |
+| `OSFUIHost` | Native WebView2 or CEF host for the selected game PID, including surface hosts |
 | `WebView2` | `msedgewebview2.exe` descendants of that host |
+| `CEF` | CEF subprocesses descending from the game’s CEF hosts |
 
 Sampled: CPU, working set, private bytes, handles, threads, I/O, per-process GPU engine occupancy, GPU memory, and NVIDIA power/clock/temperature when `nvidia-smi` exists. WPR adds CPU stacks and GPU queue activity. PresentMon (optional) adds frame-time, GPU-time, and latency percentiles.
 

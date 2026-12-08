@@ -30,7 +30,10 @@
 					environmentRequested = false;
 					return false;
 				}
-				const auto browserArguments = WebViewBrowserArguments();
+				const auto browserArguments = CompositionBrowserArguments(useNvidia158Composition);
+				if (useNvidia158Composition) {
+					log.Info("Requesting WebView2 158 NVIDIA composition options " + ToUtf8(kNvidia158CompositionOptions));
+				}
 				const auto optionsHr = environmentOptions->put_AdditionalBrowserArguments(
 					browserArguments.c_str());
 				if (FAILED(optionsHr)) {
@@ -129,7 +132,7 @@
 						a_view.domSeen = false;
 						CancelReveal(a_view);
 						a_view.captureWarm = false;
-						SuspendCdpInput(a_view);
+						a_view.cdp.Suspend();
 					}
 					return S_OK;
 				}
@@ -466,6 +469,7 @@
 					Callback<ICoreWebView2WebMessageReceivedEventHandler>(
 						[this, id, generation](ICoreWebView2*,
 							ICoreWebView2WebMessageReceivedEventArgs* a_args) -> HRESULT {
+							const auto callbackTick = bridgeTrace ? BridgeTrace::Tick() : 0;
 							return GuardComCallback("web-message", id, [&]() -> HRESULT {
 								auto* view = FindViewGeneration(id, generation);
 								if (!view) return S_OK;
@@ -521,6 +525,10 @@
 									!navigation.greeted && msg::IsPageGreeting(text)) {
 									navigation.greeted = true;
 									DrainQueuedViewWork(*view);
+								}
+								if (bridgeTrace && view->id == "bench/main") {
+									bridgeTrace->Page(BridgeTrace::Callback, text, callbackTick);
+									bridgeTrace->Page(BridgeTrace::Enqueue, text, BridgeTrace::Tick());
 								}
 								SendWire(msg::EncodeWebMessage(view->id, text), {});
 								return S_OK;
@@ -644,7 +652,7 @@
 								case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
 									view->domSeen = false;
 									view->documentNavigation = {};
-									SuspendCdpInput(*view);
+									view->cdp.Suspend();
 									Send(msg::ToJson(msg::LoadEvent{
 										.view = view->id,
 										.failed = true,

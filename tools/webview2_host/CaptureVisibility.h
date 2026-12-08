@@ -1,15 +1,18 @@
 #pragma once
 
+#include <cstddef>
+
 namespace osfui::webview2
 {
 	struct CaptureVisibility
 	{
-		bool requested{}, presented{}, complete{ true };
+		std::size_t presentedViews{};
+		bool requested{}, complete{ true };
 
 		void AddVisibleView(bool visualRevealed)
 		{
 			requested = true;
-			presented |= visualRevealed;
+			presentedViews += visualRevealed;
 			complete &= visualRevealed;
 		}
 	};

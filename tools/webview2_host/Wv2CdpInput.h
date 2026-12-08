@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace osfui::webview2
@@ -126,5 +127,35 @@ namespace osfui::webview2
 		std::map<std::pair<std::uint32_t, std::uint32_t>, msg::Keyboard> m_keys;
 	};
 
-	// WM_CHAR supplies UTF-16 units. Send only complete characters, even if a menu closes mid-pair.
+	struct CdpInputState
+	{
+		std::shared_ptr<CdpInputQueue> queue;
+		CdpPressedKeys keys;
+		std::optional<bool> focused;
+		bool composing{};
+
+		void Suspend()
+		{
+			if (queue) queue->Close();
+			*this = {};
+		}
+
+		void SetFocus(bool a_focused)
+		{
+			// A synchronous dispatch or overflow failure can suspend this view inside Push.
+			const auto input = queue;
+			if (!input || focused == a_focused) return;
+			focused = a_focused;
+			if (!a_focused) {
+				const bool cancelComposition = std::exchange(composing, false);
+				for (const auto& key : keys.ReleaseAll())
+					input->Push("Input.dispatchKeyEvent", CdpKeyParams(key));
+				if (cancelComposition) {
+					input->Push("Input.imeSetComposition", nlohmann::json{
+						{ "text", "" }, { "selectionStart", 0 }, { "selectionEnd", 0 } });
+				}
+			}
+			input->Push("Emulation.setFocusEmulationEnabled", nlohmann::json{ { "enabled", a_focused } });
+		}
+	};
 }

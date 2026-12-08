@@ -185,7 +185,7 @@ namespace OSFUI
 			// Prepend before Running: a Send that observes Running is ordered after the snapshot.
 			// Allow bootstrap headroom above kMaxOutbound so a full pre-connect/replay queue cannot
 			// kill a healthy helper on connect; stop or failure still closes the queue.
-			if (!outbound.Prepend(std::move(a_bootstrap), /*a_allowOverflow=*/true)) return false;
+			if (!outbound.SetBootstrap(std::move(a_bootstrap))) return false;
 			auto expected = Lifecycle::Starting;
 			return lifecycle.compare_exchange_strong(expected, Lifecycle::Running, std::memory_order_acq_rel);
 		}

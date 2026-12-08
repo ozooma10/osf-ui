@@ -17,6 +17,7 @@ namespace OSFUI
         std::uint64_t generation{}, nextFence{}, lastFrame{}, lastGeneration{};
         ID3D12Resource* destination{}; // Identity only; submitted copies retain resources.
         std::uint64_t destinationTag{};
+        bool requestedDestinationMatches{};
         ID3D12Resource* validatedOutput{}; // Validated against device + ring generation + dimensions.
         std::uint64_t validatedTag{}, validatedGeneration{};
         std::uint32_t validatedSlots{}, validatedWidth{}, validatedHeight{};
@@ -145,14 +146,6 @@ namespace OSFUI
             // A newly announced ring publishes under a new generation, so it never matches here.
             if (current && current->ringGeneration == lastGeneration && current->frameIndex == lastFrame &&
                 destination == output && destinationTag == tag && queue.Get() == onQueue) return status;
-            if (destination != output || destinationTag != tag) {
-                status.ready = false;
-                validatedOutput = nullptr;
-                validatedTag = 0;
-                validatedSlots = 0;
-                validatedWidth = 0;
-                validatedHeight = 0;
-            }
             if (status.failed || !output || !tag || !Setup(onQueue) || !Adopt()) return status;
             const auto produced = producer->GetCompletedValue();
             if (produced == UINT64_MAX) { status.ready = false; return status; } // dead host may recover
@@ -226,7 +219,16 @@ namespace OSFUI
     const std::shared_ptr<SharedFrameConsumer>& SurfaceFrames::Consumer() const { return m_impl->frames; }
     SurfaceFrames::SurfaceFrames(std::shared_ptr<SharedFrameConsumer> frames) : m_impl(std::make_unique<Impl>()) { m_impl->frames = std::move(frames); }
     SurfaceFrames::~SurfaceFrames() { if (!Idle()) (void)m_impl.release(); } // uncertain GPU completion pins resources until process exit
-    API::Surfaces::FrameStatus SurfaceFrames::Copy(ID3D12Resource* output, std::uint64_t tag, ID3D12CommandQueue* queue) { std::scoped_lock lock(m_impl->mutex); return m_impl->CopyTo(output, tag, queue); }
+    API::Surfaces::FrameStatus SurfaceFrames::Copy(ID3D12Resource* output, std::uint64_t tag, ID3D12CommandQueue* queue)
+    {
+        std::scoped_lock lock(m_impl->mutex);
+        auto status = m_impl->CopyTo(output, tag, queue);
+        // Readiness follows the last submitted destination. A rejected replacement
+        // must neither report that destination ready nor erase its completed frame.
+        m_impl->requestedDestinationMatches = output == m_impl->destination && tag == m_impl->destinationTag && queue == m_impl->queue.Get();
+        status.ready = status.ready && m_impl->requestedDestinationMatches;
+        return status;
+    }
     bool SurfaceFrames::Idle() { std::scoped_lock lock(m_impl->mutex); m_impl->Poll(); return m_impl->status.idle && !m_impl->frames->HasReads(); }
-    bool SurfaceFrames::Ready() { std::scoped_lock lock(m_impl->mutex); m_impl->Poll(); return m_impl->status.ready; }
+    bool SurfaceFrames::Ready() { std::scoped_lock lock(m_impl->mutex); m_impl->Poll(); return m_impl->status.ready && m_impl->requestedDestinationMatches; }
 }

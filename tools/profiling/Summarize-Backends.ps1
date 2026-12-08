@@ -4,16 +4,45 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $RunDir = [IO.Path]::GetFullPath($RunDir)
 $metadata = Get-Content -LiteralPath (Join-Path $RunDir 'metadata.json') -Raw | ConvertFrom-Json
+$phaseNames = @('idle','canvas','dom','three_views','mixed10','mixed30')
+if ($metadata.lifecycle -or $metadata.coldOpen) { throw 'Performance phases require a performance run.' }
 $runs = @()
 foreach ($directory in Get-ChildItem -LiteralPath $RunDir -Directory -Force) {
     if ($directory.Name -notmatch '^(cef|webview2)-(\d+)p-r(\d+)$') { continue }
     $backend = $Matches[1]
+    $height = [int]$Matches[2]
+    $repeat = [int]$Matches[3]
+    if ($backend -notin $metadata.backends -or $height -notin $metadata.heights -or
+        $repeat -lt 1 -or $repeat -gt $metadata.repetitions -or
+        $directory.Name -cne "$backend-${height}p-r$repeat") { throw "Unexpected run: $($directory.Name)" }
     if (Test-Path -LiteralPath (Join-Path $directory.FullName 'contention.json')) { throw "Game contention invalidated $($directory.Name)." }
     $file = Join-Path $directory.FullName 'result.json'
     if (-not (Test-Path -LiteralPath $file)) { throw "Missing result: $file" }
     $data = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
     if ($data.status -ne 'passed' -or -not $data.shutdown_clean -or $data.exit_code -ne 0) { throw "Failed run: $file" }
+    if ($data.height -ne $height -or $data.diagnostic_no_output -or
+        @($data.phases).Count -ne $phaseNames.Count -or
+        (Compare-Object $phaseNames @($data.phases.name)) -or
+        @($data.phases | Where-Object { $_.bridge_replies -lt 1 }).Count) { throw "Incomplete performance evidence: $file" }
     if (@($data.phases | Where-Object { $_.invalid_markers -ne 0 }).Count) { throw "Invalid rendered frames: $file" }
+    $accounting = @('bridge_sent','bridge_missing','bridge_replies_after_window')
+    if (@($data.phases | Where-Object {
+        $_.PSObject.Properties['bridge_sent'] -or $_.PSObject.Properties['bridge_missing'] -or
+        $_.PSObject.Properties['bridge_replies_after_window']
+    }).Count) {
+        foreach ($phase in $data.phases) {
+            foreach ($key in $accounting + 'bridge_replies') {
+                $field = $phase.PSObject.Properties[$key]
+                if (!$field -or ($field.Value -isnot [long] -and $field.Value -isnot [int]) -or $field.Value -lt 0) {
+                    throw "Invalid bridge count $key for $($phase.name) in $file"
+                }
+            }
+            if ($phase.bridge_missing -ne 0 -or $phase.bridge_sent -ne $phase.bridge_replies -or
+                $phase.bridge_replies_after_window -gt $phase.bridge_replies) {
+                throw "Incomplete bridge replies for $($phase.name) in $file"
+            }
+        }
+    }
     $runs += [pscustomobject]@{ backend=$backend; name=$directory.Name; data=$data }
 }
 $expected = $metadata.repetitions * @($metadata.heights).Count * @($metadata.backends).Count
@@ -28,7 +57,6 @@ function Stats($Values) {
 }
 $metrics = @('unique_fps','delivered_fps','cpu_core_percent','private_commit_mean_mib','private_commit_peak_mib','bridge_rtt_p50_ms','bridge_rtt_p95_ms','frame_interval_p95_ms','unique_interval_p95_ms','consumer_copy_p95_ms','gpu_engine_sum_mean_percent','processes')
 $rows = @(); $startup = @()
-$phaseNames = @($runs[0].data.phases | ForEach-Object { $_.name })
 foreach ($height in $metadata.heights) {
     foreach ($backend in $metadata.backends) {
         $selected = @($runs | Where-Object { $_.backend -eq $backend -and $_.data.height -eq $height })
@@ -37,6 +65,32 @@ foreach ($height in $metadata.heights) {
             $values = @($selected | ForEach-Object { $_.data.phases | Where-Object { $_.name -eq $phase } })
             $row = [ordered]@{ height=$height; backend=$backend; phase=$phase }
             foreach ($metric in $metrics) { $row[$metric] = Stats @($values | ForEach-Object { $_.$metric }) }
+            $row.bridge_replies_total = [long]($values.bridge_replies | Measure-Object -Sum).Sum
+            if (@($values | Where-Object { $_.PSObject.Properties['bridge_sent'] }).Count -eq $values.Count) {
+                $row.bridge_sent_total = [long]($values.bridge_sent | Measure-Object -Sum).Sum
+                $row.bridge_replies_after_window = [long]($values.bridge_replies_after_window | Measure-Object -Sum).Sum
+            }
+            if (@($values | Where-Object { $_.PSObject.Properties['bridge_rtt_p99_ms'] }).Count -eq $values.Count) {
+                $row.bridge_rtt_p99_ms = Stats @($values.bridge_rtt_p99_ms)
+                $row.bridge_rtt_max_ms = Stats @($values.bridge_rtt_max_ms)
+                if (@($values | Where-Object { $_.PSObject.Properties['bridge_rtt_threshold_ms'] }).Count -eq $values.Count) {
+                    $thresholds = @($values.bridge_rtt_threshold_ms | Sort-Object -Unique)
+                    if ($thresholds.Count -ne 1) { throw "Inconsistent bridge RTT threshold: $backend/$phase" }
+                    $row.bridge_rtt_threshold_ms = $thresholds[0]
+                    $row.bridge_replies_over_threshold = [long]($values.bridge_replies_over_threshold | Measure-Object -Sum).Sum
+                }
+            }
+            if ($metadata.PSObject.Properties['sampleTransitionMemory'] -and $metadata.sampleTransitionMemory) {
+                $peaks = foreach ($value in $values) {
+                    $trace = $value.transition_memory
+                    if (!$trace.samples.Count -or !$trace.peaks.phase -or !$trace.peaks.steady -or
+                        @($trace.samples | Where-Object { $_.processes -lt 1 -or $_.unreadable_processes -ne 0 }).Count) {
+                        throw "Incomplete job memory samples: $backend/$phase"
+                    }
+                    $trace.peaks.phase.private_commit_mib
+                }
+                $row.phase_private_commit_peak_mib = Stats @($peaks)
+            }
             if ($phase -in 'mixed10','mixed30') {
                 if (@($values | Where-Object { $_.PSObject.Properties.Name -contains 'invalid_hud_pixels' -and $_.invalid_hud_pixels -ne 0 }).Count) { throw "Incorrect HUD erase pixels: $backend/$phase" }
                 $row.layers = @(foreach ($layer in 'menu','hud','static_overlay') {
@@ -78,6 +132,21 @@ foreach ($height in $metadata.heights) {
         }
     }
     $null=$html.Append('</tbody></table></div>')
+    $tailRows = @($rows | Where-Object { $_.height -eq $height -and
+        ($_.PSObject.Properties['bridge_rtt_p99_ms'] -or $_.PSObject.Properties['bridge_replies_after_window']) })
+    if ($tailRows.Count) {
+        $null=$html.Append('<h3>Bridge latency across repetitions</h3><table><tr><th>Workload</th><th>Backend</th><th>Median p99 (ms)</th><th>Slowest reply (ms)</th><th>Replies over threshold</th><th>Replies after phase end</th></tr>')
+        foreach ($row in $tailRows) {
+            $slow = if ($row.PSObject.Properties['bridge_replies_over_threshold']) {
+                "$($row.bridge_replies_over_threshold) / $($row.bridge_replies_total) over $($row.bridge_rtt_threshold_ms) ms"
+            } else { 'unavailable' }
+            $p99 = if ($row.PSObject.Properties['bridge_rtt_p99_ms']) { Cell $row.bridge_rtt_p99_ms } else { Cell $null }
+            $maximum = if ($row.PSObject.Properties['bridge_rtt_max_ms']) { '{0:N2}' -f $row.bridge_rtt_max_ms.max } else { 'unavailable' }
+            $late = if ($row.PSObject.Properties['bridge_replies_after_window']) { $row.bridge_replies_after_window } else { 'unavailable' }
+            $null=$html.Append("<tr><td>$($row.phase)</td><td>$($row.backend)</td>$p99<td>$maximum</td><td>$slow</td><td>$late</td></tr>")
+        }
+        $null=$html.Append('</table>')
+    }
     if ('mixed10' -in $phaseNames) {
         $null=$html.Append('<h3>Mixed-view freshness by layer</h3><table><tr><th>Workload / layer</th><th>Backend</th><th>New frames/s</th><th>Gap p95 (ms)</th></tr>')
         foreach ($row in @($rows | Where-Object { $_.height -eq $height -and $_.phase -in 'mixed10','mixed30' })) {
@@ -96,7 +165,7 @@ $null=$html.Append('<h2>Fresh-profile startup and shutdown</h2><table><thead><tr
 foreach ($row in $startup) { $null=$html.Append("<tr class='$($row.backend)'><td>$($row.height)p</td><td>$(Encode $row.runtime)</td>$(Cell $row.first_content_ms)$(Cell $row.shutdown_ms)</tr>") }
 $null=$html.Append(@'
 </tbody></table><h2>Method and limits</h2><ul>
-<li>Identical local pages, viewport size, profiles created fresh per session, and default production helpers. Order alternates by repetition. OS disk caches are warm; startup is not a cold-boot measurement. CEF 150 and installed WebView2 155 use different Chromium versions.</li>
+<li>Each session uses the same local pages and viewport with a fresh profile. Backend order alternates by repetition. The startup table records the actual browser runtime versions. OS disk caches are warm.</li>
 <li>Canvas: 700 moving translucent circles at a target 60 updates/s. Animated menu: 160 DOM cards with transforms and bar-width changes. Three-view case renders three full-size overlapping canvas documents; visible frame counts describe the topmost output.</li>
 <li>Mixed cases: animated menu at 60 Hz, small transparent HUD at 10 or 30 Hz, and a static translucent overlay. Each layer has a separate visible marker. The main table reports menu freshness; the layer table reports all three. Static-overlay changes must remain zero. This is a synthetic workload, not a measured content mod.</li>
 <li>All phases include a 10 Hz bridge echo and a 1 Hz page statistics message. Static mode has no pixel changes but retains a lightweight requestAnimationFrame callback. Developer mode is off.</li>

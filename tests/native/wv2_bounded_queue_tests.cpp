@@ -57,6 +57,24 @@ int main()
 	CHECK(queue.TryPop(item) && item.value == 2);
 	CHECK(queue.TryPop(item) && item.value == 3);
 
+	// The connection snapshot alone can exceed this capacity. A producer racing the
+	// new writer still has room for its normal traffic and cannot displace the snapshot.
+	CHECK(queue.Push(5) == Result::Queued);
+	CHECK(queue.SetBootstrap({ {1, {}}, {2, {}}, {3, {}}, {4, {}} }));
+	CHECK(!queue.SetBootstrap({ {99, {}} }));
+	CHECK(queue.Push(6) == Result::Queued);
+	CHECK(queue.WaitPop(item) && item.value == 1);
+	CHECK(queue.Push(7) == Result::Queued);
+	CHECK(queue.Push(8) == Result::Full);
+	for (int expected = 2; expected <= 7; ++expected) {
+		CHECK(queue.TryPop(item) && item.value == expected);
+	}
+	CHECK(queue.Size() == 0);
+	CHECK(queue.SetBootstrap({ {1, {}}, {2, {}} }));
+	CHECK(queue.TryPop(item) && item.value == 1);
+	queue.Reset();
+	CHECK(!queue.TryPop(item));
+
 	std::atomic_bool waiterReturned{ false };
 	std::thread waiter([&] {
 		Queue::Item ignored;
@@ -67,6 +85,7 @@ int main()
 	queue.Close();
 	waiter.join();
 	CHECK(waiterReturned.load());
+	CHECK(!queue.SetBootstrap({ {1, {}} }));
 	CHECK(queue.Push(9) == Result::Closed);
 
 	queue.Reset();

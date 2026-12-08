@@ -229,7 +229,6 @@ namespace osfui::cefhost
         CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
         CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
         void OnAfterCreated(CefRefPtr<CefBrowser> value) override { browser = value; }
-        bool DoClose(CefRefPtr<CefBrowser>) override { return !closing; }
         void OnBeforeClose(CefRefPtr<CefBrowser>) override;
         bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&, const CefString&,
             cef_window_open_disposition_t, bool, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>&,
@@ -302,13 +301,15 @@ namespace osfui::cefhost
         UINT width{ 1 }, height{ 1 }, viewportWidth{ 1 }, viewportHeight{ 1 };
         HWND gameWindow{};
         std::uint64_t epoch{}, revealSerial{};
-        bool initialized{}, stopping{}, focus{}, windowActive{}, pointerEnabled{};
+        std::atomic_bool initialized{};
+        bool stopping{}, focus{}, windowActive{}, pointerEnabled{};
         std::atomic_bool messageTaskQueued{};
         std::shared_ptr<std::atomic_bool> tasksAlive = std::make_shared<std::atomic_bool>(true);
         // Repeated state coalesces at the tail; outbound writes never run on the UI thread.
         browser::HostTransport transport{ kMaxGameMessages, {
             .onWake = [this] { QueueMessages(); },
-            .onWriteFailed = [this] { QueueMessages(); },
+            // The writer starts before CefInitialize. Maintenance observes an earlier disconnect on startup.
+            .onWriteFailed = [this] { if (initialized.load()) QueueMessages(); },
         } };
         FrameSchedule output;
         FrameTimer frameTimer;
@@ -431,16 +432,15 @@ namespace osfui::cefhost
                     .description = "Navigation blocked by content policy", .code = E_ACCESSDENIED }));
                 return;
             }
-            if (found != views.end()) {
-                auto& view = *found->second;
-                view.ResetDocument(true);
-                if (view.browser) {
-                    if (auto frame = view.browser->GetMainFrame()) frame->LoadURL(url);
-                }
+            auto view = found != views.end() ? found->second : CefRefPtr<View>(new View(*this, nav,
+                std::filesystem::path(ToWide(nav.legacy ? init.legacyViewsPath : init.viewsPath))));
+            if (view->browser) {
+                view->ResetDocument(true);
+                if (auto frame = view->browser->GetMainFrame()) frame->LoadURL(url);
+                else Send(msg::ToJson(msg::LoadEvent{ .view = nav.id, .failed = true, .url = url,
+                    .description = "CEF main frame is unavailable for navigation", .code = E_UNEXPECTED }));
                 return;
             }
-            auto view = CefRefPtr<View>(new View(*this, nav,
-                std::filesystem::path(ToWide(nav.legacy ? init.legacyViewsPath : init.viewsPath))));
             CefWindowInfo window;
             window.SetAsWindowless(gameWindow);
             window.shared_texture_enabled = true;
@@ -450,13 +450,12 @@ namespace osfui::cefhost
             auto extra = CefDictionaryValue::Create();
             extra->SetString("view", nav.id); extra->SetBool("legacy", nav.legacy);
             extra->SetBool("devMode", init.devMode);
-            views.emplace(nav.id, view);
-            orderDirty = true;
+            if (found == views.end()) { views.emplace(nav.id, view); orderDirty = true; }
             auto browser = CefBrowserHost::CreateBrowserSync(window, view, url, settings, extra, nullptr);
             if (!browser) { views.erase(nav.id); orderDirty = true; Fatal("cef-browser", E_FAIL, "CEF browser creation failed: " + nav.id); return; }
             // Hidden documents may load and receive bridge messages without
             // allocating/copying full-size paint surfaces until they are shown.
-            browser->GetHost()->WasHidden(true);
+            browser->GetHost()->WasHidden(view->hidden);
             browser->GetHost()->SetFocus(false);
         }
         void InvalidateGeometry()
@@ -663,8 +662,18 @@ namespace osfui::cefhost
     { return true; }
     void View::OnBeforeClose(CefRefPtr<CefBrowser>)
     {
-        closing = true; loaded = false; webMessagesReady = false;
-        browser = nullptr; surface.Clear(); popup.Clear();
+        browser = nullptr;
+        loaded = webMessagesReady = false;
+        ClearSurfaces();
+        if (!closing) {
+            // A document can close its own windowless browser. Keep the game's view
+            // and presentation state for the retry, and compose ready siblings meanwhile.
+            keys.clear(); mouseButtons = 0; clickCount = 0; clickButton = -1;
+            reveal.Reset(); loadState = {};
+            owner.MarkDirty();
+            owner.Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = true,
+                .description = "CEF browser closed unexpectedly", .code = E_UNEXPECTED }));
+        }
         owner.Post([host = &owner] { host->CheckShutdown(); });
     }
     void View::GetViewRect(CefRefPtr<CefBrowser>, CefRect& rect)

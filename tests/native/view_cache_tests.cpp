@@ -8,7 +8,9 @@
 #include <cassert>
 #include <chrono>
 #include <fstream>
+#include <future>
 #include <iostream>
+#include <thread>
 
 namespace
 {
@@ -129,6 +131,27 @@ int main()
 	assert(fs::exists(unrelated));
 
 #ifdef _WIN32
+	// A short-lived open asset can prevent the directory rename that publishes a mod.
+	// Wait until its replacement has been staged, then release the previous asset.
+	const auto busySource = root / "busy-source";
+	const auto busyCache = root / "busy-cache";
+	Write(busySource / "mod" / "page.js", "old");
+	const auto beforeBusy = OSFUI::ViewCache::PrepareMods(busySource, busyCache, "v1", "first", error);
+	assert(beforeBusy && error.empty());
+	Write(busySource / "mod" / "page.js", "replacement");
+	std::ifstream openAsset(beforeBusy->root / "mod" / "page.js", std::ios::binary);
+	assert(openAsset.is_open());
+	auto publish = std::async(std::launch::async, [&] {
+		return OSFUI::ViewCache::PrepareMods(busySource, busyCache, "v1", "busy", error);
+	});
+	const auto staged = busyCache / "staging-busy-0" / OSFUI::ViewCache::kCompleteMarker;
+	while (publish.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready && !fs::exists(staged)) {}
+	std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	openAsset.close();
+	const auto replacement = publish.get();
+	assert(replacement && error.empty());
+	assert(Read(replacement->root / "mod" / "page.js") == "replacement");
+
 	// A generation held open (e.g. by a lingering Chromium child) survives scavenging but is
 	// demoted to incomplete, so a partially deleted copy is rebuilt rather than reused.
 	const auto lockedCache = root / "locked-cache";

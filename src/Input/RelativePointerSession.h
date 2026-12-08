@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -9,7 +10,7 @@
 
 namespace OSFUI
 {
-	// Runtime owns the session and dispatches native callbacks; WndProc only uses the atomic producers.
+	// Runtime owns the session and dispatches native callbacks. WndProc submits input only.
 	class RelativePointerSession
 	{
 	public:
@@ -27,33 +28,21 @@ namespace OSFUI
 		void RequestCancel();
 
 	private:
-		enum class Stop : std::uint64_t
+		enum class Stop { kNone, kEnd, kCancel };
+		struct Input
 		{
-			kNone = 0,
-			kEnd = 1,
-			kCancel = 2,
+			float dx{}, dy{}, wheel{};
+			Stop stop{};
 		};
-		static constexpr std::uint64_t kStopMask = 0x3ull;
-		static constexpr std::uint64_t kActiveBit = 0x4ull;
-		static constexpr std::uint64_t kGenShift = 3;
-
-		static constexpr std::uint64_t PackState(std::uint64_t a_gen, bool a_active, Stop a_stop) noexcept
-		{
-			return (a_gen << kGenShift) | (a_active ? kActiveBit : 0ull) | static_cast<std::uint64_t>(a_stop);
-		}
-		static constexpr bool IsActiveState(std::uint64_t a_state) noexcept { return (a_state & kActiveBit) != 0; }
-		static constexpr Stop StopOf(std::uint64_t a_state) noexcept { return static_cast<Stop>(a_state & kStopMask); }
-
-		void RequestStop(Stop a_stop);
-		void ClearState(bool a_advanceGeneration = false);
-		Stop TakeStop();
+		bool Submit(Input a_input);
+		Input TakeInput(bool a_close);
+		bool DispatchMotion(const Input& a_input);
 		void Finish(API::RelativePointerPhase a_phase);
 
-		// Packs (generation << 3) | activeBit | stop so RequestStop can never clobber a newer Begin.
-		std::atomic<std::uint64_t> m_state{ 0 };
-		std::atomic<float> m_dx{ 0.0f };
-		std::atomic<float> m_dy{ 0.0f };
-		std::atomic<float> m_wheel{ 0.0f };
+		std::uint64_t m_nextSession{1}; // runtime-owned
+		std::atomic<std::uint64_t> m_activeSession{}; // zero lets uncaptured WndProc input bypass the lock
+		std::mutex m_inputMutex; // never held across a callback
+		Input m_input;
 		std::string m_view;  // runtime-owned
 	};
 }

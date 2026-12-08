@@ -149,6 +149,21 @@ namespace OSFUI::ViewCache
 			return out.good();
 		}
 
+		void RenameForPublish(const std::filesystem::path& a_from, const std::filesystem::path& a_to,
+			std::error_code& a_ec)
+		{
+			std::filesystem::rename(a_from, a_to, a_ec);
+#ifdef _WIN32
+			// On Windows, even a brief reader of a child file can prevent its parent from being renamed.
+			// Keep the verified staging tree and retry just the rename on this preparation worker.
+			for (const auto delayMs : { 5, 15, 40, 100 }) {
+				if (a_ec != std::errc::permission_denied && a_ec != std::errc::device_or_resource_busy) break;
+				std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+				std::filesystem::rename(a_from, a_to, a_ec);
+			}
+#endif
+		}
+
 		// The old entry survives until the new one is published, and is restored on failure.
 		bool ReplaceEntry(const std::filesystem::path& a_staging, const std::filesystem::path& a_destination,
 			std::string& a_error)
@@ -161,15 +176,15 @@ namespace OSFUI::ViewCache
 			const bool hadPrevious = std::filesystem::exists(a_destination, ec);
 			if (ec) return Fail(a_error, a_destination, ec);
 			if (hadPrevious) {
-				std::filesystem::rename(a_destination, previous, ec);
+				RenameForPublish(a_destination, previous, ec);
 				if (ec) return Fail(a_error, a_destination, ec);
 			}
-			std::filesystem::rename(a_staging, a_destination, ec);
+			RenameForPublish(a_staging, a_destination, ec);
 			if (!ec) return true;  // Scavenge removes the previous snapshot after the complete root is ready.
 			Fail(a_error, a_destination, ec);
 			if (hadPrevious) {
 				std::error_code restoreError;
-				std::filesystem::rename(previous, a_destination, restoreError);
+				RenameForPublish(previous, a_destination, restoreError);
 				if (restoreError) a_error += "; could not restore previous cache: " + restoreError.message();
 			}
 			return false;

@@ -66,6 +66,9 @@ namespace osfui::browser
 		PipeWriter(const PipeWriter&) = delete;
 		PipeWriter& operator=(const PipeWriter&) = delete;
 
+		// Install before Start. Runs on the writer after dequeue and before the framed write.
+		void SetWriteObserver(std::function<void(const std::string&)> a_observer) { m_writeObserver = std::move(a_observer); }
+
 		// Single-use. Start/Stop belong to the host owner; producers may enqueue concurrently.
 		void Start()
 		{
@@ -145,6 +148,7 @@ namespace osfui::browser
 					m_queue.pop_front();
 					m_queuedBytes -= message.payload.size();
 				}
+				if (m_writeObserver) m_writeObserver(message.payload);
 				if (m_pipe.WriteMessage(message.payload) != Pipe::WriteResult::Written) {
 					bool notify = false;
 					{
@@ -168,6 +172,7 @@ namespace osfui::browser
 
 		Pipe& m_pipe;
 		std::function<void()> m_failed; // Must only signal the owner, not stop/join this writer.
+		std::function<void(const std::string&)> m_writeObserver;
 		const std::size_t m_maxMessages, m_maxBytes; // Queued payloads; at most one more is in flight.
 		std::mutex m_mutex;
 		std::condition_variable m_ready, m_done;

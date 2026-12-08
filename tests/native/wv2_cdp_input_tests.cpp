@@ -3,11 +3,42 @@
 #include <cassert>
 #include <iostream>
 
+#ifdef NDEBUG
+#error Native test assertions must be enabled
+#endif
+
 using namespace osfui::browser;
 using namespace osfui::webview2;
 
 int main()
 {
+	// Hiding a focused view releases held keys, cancels IME and revokes focus in order.
+	// A synchronous COM failure on the first release can remove the view's only queue.
+	for (const bool failRelease : { false, true }) {
+		CdpInputState state;
+		std::vector<std::string> calls;
+		state.queue = std::make_shared<CdpInputQueue>(
+			[&](const std::string& method, const nlohmann::json& params, auto done) {
+				calls.push_back(method);
+				if (method == "Input.dispatchKeyEvent") assert(params["type"] == "keyUp");
+				done(!failRelease);
+			},
+			[&] { state.Suspend(); });
+		state.focused = true;
+		state.composing = true;
+		state.keys.Observe(msg::Keyboard{ .vk = 65, .down = true });
+		state.keys.Observe(msg::Keyboard{ .vk = 66, .down = true });
+		state.SetFocus(false);
+		if (failRelease) {
+			assert(!state.queue && !state.focused.has_value());
+			assert(calls == std::vector<std::string>{ "Input.dispatchKeyEvent" });
+		} else {
+			assert(state.focused == false);
+			assert((calls == std::vector<std::string>{ "Input.dispatchKeyEvent", "Input.dispatchKeyEvent",
+				"Input.imeSetComposition", "Emulation.setFocusEmulationEnabled" }));
+		}
+		assert(!state.composing && state.keys.ReleaseAll().empty());
+	}
 	{
 		// A browser decision and its input tap must finish before a later key.
 		std::vector<std::string> ordered;

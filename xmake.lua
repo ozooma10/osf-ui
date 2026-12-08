@@ -214,7 +214,8 @@ local function native_test(name, files, opts)
     target(name)
         set_kind("binary")
         set_default(false)
-        add_undefines("NDEBUG")
+        -- mode.releasedbg sets NDEBUG after target undefines on the command line.
+        add_forceincludes(path.join(os.projectdir(), "tests/native/stubs/test_assertions.h"))
         add_files(table.unpack(files))
         if opts.includes then add_includedirs(table.unpack(opts.includes)) end
         if not opts.isolated then
@@ -264,6 +265,8 @@ for _, suite in ipairs({
     {"settings_client", join({"src/Dependency/OSFSettingsClient.cpp"}, bridge), {rundir = true}},
     {"settings_view_example", join({"examples/settings-view/src/SettingsViewConsumer.cpp"}, bridge)},
     {"shared_frame_state"},
+    {"surface_frames", {"src/Surfaces/SurfaceFrames.cpp", "src/Render/SharedFrameConsumer.cpp"},
+        {includes = {"src"}, syslinks = {"d3d12", "dxgi"}}},
     {"texture_ring_slots"},
     {"view_cache", {"src/Views/ViewCache.cpp"}},
     {"view_manifest", manifest, {defines = {"OSFUI_WORLD_VIEWS=1"}}},

@@ -9,7 +9,23 @@
   const cards=[...document.querySelectorAll('.card')], canvas=document.querySelector('#scene'), ctx=canvas.getContext('2d');
   const markerCanvas=document.querySelector('#marker'), marker=markerCanvas.getContext('2d');
   const view=location.pathname.split('/')[2], layer=['main','second','third'].indexOf(view);
-  let mode='idle',serial=0x110000,frames=0,next=0,angle=0;
+  let mode='idle',serial=0x110000,frames=0,next=0,angle=0,verifyQuality=false;
+  let traceTiming=false,rafTimes=[],drawTimes=[];
+  let bridgeTaskObserver, bridgeTasks, bridgeTasksSince, bridgeTasksDropped, bridgePostReturns;
+  function saveBridgeTasks(entries){
+    for(const entry of entries){
+      if(bridgeTasks.length<128)bridgeTasks.push([entry.startTime,entry.duration,entry.name]);
+      else bridgeTasksDropped++;
+    }
+  }
+  function observeBridgeTasks(){
+    if(bridgeTasks!==undefined)return;
+    bridgeTasks=[];bridgePostReturns=[];bridgeTasksSince=performance.now();bridgeTasksDropped=0;
+    if(window.PerformanceObserver?.supportedEntryTypes?.includes('longtask')){
+      bridgeTaskObserver=new PerformanceObserver(list=>saveBridgeTasks(list.getEntries()));
+      bridgeTaskObserver.observe({type:'longtask'});
+    }
+  }
   function mark(){
     serial=(serial+1)&0xffffff;
     // Eight RGB blocks carry three bits each. Wide binary channel ranges also
@@ -23,6 +39,24 @@
   function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);}
   resize();addEventListener('resize',resize);
   function send(name,payload){api.postMessage(JSON.stringify({kind:'send',name,payload}));}
+  function geometry(){
+    const bounds=canvas.getBoundingClientRect(),markBounds=markerCanvas.getBoundingClientRect(), transform=ctx.getTransform();
+    return {dpr:devicePixelRatio,width:innerWidth,height:innerHeight,canvas:[canvas.width,canvas.height],
+      canvas_css:[bounds.width,bounds.height],transform:[transform.a,transform.b,transform.c,transform.d,transform.e,transform.f],
+      marker:[markerCanvas.width,markerCanvas.height],marker_css:[markBounds.width,markBounds.height]};
+  }
+  function quality(){
+    ctx.fillStyle=['#000','rgba(255,255,255,.5)','rgba(64,64,64,.5)'][layer];
+    ctx.fillRect(layer===2?256:0,64,layer===0?768:512,64);
+    if(layer===1)ctx.fillRect(896,64,32,64);
+    // Black and white alternate at the final texture's pixel pitch. Keep the
+    // normal DPR-scaled scene canvas, transform, CSS dimensions and filtering.
+    const left=64+layer*320,top=256;
+    ctx.fillStyle='#000';ctx.fillRect(left,top,24,24);ctx.fillStyle='#fff';
+    for(let x=1;x<24;x+=2)ctx.fillRect(left+x,top,1,8);
+    for(let y=9;y<16;y+=2)ctx.fillRect(left,top+y,24,1);
+    for(let y=16;y<24;y++)for(let x=1-(y%2);x<24;x+=2)ctx.fillRect(left+x,top+y,1,1);
+  }
   function layers(){
     const view=location.pathname.split('/')[2];
     ctx.clearRect(0,0,innerWidth,innerHeight);
@@ -30,20 +64,38 @@
     ctx.fillStyle=view==='main'?'#000000':view==='second'?'rgba(255,255,255,.5)':'rgba(64,64,64,.5)';
     ctx.fillRect(view==='third'?innerWidth/3:0,0,view==='main'?innerWidth:innerWidth*2/3,innerHeight);
   }
-  api.onMessage=text=>{const m=JSON.parse(text);if(m.name==='bench.ping')send('bench.pong',m.payload);
+  api.onMessage=text=>{const m=JSON.parse(text);if(m.name==='bench.ping'){
+      if(m.payload.bridge_trace){
+        const received=performance.now();
+        const traceMark='osfui.pong.'+m.payload.id;
+        performance.mark(traceMark+'.begin');
+        send('bench.pong',{...m.payload,page_origin_ms:performance.timeOrigin,page_received_ms:received,page_sent_ms:performance.now()});
+        const posted=performance.now();
+        // Correlate this exact return with Chromium thread tasks in an optional trace.
+        performance.mark(traceMark);
+        performance.clearMarks(traceMark+'.begin');
+        performance.clearMarks(traceMark);
+        observeBridgeTasks();
+        if(bridgePostReturns.length<128)bridgePostReturns.push([m.payload.id,posted]);
+      }else send('bench.pong',m.payload);}
     if(m.name==='bench.marker'){serial=m.payload.serial-1;mark();}
     if(m.name==='bench.mode'){
       mode=m.payload.mode;frames=0;next=0;angle=0;
+      verifyQuality=m.payload.verifyQuality===true;
+      traceTiming=m.payload.traceTiming===true;rafTimes=[];drawTimes=[];
       const mixed=mode.startsWith('mixed');
       markerCanvas.style.left=mixed?(layer*100/3)+'%':'0';
       if(mixed)serial=0x110000+layer*0x10000;
-      panel.style.display=(mixed?layer!==0:['canvas','layers','pulse'].includes(mode))?'none':'block';
+      if(mode==='quality'){serial=0x140000+layer*0x10000;markerCanvas.style.left=(layer*128)+'px';}
+      panel.style.display=(mixed?layer!==0:['canvas','layers','pulse','quality'].includes(mode))?'none':'block';
       ctx.clearRect(0,0,innerWidth,innerHeight);cards.forEach(c=>c.style.transform='');
       if(mode==='layers')layers();
+      if(mode==='quality')quality();
       if(mixed&&layer===2){ctx.fillStyle='rgba(40,120,220,.5)';ctx.fillRect(innerWidth-280,80,240,120);}
-      mark();send('bench.modeReady',{mode});}}
+      mark();send('bench.modeReady',verifyQuality?{mode,...geometry()}:{mode});}}
   function tick(now){requestAnimationFrame(tick);const mixed=mode.startsWith('mixed');
-    if(mode==='idle'||mode==='layers'||(mixed&&layer===2))return;
+    if(traceTiming)rafTimes.push(Math.round(now*1000));
+    if(mode==='idle'||mode==='layers'||mode==='quality'||(mixed&&layer===2))return;
     const rate=mixed&&layer===1?(mode==='mixed10'?10:30):60;
     if(now+0.5<next)return;next=Math.max(next+1000/rate,now-1000/rate);angle+=1/rate;
     if(mode==='canvas'){ctx.fillStyle='#101b29';ctx.fillRect(0,0,innerWidth,innerHeight);for(let i=0;i<700;i++){const x=(i*97+angle*(30+i%80))%innerWidth,y=(i*53+Math.sin(angle+i)*60+innerHeight)%innerHeight;ctx.fillStyle='hsl('+(i*17%360)+' 65% 55% / .7)';ctx.beginPath();ctx.arc(x,y,8+i%22,0,Math.PI*2);ctx.fill();}}
@@ -55,9 +107,26 @@
       ctx.fillRect(innerWidth/3+8,48,(serial+1)&1?80:240,40);
     }
     else if(mode==='dom'||mixed){for(let i=0;i<cards.length;i++){cards[i].style.transform='translateX('+Math.sin(angle*3+i)*12+'px)';cards[i].querySelector('.bar').style.width=(50+40*Math.sin(angle+i))+'%';}}
-    frames++;mark();}
+    frames++;mark();
+    if(traceTiming)drawTimes.push([serial,Math.round(now*1000),Math.round(performance.now()*1000)]);}
   requestAnimationFrame(tick);mark();
-  setInterval(()=>{send('bench.stats',{mode,frames,serial,dpr:devicePixelRatio,width:innerWidth,height:innerHeight});frames=0;},1000);
+  setInterval(()=>{
+    const stats={mode,frames,serial,...(verifyQuality?geometry():{dpr:devicePixelRatio,width:innerWidth,height:innerHeight})};
+    if(bridgeTasks!==undefined){
+      if(bridgeTaskObserver)saveBridgeTasks(bridgeTaskObserver.takeRecords());
+      const through=performance.now();
+      stats.bridge_long_tasks={time_origin_ms:performance.timeOrigin,supported:!!bridgeTaskObserver,
+        from_ms:bridgeTasksSince,through_ms:through,dropped:bridgeTasksDropped,entries:bridgeTasks};
+      stats.bridge_post_returns=bridgePostReturns;
+      bridgeTasks=[];bridgePostReturns=[];bridgeTasksSince=through;bridgeTasksDropped=0;
+    }
+    if(traceTiming){
+      stats.timing={time_origin_ms:performance.timeOrigin,sent_us:Math.round(performance.now()*1000),
+        raf_us:rafTimes,draws:drawTimes};
+      rafTimes=[];drawTimes=[];
+    }
+    send('bench.stats',stats);frames=0;
+  },1000);
   send('bench.ready',{});
 })();
 </script></body></html>

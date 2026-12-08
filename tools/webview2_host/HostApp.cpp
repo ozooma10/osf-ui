@@ -1,9 +1,13 @@
 #include "HostApp.h"
+#include "BridgeTrace.h"
 #include "EmbeddedScripts.h"
 #include "FormControls.h"
 #include "DocumentNavigation.h"
 #include "CaptureTiming.h"
+#include "CaptureTrace.h"
+#include "PublicationCadence.h"
 #include "CaptureVisibility.h"
+#include "CompositionPolicy.h"
 
 #include "Core/Ids.h"
 #include "Core/Json.h"
@@ -132,6 +136,7 @@ namespace osfui::webview2
 
 			HANDLE      gameProcess{ nullptr };
 			HANDLE      wakeEvent{ nullptr };
+			std::unique_ptr<BridgeTrace> bridgeTrace;
 			HostTransport transport{ kMaxGameMessages, {
 				.onWake = [this] { if (wakeEvent) ::SetEvent(wakeEvent); },
 				.onWriteFailed = [this] { if (wakeEvent) ::SetEvent(wakeEvent); },
@@ -228,10 +233,7 @@ namespace osfui::webview2
 				std::optional<std::wstring> pendingNavigate;
 				PendingMessages queuedPostWeb;
 				std::uint8_t mouseButtons{ 0 }; // Bit i = pipe button i.
-				std::shared_ptr<CdpInputQueue> cdpInput;
-				CdpPressedKeys cdpKeys;
-				std::optional<bool> cdpFocused;
-				bool cdpComposition{ false };
+				CdpInputState cdp;
 			};
 			std::vector<std::unique_ptr<View>> views;  // creation order (= z tie-break)
 			std::vector<View*> pendingReveals;
@@ -267,13 +269,16 @@ namespace osfui::webview2
 			CaptureVisibility captureVisibility;
 			std::uint32_t      captureCadenceHz{ 0 };
 			CaptureTiming     captureTiming;
+			CaptureTrace      captureTrace;
+			PublicationCadence publicationCadence;
+			std::int64_t      pendingTraceSourceTime{};
 
 			TextureRing                ring;
 			bool                       lastFrameComplete{ false };
 			std::uint64_t              presentationEpoch{ 0 };
 			std::uint64_t consumeLagDrops{ 0 };
 			ComPtr<ID3D11Texture2D> pendingCapture; // one owned latest-wins copy
-			std::uint64_t pendingCaptureEpoch{ 0 };
+			std::optional<std::uint64_t> pendingCaptureEpoch;
 			struct CaptureOpening
 			{
 				std::string view;
@@ -283,6 +288,8 @@ namespace osfui::webview2
 
 			ComPtr<ICoreWebView2Environment> environment;
 			bool environmentRequested{ false };
+			std::string runtimeVersion{ "unknown" };
+			bool useNvidia158Composition{ false };
 
 			bool Send(const json& a_msg, std::unique_ptr<PipeWriter::HandleBatch> a_handles = {})
 			{
@@ -463,9 +470,15 @@ namespace osfui::webview2
 							if (captureOpening.settleUntil > now) {
 								waitMs = static_cast<DWORD>((std::min)(std::uint64_t{ waitMs }, captureOpening.settleUntil - now));
 							}
+							if (const auto due = publicationCadence.WakeAt(); pendingCaptureEpoch && due) {
+								const auto left = std::chrono::ceil<std::chrono::milliseconds>(*due - PublicationCadence::Clock::now()).count();
+								waitMs = static_cast<DWORD>(std::clamp<std::int64_t>(left, 0, waitMs));
+							}
+							const auto waitStarted = bridgeTrace ? BridgeTrace::Tick() : 0;
 							const DWORD wait = ::MsgWaitForMultipleObjectsEx(
 								2, waits, waitMs,
 								QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+							if (bridgeTrace) bridgeTrace->WaitReturned(waitStarted, BridgeTrace::Tick(), wait);
 							if (wait == WAIT_OBJECT_0 + 1) {
 								captureGameExit();
 								break;
@@ -485,7 +498,10 @@ namespace osfui::webview2
 								::DispatchMessageW(&message);
 							}
 							// A static page may not produce another capture after its final paint.
-							if (captureOpening.settleUntil) RetryPendingCapture();
+							const auto due = publicationCadence.WakeAt();
+							if (captureOpening.settleUntil || (due && PublicationCadence::Clock::now() >= *due)) {
+								RetryPendingCapture();
+							}
 						}
 					} else {
 						exitCode = 5;
@@ -509,6 +525,7 @@ namespace osfui::webview2
 												 : "init-failed" }));
 				transport.Stop(std::chrono::milliseconds{ 250 });
 				CloseWebResources();
+				if (!captureTrace.Save()) log.Warn("could not write WGC timing trace");
 				if (dispatcher) {
 					try { dispatcher.ShutdownQueueAsync(); }
 					catch (const winrt::hresult_error& e) {
@@ -543,6 +560,13 @@ namespace osfui::webview2
 	{
 		App app;
 		app.log.Open(a_options.logFile);
+		if (a_options.traceBridge) {
+			app.bridgeTrace = std::make_unique<BridgeTrace>();
+			app.transport.SetWireObservers(
+				[&app](const std::string& wire) { app.bridgeTrace->Wire(BridgeTrace::Read, wire); },
+				[&app](const std::string& wire) { app.bridgeTrace->Wire(BridgeTrace::Write, wire); });
+		}
+		app.captureTrace.Open(a_options.logFile);
 
 		const bool elevated = osfui::win32::IsProcessElevated();
 		const auto exePath = osfui::win32::ModulePath();
@@ -578,23 +602,22 @@ namespace osfui::webview2
 		app.transport.StartWriter();
 
 		LPWSTR webView2RuntimeVersionRaw = nullptr;
-		std::string webView2RuntimeVersion = "unknown";
 		if (SUCCEEDED(::GetAvailableCoreWebView2BrowserVersionString(nullptr, &webView2RuntimeVersionRaw)) &&
 			webView2RuntimeVersionRaw) {
-			webView2RuntimeVersion = ToUtf8(webView2RuntimeVersionRaw);
+			app.runtimeVersion = ToUtf8(webView2RuntimeVersionRaw);
 			::CoTaskMemFree(webView2RuntimeVersionRaw);
 		} else {
 			app.log.Warn("WebView2 Runtime version unavailable; environment creation will report the failure to OSF Settings.");
 		}
 		if (!app.Send(osfui::browser::msg::ToJson(osfui::browser::msg::Hello{
 				.protocolVersion = kBrowserHostProtocolVersion,
-				.runtimeVersion = webView2RuntimeVersion,
+				.runtimeVersion = app.runtimeVersion,
                 .backend = "webview2",
 			}))) {
 			app.log.Error("hello could not be queued");
 			return 7;
 		}
-		app.log.Info("hello queued (WebView2 Runtime " + webView2RuntimeVersion + ")");
+		app.log.Info("hello queued (WebView2 Runtime " + app.runtimeVersion + ")");
 
 		app.transport.StartReader();
 		int code = 10;
@@ -609,6 +632,7 @@ namespace osfui::webview2
 		app.quit.store(true);
 		::SetEvent(app.wakeEvent);
 		app.transport.Stop();
+		if (app.bridgeTrace && !app.bridgeTrace->Save(a_options.logFile.parent_path() / "bridge-host.csv")) return 11;
 		return code;
 	}
 }

@@ -361,7 +361,7 @@ namespace OSFUI
 			if (auto* pending = m_viewOpens.PendingMenu(); pending && pending->view == a_id) {
 				if (pending->requestId) {
 					// A direct open supersedes the launcher; its delayed callback cannot reopen this view.
-					if (pending->phase != ViewOpenCoordinator::Phase::Ready) {
+					if (!pending->launcherNotified) {
 						m_osfSettings.CompleteLaunch(pending->requestId, false, "The interface was opened directly.");
 					}
 					pending->requestId = 0;
@@ -404,7 +404,7 @@ namespace OSFUI
 			m_renderer->Frames()->EndPreparation(false);
 		}
 		m_presentation.Invalidate();
-		if (opening->requestId && opening->phase != ViewOpenCoordinator::Phase::Ready) {
+		if (opening->requestId && !opening->launcherNotified) {
 			m_osfSettings.CompleteLaunch(opening->requestId, false, a_reason);
 		}
 	}
@@ -420,10 +420,6 @@ namespace OSFUI
 				m_renderer->Frames()->EndPreparation(false);
 			}
 			m_presentation.Invalidate();
-		}
-		if (pending->phase == ViewOpenCoordinator::Phase::Ready) {
-			// Settings already accepted completion; open directly once the reload prepares a frame.
-			pending->requestId = 0;
 		}
 		pending->phase = ViewOpenCoordinator::Phase::Loading;
 		pending->deadline = m_nowSeconds + 30.0;
@@ -446,6 +442,8 @@ namespace OSFUI
 				pending->phase = ViewOpenCoordinator::Phase::Ready;
 				REX::INFO("Runtime: menu frame prepared view='{}' request={}", pending->view, pending->requestId);
 				if (pending->requestId) {
+					if (pending->launcherNotified) return; // Replacement frame is ready; still wait for Settings to close.
+					pending->launcherNotified = true;
 					// Settings may have closed while loading; only open if it accepts completion.
 					if (!m_osfSettings.CompleteLaunch(pending->requestId, true)) {
 						FailPendingOpen("The launcher request is no longer waiting.");
@@ -464,6 +462,15 @@ namespace OSFUI
 
 	void Runtime::OpenPreparedMenu(std::string_view a_view, std::uint64_t a_requestId)
 	{
+		if (a_requestId) {
+			auto* pending = m_viewOpens.PendingMenu();
+			if (!pending || pending->requestId != a_requestId || pending->view != a_view || !pending->launcherNotified) return;
+			if (pending->phase != ViewOpenCoordinator::Phase::Ready) {
+				// The matching after-close arrived while a replacement frame was being prepared.
+				pending->requestId = 0;
+				return;
+			}
+		}
 		const auto opening = m_viewOpens.TakeReadyMenu(a_view, a_requestId);
 		if (!opening) return;
 		// Run after Settings and CursorMenu have processed their close messages.

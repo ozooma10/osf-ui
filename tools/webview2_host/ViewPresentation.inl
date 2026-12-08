@@ -49,7 +49,10 @@
 					if (!view->hidden) next.AddVisibleView(view->visual && view->visual.IsVisible());
 				}
 				const auto previous = std::exchange(captureVisibility, next);
-				if (previous.presented != next.presented || previous.complete != next.complete) pendingCaptureEpoch = 0;
+				if (previous.presentedViews != next.presentedViews || previous.complete != next.complete) {
+					pendingCaptureEpoch.reset();
+					publicationCadence.ResetForVisibility(next.presentedViews > 1);
+				}
 				if (previous.requested != next.requested) ApplyCaptureCadence();
 			}
 
@@ -57,11 +60,11 @@
 			{
 				if (captureOpening.view == a_view.id) {
 					captureOpening = {};
-					pendingCaptureEpoch = 0;
+					pendingCaptureEpoch.reset();
 				}
 				if (a_view.hidden && !a_view.revealPending) return;
 				RecoverPressedMouseButtons(a_view, "view hide");
-				SetCdpFocus(a_view, false);
+				a_view.cdp.SetFocus(false);
 				a_view.hidden = true;
 				RefreshCaptureVisibility();
 				a_view.pendingPresentationEpoch = 0;
@@ -79,8 +82,8 @@
 					if (!a_view.visual || !a_view.visual.IsVisible()) return; // promoted on reveal
 					if (captureOpening.view == a_view.id) {
 						PromoteChangedPresentation(a_view); // require a fresh capture even when already shown
-					} else if (PromotePresentation(a_view)) {
-						RepublishLatest();
+					} else {
+						RepublishUnchangedPresentation(a_view);
 					}
 					if (focusGranted && inputTarget == &a_view && a_view.controller) {
 						ReconcileCdpFocus();
@@ -147,7 +150,7 @@
 				if (now < nextCdpCheck) return;
 				nextCdpCheck = CdpInputQueue::Clock::time_point::max();
 				for (const auto& view : views) {
-					if (const auto input = view->cdpInput) {
+					if (const auto input = view->cdp.queue) {
 						nextCdpCheck = (std::min)(nextCdpCheck, input->CheckTimeout(now));
 					}
 				}
@@ -159,9 +162,9 @@
 				a_view.documentNavigation = {};
 				if (captureOpening.view == a_view.id) {
 					captureOpening = {};
-					pendingCaptureEpoch = 0;
+					pendingCaptureEpoch.reset();
 				}
-				SuspendCdpInput(a_view);
+				a_view.cdp.Suspend();
 				RecoverPressedMouseButtons(a_view, "view destruction");
 				auto& tokens = a_view.tokens;
 				if (a_view.consoleReceiver && tokens.consoleEvent) {
@@ -220,7 +223,7 @@
 				if (a_view.pendingNavigate) {
 					a_view.domSeen = false;
 					a_view.documentNavigation.greeted = false;
-					SuspendCdpInput(a_view);
+					a_view.cdp.Suspend();
 					a_view.currentUrl = *a_view.pendingNavigate;
 					a_view.pendingNavigate.reset();
 					const auto hr = a_view.webView->Navigate(a_view.currentUrl.c_str());
@@ -235,7 +238,13 @@
 				if (!a_view.domSeen && !(a_view.documentNavigation.loading && a_view.documentNavigation.greeted)) return;
 				for (const auto& message : a_view.queuedPostWeb.Take()) {
 					const auto wide = ToWide(message);
+					const auto postTick = bridgeTrace ? BridgeTrace::Tick() : 0;
 					a_view.webView->PostWebMessageAsString(wide.c_str());
+					if (bridgeTrace && a_view.id == "bench/main") {
+						const auto returned = BridgeTrace::Tick();
+						bridgeTrace->Page(BridgeTrace::Post, message, postTick);
+						bridgeTrace->Page(BridgeTrace::PostReturned, message, returned);
+					}
 				}
 			}
 
@@ -289,7 +298,8 @@
 
 			void ApplyResize(std::uint32_t a_width, std::uint32_t a_height)
 			{
-				pendingCaptureEpoch = 0;
+				pendingCaptureEpoch.reset();
+				publicationCadence.Reset();
 				if (captureOpening.settleUntil) captureOpening.settleUntil = ::GetTickCount64() + kColdOpenSettleMs;
 				RecoverAllPressedMouseButtons("viewport resize");
 				width = (std::max)(1u, a_width);

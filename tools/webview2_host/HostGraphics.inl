@@ -63,6 +63,7 @@
 					return false;
 				}
 				graphicsAdapterLuid = actualDesc.AdapterLuid;
+				useNvidia158Composition = selectedAdapter && UseNvidia158Composition(runtimeVersion, actualDesc.VendorId);
 				log.InfoFwd(std::format("D3D11 capture adapter '{}' LUID 0x{:08X}:0x{:08X}",
 					ToUtf8(actualDesc.Description),
 					static_cast<std::uint32_t>(graphicsAdapterLuid.HighPart),
@@ -136,10 +137,10 @@
 
 			// Host STA: publish one captured surface through the ring.
 			void PublishFrame(ID3D11Texture2D* a_source, std::uint32_t a_width,
-				std::uint32_t a_height, std::uint64_t a_presentationEpoch)
+				std::uint32_t a_height, std::uint64_t a_presentationEpoch, CaptureTrace::Row* trace)
 			{
-				pendingCaptureEpoch = 0; // a newer capture supersedes any queued pixels
-				if (TryPublishFrame(a_source, a_width, a_height, a_presentationEpoch)) return;
+				pendingCaptureEpoch.reset(); // a newer capture supersedes any queued pixels
+				if (TryPublishFrame(a_source, a_width, a_height, a_presentationEpoch, trace)) return;
 				if (captureClosing) return;
 				// WGC reuses a_source; copy it so the final frame can be retried when a slot is free.
 				D3D11_TEXTURE2D_DESC desc{};
@@ -155,37 +156,49 @@
 				}
 				context->CopyResource(pendingCapture.Get(), a_source);
 				pendingCaptureEpoch = a_presentationEpoch;
+				if (trace) pendingTraceSourceTime = trace->sourceTime;
 			}
 
 			void RetryPendingCapture()
 			{
 				if (!pendingCapture || !pendingCaptureEpoch) return;
-				if (pendingCaptureEpoch != presentationEpoch || !captureVisibility.presented) {
-					pendingCaptureEpoch = 0;
+				if (pendingCaptureEpoch != presentationEpoch || captureVisibility.presentedViews == 0) {
+					pendingCaptureEpoch.reset();
 					return;
 				}
 				D3D11_TEXTURE2D_DESC desc{};
 				pendingCapture->GetDesc(&desc);
 				if (desc.Width != width || desc.Height != height) {
-					pendingCaptureEpoch = 0; // a resize superseded these pixels
+					pendingCaptureEpoch.reset(); // a resize superseded these pixels
 					return;
 				}
-				if (TryPublishFrame(pendingCapture.Get(), desc.Width, desc.Height, pendingCaptureEpoch)) {
-					pendingCaptureEpoch = 0;
+				auto* trace = captureTrace.Begin("retry", *pendingCaptureEpoch);
+				CaptureTrace::Finish finish{ trace };
+				if (trace) trace->sourceTime = pendingTraceSourceTime;
+				if (TryPublishFrame(pendingCapture.Get(), desc.Width, desc.Height, *pendingCaptureEpoch, trace)) {
+					pendingCaptureEpoch.reset();
 				}
 			}
 
 			// An ack releases a slot after all GPU reads finish. Keep the current slot reserved.
-			bool TryPublishFrame(ID3D11Texture2D* a_source, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_presentationEpoch)
+			bool TryPublishFrame(ID3D11Texture2D* a_source, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_presentationEpoch, CaptureTrace::Row* trace)
 			{
 				if (captureClosing) return false;
 				if (!captureOpening.view.empty() &&
 					(a_presentationEpoch != captureOpening.epoch || AnyRevealPending() ||
-						::GetTickCount64() < captureOpening.settleUntil)) return false;
+						::GetTickCount64() < captureOpening.settleUntil)) {
+					if (trace) trace->outcome = "settle";
+					return false;
+				}
+				if (publicationCadence.Defer(PublicationCadence::Clock::now())) {
+					if (trace) trace->outcome = "paced";
+					return false;
+				}
 				if (!EnsureRing(a_width, a_height)) return false;
 
 				const auto writableSlot = ring.Acquire();
 				if (!writableSlot) {
+					if (trace) trace->outcome = "backpressure";
 					++consumeLagDrops;
 					if (consumeLagDrops == 1 || consumeLagDrops % 300 == 0) {
 						log.Info(std::format("capture backpressure (all {} slots reserved, {} deferrals); retaining latest capture", kRingSlots, consumeLagDrops));
@@ -193,15 +206,27 @@
 					return false;
 				}
 				// A republish of the latest slot can land back in that same slot.
+				if (trace) {
+					trace->slot = static_cast<std::int32_t>(*writableSlot);
+					trace->copy = CaptureTrace::Now();
+				}
 				if (auto* slot = ring.Texture(*writableSlot); slot != a_source) {
 					context->CopyResource(slot, a_source);
 				}
 
+				if (trace) trace->publish = CaptureTrace::Now();
 				if (const auto error = ring.Publish(*writableSlot, a_presentationEpoch, captureVisibility.complete)) {
+					if (trace) trace->outcome = "error";
 					if (!error->sendFailed) FailHost("capture-signal", error->code, error->operation);
 					return false;
 				}
+				if (trace) {
+					trace->enqueued = CaptureTrace::Now();
+					trace->serial = ring.Serial();
+					trace->outcome = "published";
+				}
 				lastFrameComplete = captureVisibility.complete;
+				publicationCadence.Published(PublicationCadence::Clock::now());
 				if (ring.Serial() == 1) {
 					log.InfoFwd(std::format("first frame published ({}x{})", a_width, a_height));
 				}
@@ -218,18 +243,14 @@
 			bool AdvancePresentation(std::uint64_t a_epoch)
 			{
 				if (a_epoch <= presentationEpoch) return false;
+				publicationCadence.Reset();
 				presentationEpoch = a_epoch;
 				if (!captureOpening.view.empty() && a_epoch > captureOpening.epoch) {
 					captureOpening.epoch = a_epoch;
-					pendingCaptureEpoch = 0;
+					pendingCaptureEpoch.reset();
 					if (captureOpening.settleUntil) captureOpening.settleUntil = ::GetTickCount64() + kColdOpenSettleMs;
 				}
 				return true;
-			}
-
-			bool PromotePresentation(View& a_view)
-			{
-				return AdvancePresentation(std::exchange(a_view.pendingPresentationEpoch, 0ull));
 			}
 
 			bool AdvanceChangedPresentation(std::uint64_t a_epoch)
@@ -262,13 +283,25 @@
 				return advanced;
 			}
 
-			void RepublishLatest()
+			void RepublishUnchangedPresentation(View& a_view)
 			{
-				if (!captureVisibility.presented || !lastFrameComplete || !captureOpening.view.empty()) return; // a reveal needs fresh pixels
+				const auto previousEpoch = presentationEpoch;
+				if (!AdvancePresentation(std::exchange(a_view.pendingPresentationEpoch, 0ull))) return;
+				if (captureVisibility.presentedViews == 0 || !captureOpening.view.empty()) return;
+				if (pendingCaptureEpoch == previousEpoch) {
+					// A newer paint can be waiting for its deadline or a free ring slot.
+					// An already-visible show keeps this layout, including its final static paint.
+					pendingCaptureEpoch = presentationEpoch;
+					RetryPendingCapture();
+					return;
+				}
+				if (!lastFrameComplete) return; // a reveal needs fresh pixels
 				auto* latest = ring.Latest();
 				if (!latest) return;
 				// Reading a held slot is safe; wait for an ack if no output slot is free.
-				PublishFrame(latest, ring.Width(), ring.Height(), presentationEpoch);
+				auto* trace = captureTrace.Begin("republish", presentationEpoch);
+				CaptureTrace::Finish finish{ trace };
+				PublishFrame(latest, ring.Width(), ring.Height(), presentationEpoch, trace);
 			}
 
 			View* FindView(std::string_view a_id)

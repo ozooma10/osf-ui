@@ -311,7 +311,7 @@ foreach ($role in $roleSummary.Keys) {
     ))
 }
 $markdown.Add('')
-$markdown.Add('`Game` includes Starfield and the in-process OSFUI.dll. `OSFUIHost` is the native WGC/D3D11 transport host; `WebView2` contains only its descendant browser processes.')
+$markdown.Add('`Game` includes Starfield and the in-process OSFUI.dll. `OSFUIHost` covers the native browser host. `WebView2` and `CEF` cover each host’s browser subprocesses.')
 
 if ($gpuEngineSummary.Count) {
     $markdown.Add('')

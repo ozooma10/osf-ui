@@ -72,6 +72,7 @@ namespace OSFUI
             std::future<void> retirement;
             BrowserHostRecovery recovery;
             std::size_t demand{};
+            API::Surfaces::Handle lastLease{}; // m_mutex; detects acquire/release during a GPU idle check
             std::size_t refreshPins{}; // m_mutex; retirement waits for mirror workers
             LoadStatus loadStatus{LoadStatus::Unloaded};
         };

@@ -46,7 +46,11 @@ namespace OSFUI
         std::scoped_lock lock(m_mutex);
         if (m_leases.size() >= 4096 || m_next == UINT64_MAX) return 0;
         for (const auto& e : m_entries) if (Ids::EqualsCaseInsensitiveAscii(e->manifest.id, id)) {
-            const auto token = m_next++; m_leases.emplace(token, e); ++e->demand; return token;
+            const auto token = m_next++;
+            m_leases.emplace(token, e);
+            e->lastLease = token;
+            ++e->demand;
+            return token;
         }
         return 0;
     }
@@ -142,11 +146,25 @@ namespace OSFUI
                         continue;
                     }
                 }
-                if (e->gpu && !e->gpu->Idle()) continue;
+                // A render caller can hold a pin before it records its first GPU read.
+                // Only retire after an idle check that began with no such callers and
+                // during which no new lease could have submitted more work.
+                API::Surfaces::Handle lastLease;
+                bool exclusive;
+                {
+                    std::scoped_lock lock(m_mutex);
+                    if (e->demand || e->refreshPins) continue;
+                    lastLease = e->lastLease;
+                    exclusive = !e->gpu || e->gpu.use_count() == 1;
+                }
+                if ((e->gpu && !e->gpu->Idle()) || !exclusive) continue;
                 std::shared_ptr<BrowserHostClient> retired;
-                { std::scoped_lock lock(m_mutex);
-                  if (e->demand || e->refreshPins) continue;
-                  e->gpu.reset(); retired=std::move(e->host); }
+                {
+                    std::scoped_lock lock(m_mutex);
+                    if (e->demand || e->refreshPins || e->lastLease != lastLease) continue;
+                    e->gpu.reset();
+                    retired = std::move(e->host);
+                }
                 if (m_resetPage) m_resetPage(e->manifest.id);
                 m_bridge->OnViewDestroyed(e->manifest.id);
                 API::BridgeApi::Get().SetViewInstantiated(e->manifest.id, false);

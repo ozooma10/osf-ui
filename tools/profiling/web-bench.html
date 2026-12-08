@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>OSF UI browser benchmark</title>
+<style>
+  .row { display: grid; grid-template-columns: repeat(16, 64px); gap: 2px }
+  button { height: 24px }
+</style>
+<body>
+<main></main>
+<script>window.__osfCefPost = () => {};</script>
+<script src="bridge.js"></script>
+<script src="osfui.js"></script>
+<script src="gamepadnav.js"></script>
+<script>
+function measure(iterations, operation) {
+  const samples = [];
+  for (let batch = 0; batch <= 21; ++batch) {
+    const start = performance.now();
+    for (let i = 0; i < iterations; ++i) operation(i);
+    if (batch) samples.push((performance.now() - start) * 1000 / iterations);
+  }
+  return {iterations_per_batch: iterations, batch_mean_us: samples};
+}
+
+function navigation() {
+  const controls = [];
+  const panel = document.querySelector('main');
+  for (let row = 0; row < 32; ++row) {
+    const group = document.createElement('div');
+    group.className = 'row';
+    for (let column = 0; column < 16; ++column) {
+      const button = document.createElement('button');
+      button.textContent = String(controls.length);
+      controls.push(button);
+      group.appendChild(button);
+    }
+    panel.appendChild(group);
+  }
+  controls[0].focus();
+  const steps = [
+    ['ArrowRight', 39, 1], ['ArrowDown', 40, 17], ['ArrowLeft', 37, 16], ['ArrowUp', 38, 0]
+  ];
+  const result = measure(12, i => {
+    const [key, keyCode, expected] = steps[i % steps.length];
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key, keyCode, bubbles: true, cancelable: true}));
+    if (document.activeElement !== controls[expected]) throw Error('Focus did not move ' + key);
+  });
+  return {...result, controls: controls.length};
+}
+
+function stateDispatch() {
+  const receive = window.__osfCefReceive;
+  receive(JSON.stringify({kind: 'ready', payload: {mod: 'inventory'}}));
+  const wires = [0, 1].map(version => JSON.stringify({
+    kind: 'state', mod: 'inventory', key: 'items',
+    value: Array.from({length: 512}, (_, id) => ({
+      id, name: 'Inventory test item ' + id, count: (id % 16) + 1 + version, equipped: id % 5 === 0
+    }))
+  }));
+  let calls = 0, received;
+  window.osfui.state.on('items', items => { ++calls; received = items; });
+  const result = measure(32, i => receive(wires[i % wires.length]));
+  if (calls !== 22 * 32 || received?.length !== 512 || received[511].count !== 17 ||
+      received !== window.osfui.state.get('inventory/items') || received !== window.osfui.state.get('items')) {
+    throw Error('The SDK did not deliver and retain the 512-item update');
+  }
+  return {...result, items: received.length, wire_bytes: wires.map(wire => new TextEncoder().encode(wire).length)};
+}
+
+let report;
+try {
+  report = {browser: navigator.userAgent, web_gamepad_navigation_512: navigation(), web_state_dispatch_512: stateDispatch()};
+} catch (error) {
+  report = {error: String(error)};
+}
+const output = document.createElement('pre');
+output.id = 'web-bench-result';
+output.textContent = JSON.stringify(report);
+document.body.replaceChildren(output);
+</script>
+</body>
+</html>

@@ -25,6 +25,7 @@ namespace OSFUI
 			double deadline;
 			std::uint64_t requestId{}; // Nonzero waits for this request's after-close callback.
 			Phase phase{ Phase::Loading };
+			bool launcherNotified{}; // Survives frame invalidation during developer reload.
 		};
 		MenuOpen* PendingMenu() { return m_menu ? &*m_menu : nullptr; }
 		const MenuOpen* PendingMenu() const { return m_menu ? &*m_menu : nullptr; }

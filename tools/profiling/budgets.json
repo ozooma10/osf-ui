@@ -1,0 +1,33 @@
+{
+  "core_median_us": {
+    "parked_callback_tick": 0.5,
+    "inventory_before_hello": 2,
+    "inventory_eight_pages": 350,
+    "inventory_replace_retained": 250,
+    "mouse_wire_encode": 1.5,
+    "relative_pointer_eight_packets": 2,
+    "frame_publish_to_retire": 0.5
+  },
+  "cache_ms": {
+    "1":   { "warm": 6,   "empty-cache": 60,   "one-changed": 50,  "one-stale": 20 },
+    "8":   { "warm": 35,  "empty-cache": 200,  "one-changed": 70,  "one-stale": 50 },
+    "32":  { "warm": 130, "empty-cache": 700,  "one-changed": 220, "one-stale": 200 },
+    "128": { "warm": 500, "empty-cache": 3000, "one-changed": 650, "one-stale": 650 }
+  },
+  "world_median_us": { "world_demand_unchanged_4096": 0.02, "world_demand_rebind_4096": 0.5 },
+  "web_median_us": { "web_gamepad_navigation_512": 2500, "web_state_dispatch_512": 300 },
+  "desktop": {
+    "first_content_ms": 2000,
+    "shutdown_ms": 1000,
+    "bridge_rtt_p95_ms": 8,
+    "private_commit_peak_mib": 900,
+    "idle_cpu_core_percent": 25,
+    "active_cpu_core_percent": 150,
+    "consumer_copy_p95_ms": 16.67,
+    "unique_interval_p95_ms": 33.34,
+    "active_unique_fps_min": 30,
+    "mixed10_hud_fps_min": 7.5,
+    "mixed30_hud_fps_min": 22.5
+  },
+  "game_frame_ms": { "p95": 20, "p99": 25 }
+}

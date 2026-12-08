@@ -1,0 +1,109 @@
+<!doctype html><meta charset="utf-8"><title>OSF UI graphics quality</title>
+<style>
+html,body{margin:0;background:#111;color:#eee}#marker, #curve, #text, #image{position:absolute}
+#marker{left:0;top:0}#curve,#text,#image{top:64px;width:32px;height:32px}
+#curve{left:64px}#text{left:128px;font:23px/32px Arial,sans-serif;white-space:nowrap;overflow:hidden}
+#image{left:192px;image-rendering:auto}
+#gl-patch{position:absolute;left:288px;top:64px;width:128px;height:128px}
+#video-patch{position:absolute;left:480px;top:64px;width:640px;height:360px}
+</style>
+<canvas id="marker" width="32" height="32"></canvas>
+<canvas id="curve" width="48" height="48"></canvas><span id="text">Ag</span>
+<canvas id="gl-patch" width="128" height="128"></canvas>
+<!-- Locally generated 2-second, 4-fps BT.709 limited-range H.264 baseline clip.
+     The left/right halves alternate luma 71/181 each second, with neutral chroma. -->
+<video id="video-patch" width="640" height="360" muted playsinline loop preload="auto" src="data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAANNbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAnh0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAoAAAAFoAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHwbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABm21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAVtzdGJsAAAAv3N0c2QAAAAAAAAAAQAAAK9hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAoABaABIAAAASAAAAAAAAAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAANWF2Y0MBQsAW/+EAHWdCwBbZAKAv+XAWoEBAKAAAAwAIAAADAEB4sXJAAQAFaMuAvLIAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAXsAAAAAAAAAAYc3R0cwAAAAAAAAABAAAACAAAEAAAAAAYc3RzcwAAAAAAAAACAAAAAQAAAAUAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAgAAAABAAAANHN0c3oAAAAAAAAAAAAAAAgAAALUAAAACwAAAAwAAAALAAAC1AAAAAsAAAAMAAAACwAAABRzdGNvAAAAAAAAAAEAAAN9AAAAYXVkdGEAAABZbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAsaWxzdAAAACSpdG9vAAAAHGRhdGEAAAABAAAAAExhdmY2My4xLjEwMgAAAAhmcmVlAAAF9G1kYXQAAALQZYiED/EYoAA280cAGTk5OTk5OTk5OTk5OTk5OTk5OT8P/8PRQABVe8nJycnJycnJycnJycnJycnJycnXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXgAAAAB0GaOB/gDmYAAAAIQZpUB/gDmYAAAAAHQZpgP8AczAAAAtBliIID/EYoAA0iUcAGTk5OTk5OTk5OTk5OTk5OTk5OT8P/8PRQABVf8nJycnJycnJycnJycnJycnJycnXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXgAAAAHQZo4H+AOZgAAAAhBmlQH+AOZgAAAAAdBmmA/wBzM"></video>
+<img id="image" alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAr0lEQVR4nAXBITADABzF4b+iuXe3vbJEIUlLVixJlLUVFE1xyopT3IriFMWt7BTFrShuxSnKbmXFKU54ilM05ef7ihRZdbadfXJGbp0n561Ik7SdnnNCrsiDM3O+C22gHevIukBj9Gx9WBTqoL41sG7QI1pYv1ajyB45di6de/JKvpxlZ73IITl3Rs6UvJM/p+VsFTpF19bEmqMftGJtWruFhujOerE+0RJas7rWwT+tQGDBbzapHgAAAABJRU5ErkJggg==">
+<script>
+(async()=>{
+  const send=(name,payload)=>window.osfui.postMessage(JSON.stringify({kind:'send',name,payload}));
+  const require=(ok,message)=>{if(!ok)throw new Error(message);};
+  function webgl(type){
+    const visible=type==='webgl';
+    const canvas=visible?document.getElementById('gl-patch'):document.createElement('canvas');
+    if(!visible)canvas.width=canvas.height=4;
+    const gl=canvas.getContext(type,{antialias:false,preserveDrawingBuffer:visible});
+    if(!gl)return {available:false};
+    const modern=type==='webgl2', program=gl.createProgram();
+    function attach(kind,source){
+      const shader=gl.createShader(kind);gl.shaderSource(shader,source);gl.compileShader(shader);
+      require(gl.getShaderParameter(shader,gl.COMPILE_STATUS),gl.getShaderInfoLog(shader));
+      gl.attachShader(program,shader);
+    }
+    attach(gl.VERTEX_SHADER,(modern?'#version 300 es\nin':'attribute')+' vec2 p;void main(){gl_Position=vec4(p,0.,1.);}');
+    const color=visible?'(gl_FragCoord.x<8. ? vec4(.25,.5,.75,1.) : gl_FragCoord.x<64. ? vec4(.25,.25,.25,1.) : vec4(.75,.75,.75,1.))':'vec4(.25,.5,.75,1.)';
+    attach(gl.FRAGMENT_SHADER,(modern?'#version 300 es\nprecision mediump float;out vec4 color;void main(){color=':
+      'precision mediump float;void main(){gl_FragColor=')+color+';}');
+    gl.linkProgram(program);require(gl.getProgramParameter(program,gl.LINK_STATUS),gl.getProgramInfoLog(program));gl.useProgram(program);
+    const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+    const p=gl.getAttribLocation(program,'p');gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,0,0);
+    gl.viewport(0,0,canvas.width,canvas.height);gl.drawArrays(gl.TRIANGLES,0,3);
+    const rgba=new Uint8Array(4);gl.readPixels(2,2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+    require(gl.getError()===gl.NO_ERROR,'WebGL draw/read error');
+    require([64,128,191,255].every((value,i)=>Math.abs(value-rgba[i])<=1),'unexpected WebGL pixel '+rgba);
+    const info=gl.getExtension('WEBGL_debug_renderer_info');
+    return {available:true,rgba:[...rgba],renderer:info?gl.getParameter(info.UNMASKED_RENDERER_WEBGL):null,
+      maxTextureSize:gl.getParameter(gl.MAX_TEXTURE_SIZE),extensions:gl.getSupportedExtensions().sort()};
+  }
+  async function playVideo(){
+    const video=document.getElementById('video-patch');
+    await video.play();
+    await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error('video frames did not advance')),5000);
+      video.requestVideoFrameCallback((_,first)=>{
+        video.requestVideoFrameCallback((_,second)=>{
+          clearTimeout(timer);
+          if(second.presentedFrames<=first.presentedFrames)reject(new Error('stale video frame'));
+          else resolve();
+        });
+      });
+    });
+    require(video.videoWidth===640 && video.videoHeight===360,'unexpected decoded video dimensions');
+    return {codec:'H.264',width:video.videoWidth,height:video.videoHeight,muted:video.muted};
+  }
+  async function webgpu(){
+    if(!navigator.gpu)return {api:false,adapter:false};
+    const adapter=await navigator.gpu.requestAdapter();
+    if(!adapter)return {api:true,adapter:false};
+    const device=await adapter.requestDevice();
+    try{
+      device.pushErrorScope('validation');
+      const storage=device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
+      const readback=device.createBuffer({size:16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+      device.queue.writeBuffer(storage,0,new Uint32Array([1,2,4,8]));
+      const module=device.createShaderModule({code:'@group(0) @binding(0) var<storage,read_write> data:array<u32>; @compute @workgroup_size(4) fn run(@builtin(local_invocation_index) i:u32){data[i]=data[i]*7u+3u;}'});
+      const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'run'}});
+      const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:storage}}]});
+      const commands=device.createCommandEncoder(),pass=commands.beginComputePass();
+      pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(1);pass.end();
+      commands.copyBufferToBuffer(storage,0,readback,0,16);device.queue.submit([commands.finish()]);
+      const error=await device.popErrorScope();require(!error,error?.message);
+      await readback.mapAsync(GPUMapMode.READ);
+      const values=[...new Uint32Array(readback.getMappedRange())];readback.unmap();
+      require([10,17,31,59].every((v,i)=>v===values[i]),'unexpected WebGPU compute buffer '+values);
+      const info=adapter.info;
+      return {api:true,adapter:true,values,features:[...adapter.features].sort(),format:navigator.gpu.getPreferredCanvasFormat(),
+        maxTextureSize:adapter.limits.maxTextureDimension2D, vendor:info?.vendor??null,architecture:info?.architecture??null,
+        fallback:info?.isFallbackAdapter??adapter.isFallbackAdapter??null};
+    }finally{device.destroy();}
+  }
+  try{
+    const image=document.getElementById('image');await Promise.all([image.decode(),document.fonts.ready]);
+    require(image.naturalWidth===8 && image.naturalHeight===8,'missing raster image');
+    const ctx=document.getElementById('curve').getContext('2d');ctx.scale(1.5,1.5);
+    ctx.fillStyle='#e4e4e4';ctx.beginPath();ctx.arc(14.3,13.8,10.65,0,2*Math.PI);ctx.fill();
+    ctx.strokeStyle='#bbb';ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(1,25.25);
+    ctx.bezierCurveTo(6,34,25,12,30.5,29);ctx.stroke();
+    const video=await playVideo();
+    const api={webgl:webgl('webgl'),webgl2:webgl('webgl2'),webgpu:await webgpu(),video};
+    const marker=document.getElementById('marker').getContext('2d'), serial=0x1a0277;
+    for(let i=0;i<8;i++){
+      const bits=serial>>((7-i)*3);
+      marker.fillStyle='rgb('+[4,2,1].map(mask=>(bits&mask)?255:0).join(',')+')';
+      marker.fillRect(i%4*8,Math.floor(i/4)*16,8,16);
+    }
+    send('runtime.result',{test:'graphics-quality',passed:true,secure:isSecureContext,width:innerWidth,height:innerHeight,dpr:devicePixelRatio,...api});
+  }catch(e){send('runtime.result',{test:'graphics-quality',passed:false,error:String(e)});}
+})();
+</script>

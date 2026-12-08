@@ -98,7 +98,7 @@
 					view->pendingPresentationEpoch = a_msg.presentationEpoch;
 					if (a_msg.settleColdOpen) {
 						captureOpening = { .view = view->id, .epoch = a_msg.presentationEpoch };
-						pendingCaptureEpoch = 0;
+						pendingCaptureEpoch.reset();
 					}
 					ShowView(*view);
 				}
@@ -148,6 +148,8 @@
 			void HandlePostWeb(const json& a_msg)
 			{
 				if (auto* view = ResolveView(a_msg)) {
+					if (bridgeTrace && view->id == "bench/main" && a_msg.contains("json") && a_msg["json"].is_string())
+						bridgeTrace->Page(BridgeTrace::Dispatch, a_msg["json"].get_ref<const std::string&>(), BridgeTrace::Tick());
 					if (view->queuedPostWeb.Push(msg::FromJson<msg::PostWeb>(a_msg).json) == PendingMessages::PushResult::FirstDrop)
 						log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest",
 							view->id, PendingMessages::maxCount, PendingMessages::maxBytes));

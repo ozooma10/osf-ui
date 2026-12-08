@@ -65,8 +65,16 @@ void Bench::RuntimeChecks()
             require(invalid==0,"healthy view marker was missing or corrupted");
         };
         progress("baseline",false);
-        Send(msg::Navigate{.id="bench/second",.entry="slow.html",.logicalHeight=height});
+        // A page with one history entry can close its own windowless browser. A game
+        // navigation should recreate that view with its retained presentation state.
+        Send(msg::Navigate{.id="bench/second",.entry="index.html",.logicalHeight=height});
         Send(msg::SetHidden{.view="bench/second",.hidden=false,.presentationEpoch=2});
+        WaitUntil([&]{return loadedViews.contains("bench/second")&&lastComplete;},10,"initial sibling load");
+        command("bench/second","close-self");
+        WaitUntil([&]{return failedViews.contains("bench/second");},5,"page-initiated browser close");
+        progress("page-closed",true);
+        failedViews.erase("bench/second");loadedViews.erase("bench/second");
+        Send(msg::Navigate{.id="bench/second",.entry="slow.html",.logicalHeight=height});
         response("bench/second","slow-start");
         for(int i=0;i<128;++i)command("bench/second","queue",{{"sequence",i}});
         progress("slow-load-and-pending-message-overflow",true);

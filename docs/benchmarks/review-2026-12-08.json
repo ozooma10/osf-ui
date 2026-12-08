@@ -1,0 +1,1378 @@
+{
+  "revision": "e472a1c6aeb2f0cd48f9eeb7644a9876c347f0a8",
+  "includesReviewChanges": true,
+  "cpu": [
+    "AMD Ryzen 9 5900X 12-Core Processor            "
+  ],
+  "adapter": "NVIDIA GeForce RTX 3080",
+  "repetitions": 3,
+  "measurementSeconds": 3.0,
+  "warmupSeconds": 1.0,
+  "heights": [
+    1080,
+    1440
+  ],
+  "runtimeVersions": [
+    {
+      "backend": "webview2",
+      "runtime": "158.0.4370.61"
+    },
+    {
+      "backend": "cef",
+      "runtime": "CEF 150.0.22+gc1a097e+chromium-150.0.7871.256"
+    }
+  ],
+  "sha256": [
+    {
+      "file": "osfui_core_bench.exe",
+      "hash": "B89668C01B6614D2E62FB002CFA9BF8B376E78A8DDF2D188C01A3FB960E0E064"
+    },
+    {
+      "file": "osfui_view_cache_bench.exe",
+      "hash": "4F8A6066422151EA52D859088ECBCCF3DE7DC620102C60665CF39C49AD3956E8"
+    },
+    {
+      "file": "osfui_world_bench.exe",
+      "hash": "F94812441B455D17989DD7D845F280CC23B334F1657C4497748FE824CB9AB0A1"
+    },
+    {
+      "file": "osfui_webview2_host.exe",
+      "hash": "300DA6A52FEBF6A9AF094691877835007C98DE4D061E6595236E93BE1103DC2A"
+    },
+    {
+      "file": "osfui_cef_host.exe",
+      "hash": "9BD54CAAF52984F5C0A0D5C8C7EE9B0EB9BB8C09AA8222617CDA091573A901AD"
+    },
+    {
+      "file": "osfui_cef_host.dll",
+      "hash": "BFAA974DB4C1F732EB67C65631FC925862B21013949756B47F1C818D56041E9E"
+    },
+    {
+      "file": "libcef.dll",
+      "hash": "4B95CC6EE462BC53F8DE39BCAD12B1B190CEE43B595CC72671541F0914BFF997"
+    },
+    {
+      "file": "osfui_backend_bench.exe",
+      "hash": "11E34887189D6165D90818D49BB3D5AB46D781BF1AE01AC543D73170DF888264"
+    }
+  ],
+  "webSources": {
+    "tools/profiling/web-bench.html": "1107c946876fae91f4f74522b57c98b6da91cb7b8f782cb9fb0ca56e00feb0ae",
+    "tools/browser_shared/bridge-core.js": "87abcb91eb5f8f171f71d6b1a0ce730a2fab02515ab094f9ec8120fe88f50ce6",
+    "tools/cef_host/bridge.js": "4530c11aa2bc1454f2f8f65ec870c5af9ed37e7fdd37ce0f4765028a7a1abcf7",
+    "web/gamepadnav.js": "74c7d9a0fb440e9a195a540c3629580bdf0a87c7ea60610074ac34e772507c34",
+    "web/osfui.js": "79093a484df37cb15833d679fa19cd8fdb648e83ac57721c3e1ad19a8b39214e"
+  },
+  "checks": [
+    {
+      "metric": "parked_callback_tick.median_us",
+      "value": 0.00628,
+      "operator": "<=",
+      "limit": 0.5,
+      "passed": true
+    },
+    {
+      "metric": "inventory_before_hello.median_us",
+      "value": 0.1169,
+      "operator": "<=",
+      "limit": 2,
+      "passed": true
+    },
+    {
+      "metric": "inventory_eight_pages.median_us",
+      "value": 108.45,
+      "operator": "<=",
+      "limit": 350,
+      "passed": true
+    },
+    {
+      "metric": "inventory_replace_retained.median_us",
+      "value": 172.3708333333333,
+      "operator": "<=",
+      "limit": 250,
+      "passed": true
+    },
+    {
+      "metric": "mouse_wire_encode.median_us",
+      "value": 0.32418,
+      "operator": "<=",
+      "limit": 1.5,
+      "passed": true
+    },
+    {
+      "metric": "relative_pointer_eight_packets.median_us",
+      "value": 0.2363,
+      "operator": "<=",
+      "limit": 2,
+      "passed": true
+    },
+    {
+      "metric": "frame_publish_to_retire.median_us",
+      "value": 0.03882,
+      "operator": "<=",
+      "limit": 0.5,
+      "passed": true
+    },
+    {
+      "metric": "world_demand_unchanged_4096.median_us",
+      "value": 0.001957,
+      "operator": "<=",
+      "limit": 0.02,
+      "passed": true
+    },
+    {
+      "metric": "world_demand_rebind_4096.median_us",
+      "value": 0.07873620862587763,
+      "operator": "<=",
+      "limit": 0.5,
+      "passed": true
+    },
+    {
+      "metric": "web_gamepad_navigation_512.median_us",
+      "value": 724.9999990065893,
+      "operator": "<=",
+      "limit": 2500,
+      "passed": true
+    },
+    {
+      "metric": "web_state_dispatch_512.median_us",
+      "value": 53.12500149011612,
+      "operator": "<=",
+      "limit": 300,
+      "passed": true
+    },
+    {
+      "metric": "cache.1.warm_ms",
+      "value": 2.5464,
+      "operator": "<=",
+      "limit": 6,
+      "passed": true
+    },
+    {
+      "metric": "cache.1.empty-cache_ms",
+      "value": 31.3885,
+      "operator": "<=",
+      "limit": 60,
+      "passed": true
+    },
+    {
+      "metric": "cache.1.one-changed_ms",
+      "value": 27.5344,
+      "operator": "<=",
+      "limit": 50,
+      "passed": true
+    },
+    {
+      "metric": "cache.1.one-stale_ms",
+      "value": 4.169,
+      "operator": "<=",
+      "limit": 20,
+      "passed": true
+    },
+    {
+      "metric": "cache.8.warm_ms",
+      "value": 13.0307,
+      "operator": "<=",
+      "limit": 35,
+      "passed": true
+    },
+    {
+      "metric": "cache.8.empty-cache_ms",
+      "value": 81.0152,
+      "operator": "<=",
+      "limit": 200,
+      "passed": true
+    },
+    {
+      "metric": "cache.8.one-changed_ms",
+      "value": 25.0468,
+      "operator": "<=",
+      "limit": 70,
+      "passed": true
+    },
+    {
+      "metric": "cache.8.one-stale_ms",
+      "value": 15.3528,
+      "operator": "<=",
+      "limit": 50,
+      "passed": true
+    },
+    {
+      "metric": "cache.32.warm_ms",
+      "value": 47.9698,
+      "operator": "<=",
+      "limit": 130,
+      "passed": true
+    },
+    {
+      "metric": "cache.32.empty-cache_ms",
+      "value": 400.917,
+      "operator": "<=",
+      "limit": 700,
+      "passed": true
+    },
+    {
+      "metric": "cache.32.one-changed_ms",
+      "value": 73.0833,
+      "operator": "<=",
+      "limit": 220,
+      "passed": true
+    },
+    {
+      "metric": "cache.32.one-stale_ms",
+      "value": 53.9874,
+      "operator": "<=",
+      "limit": 200,
+      "passed": true
+    },
+    {
+      "metric": "cache.128.warm_ms",
+      "value": 214.485,
+      "operator": "<=",
+      "limit": 500,
+      "passed": true
+    },
+    {
+      "metric": "cache.128.empty-cache_ms",
+      "value": 1880.69,
+      "operator": "<=",
+      "limit": 3000,
+      "passed": true
+    },
+    {
+      "metric": "cache.128.one-changed_ms",
+      "value": 213.041,
+      "operator": "<=",
+      "limit": 650,
+      "passed": true
+    },
+    {
+      "metric": "cache.128.one-stale_ms",
+      "value": 204.522,
+      "operator": "<=",
+      "limit": 650,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.first_content_ms",
+      "value": 1083.3835999947041,
+      "operator": "<=",
+      "limit": 2000,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.shutdown_ms",
+      "value": 35.72879999410361,
+      "operator": "<=",
+      "limit": 1000,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.idle.bridge_rtt_p95_ms",
+      "value": 0.5572999943979084,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.idle.private_commit_peak_mib",
+      "value": 312.953125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.idle.cpu_core_percent",
+      "value": 1.5553943365172962,
+      "operator": "<=",
+      "limit": 25,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.idle.unique_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.canvas.bridge_rtt_p95_ms",
+      "value": 0.34470000537112355,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.canvas.private_commit_peak_mib",
+      "value": 328.03125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.canvas.cpu_core_percent",
+      "value": 15.525883278566125,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.canvas.unique_fps",
+      "value": 59.95061063297,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.canvas.consumer_copy_p95_ms",
+      "value": 3.805499989539385,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.canvas.unique_interval_p95_ms",
+      "value": 17.445500008761883,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.dom.bridge_rtt_p95_ms",
+      "value": 0.8556999964639544,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.dom.private_commit_peak_mib",
+      "value": 361.5078125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.dom.cpu_core_percent",
+      "value": 28.452654038997398,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.dom.unique_fps",
+      "value": 59.85378717277255,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.dom.consumer_copy_p95_ms",
+      "value": 1.267799991182983,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.dom.unique_interval_p95_ms",
+      "value": 17.10660004755482,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.three_views.bridge_rtt_p95_ms",
+      "value": 0.4130000015720725,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.three_views.private_commit_peak_mib",
+      "value": 608.99609375,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.three_views.cpu_core_percent",
+      "value": 58.803478068240764,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.three_views.unique_fps",
+      "value": 59.948324543905635,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.three_views.consumer_copy_p95_ms",
+      "value": 1.8671000143513083,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.three_views.unique_interval_p95_ms",
+      "value": 17.104399972595274,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed10.bridge_rtt_p95_ms",
+      "value": 0.4408999811857939,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed10.private_commit_peak_mib",
+      "value": 611.19921875,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed10.cpu_core_percent",
+      "value": 42.66728882329623,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed10.unique_fps",
+      "value": 60.31522871241577,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed10.consumer_copy_p95_ms",
+      "value": 3.0876999953761697,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed10.unique_interval_p95_ms",
+      "value": 17.827400006353855,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed10.hud_fps",
+      "value": 9.997879449722502,
+      "operator": ">=",
+      "limit": 7.5,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed10.static_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed30.bridge_rtt_p95_ms",
+      "value": 0.44410000555217266,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed30.private_commit_peak_mib",
+      "value": 561.20703125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed30.cpu_core_percent",
+      "value": 41.43681939124821,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed30.unique_fps",
+      "value": 60.117363708290966,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed30.consumer_copy_p95_ms",
+      "value": 3.6389000015333295,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed30.unique_interval_p95_ms",
+      "value": 17.82539999112487,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed30.hud_fps",
+      "value": 29.992183037195208,
+      "operator": ">=",
+      "limit": 22.5,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1080p.mixed30.static_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.first_content_ms",
+      "value": 676.8437999999151,
+      "operator": "<=",
+      "limit": 2000,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.shutdown_ms",
+      "value": 144.05889995396137,
+      "operator": "<=",
+      "limit": 1000,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.idle.bridge_rtt_p95_ms",
+      "value": 0.519900000654161,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.idle.private_commit_peak_mib",
+      "value": 307.484375,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.idle.cpu_core_percent",
+      "value": 18.209381566824145,
+      "operator": "<=",
+      "limit": 25,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.idle.unique_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.canvas.bridge_rtt_p95_ms",
+      "value": 0.6269000004976988,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.canvas.private_commit_peak_mib",
+      "value": 327.59375,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.canvas.cpu_core_percent",
+      "value": 26.471261502644722,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.canvas.unique_fps",
+      "value": 60.126096715026755,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.canvas.consumer_copy_p95_ms",
+      "value": 2.623500011395663,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.canvas.unique_interval_p95_ms",
+      "value": 17.07570004509762,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.dom.bridge_rtt_p95_ms",
+      "value": 0.4867999814450741,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.dom.private_commit_peak_mib",
+      "value": 345.7578125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.dom.cpu_core_percent",
+      "value": 41.58308328329874,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.dom.unique_fps",
+      "value": 59.99727012437653,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.dom.consumer_copy_p95_ms",
+      "value": 2.1137999719940126,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.dom.unique_interval_p95_ms",
+      "value": 17.061099992133677,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.three_views.bridge_rtt_p95_ms",
+      "value": 1.2036999687552452,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.three_views.private_commit_peak_mib",
+      "value": 544.02734375,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.three_views.cpu_core_percent",
+      "value": 83.18355302832853,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.three_views.unique_fps",
+      "value": 50.92137061426336,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.three_views.consumer_copy_p95_ms",
+      "value": 2.0334000000730157,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.three_views.unique_interval_p95_ms",
+      "value": 33.56260003056377,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": false
+    },
+    {
+      "metric": "cef.1080p.mixed10.bridge_rtt_p95_ms",
+      "value": 3.245200030505657,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed10.private_commit_peak_mib",
+      "value": 545.67578125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed10.cpu_core_percent",
+      "value": 49.291024469338716,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed10.unique_fps",
+      "value": 60.103918679244174,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed10.consumer_copy_p95_ms",
+      "value": 2.2892000270076096,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed10.unique_interval_p95_ms",
+      "value": 20.80180001212284,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed10.hud_fps",
+      "value": 9.944293723858596,
+      "operator": ">=",
+      "limit": 7.5,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed10.static_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed30.bridge_rtt_p95_ms",
+      "value": 2.522299997508526,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed30.private_commit_peak_mib",
+      "value": 544.46875,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed30.cpu_core_percent",
+      "value": 56.15566783813011,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed30.unique_fps",
+      "value": 59.88319184655452,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed30.consumer_copy_p95_ms",
+      "value": 3.457799961324781,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed30.unique_interval_p95_ms",
+      "value": 20.869400002993643,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed30.hud_fps",
+      "value": 29.94159592327726,
+      "operator": ">=",
+      "limit": 22.5,
+      "passed": true
+    },
+    {
+      "metric": "cef.1080p.mixed30.static_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.first_content_ms",
+      "value": 1020.7738000317477,
+      "operator": "<=",
+      "limit": 2000,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.shutdown_ms",
+      "value": 33.79689995199442,
+      "operator": "<=",
+      "limit": 1000,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.idle.bridge_rtt_p95_ms",
+      "value": 0.39579998701810837,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.idle.private_commit_peak_mib",
+      "value": 397.53125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.idle.cpu_core_percent",
+      "value": 4.158114810528811,
+      "operator": "<=",
+      "limit": 25,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.idle.unique_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.canvas.bridge_rtt_p95_ms",
+      "value": 0.2968000480905175,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.canvas.private_commit_peak_mib",
+      "value": 444.9453125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.canvas.cpu_core_percent",
+      "value": 23.905203222225722,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.canvas.unique_fps",
+      "value": 59.59709103584032,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.canvas.consumer_copy_p95_ms",
+      "value": 1.464199973270297,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.canvas.unique_interval_p95_ms",
+      "value": 17.09049998316914,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.dom.bridge_rtt_p95_ms",
+      "value": 0.44999999227002263,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.dom.private_commit_peak_mib",
+      "value": 529.3359375,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.dom.cpu_core_percent",
+      "value": 35.89519153454731,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.dom.unique_fps",
+      "value": 59.97863161189463,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.dom.consumer_copy_p95_ms",
+      "value": 4.264499992132187,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.dom.unique_interval_p95_ms",
+      "value": 16.998699982650578,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.three_views.bridge_rtt_p95_ms",
+      "value": 0.541499990504235,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.three_views.private_commit_peak_mib",
+      "value": 923.39453125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": false
+    },
+    {
+      "metric": "webview2.1440p.three_views.cpu_core_percent",
+      "value": 56.22921393383403,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.three_views.unique_fps",
+      "value": 60.272578430774686,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.three_views.consumer_copy_p95_ms",
+      "value": 3.071199986152351,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.three_views.unique_interval_p95_ms",
+      "value": 17.170000006444752,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed10.bridge_rtt_p95_ms",
+      "value": 0.3389000194147229,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed10.private_commit_peak_mib",
+      "value": 924.44921875,
+      "operator": "<=",
+      "limit": 900,
+      "passed": false
+    },
+    {
+      "metric": "webview2.1440p.mixed10.cpu_core_percent",
+      "value": 43.74299820424204,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed10.unique_fps",
+      "value": 60.323677523564264,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed10.consumer_copy_p95_ms",
+      "value": 4.60919999750331,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed10.unique_interval_p95_ms",
+      "value": 17.271899967454374,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed10.hud_fps",
+      "value": 10.30241235973086,
+      "operator": ">=",
+      "limit": 7.5,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed10.static_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed30.bridge_rtt_p95_ms",
+      "value": 1.0097000049427152,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed30.private_commit_peak_mib",
+      "value": 816.33203125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed30.cpu_core_percent",
+      "value": 47.87702130125279,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed30.unique_fps",
+      "value": 59.5804247194201,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed30.consumer_copy_p95_ms",
+      "value": 3.841100027784705,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed30.unique_interval_p95_ms",
+      "value": 17.873200005851686,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed30.hud_fps",
+      "value": 29.975178553827835,
+      "operator": ">=",
+      "limit": 22.5,
+      "passed": true
+    },
+    {
+      "metric": "webview2.1440p.mixed30.static_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.first_content_ms",
+      "value": 695.3287000069395,
+      "operator": "<=",
+      "limit": 2000,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.shutdown_ms",
+      "value": 157.4842000263743,
+      "operator": "<=",
+      "limit": 1000,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.idle.bridge_rtt_p95_ms",
+      "value": 0.4710000357590616,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.idle.private_commit_peak_mib",
+      "value": 349.76953125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.idle.cpu_core_percent",
+      "value": 16.06521007640893,
+      "operator": "<=",
+      "limit": 25,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.idle.unique_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.canvas.bridge_rtt_p95_ms",
+      "value": 0.7292000227607787,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.canvas.private_commit_peak_mib",
+      "value": 369.10546875,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.canvas.cpu_core_percent",
+      "value": 33.26600405045275,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.canvas.unique_fps",
+      "value": 60.12122564975828,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.canvas.consumer_copy_p95_ms",
+      "value": 4.030900017824024,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.canvas.unique_interval_p95_ms",
+      "value": 17.09950005169958,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.dom.bridge_rtt_p95_ms",
+      "value": 2.143199963029474,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.dom.private_commit_peak_mib",
+      "value": 402.98046875,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.dom.cpu_core_percent",
+      "value": 46.847264858226254,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.dom.unique_fps",
+      "value": 60.04692949546239,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.dom.consumer_copy_p95_ms",
+      "value": 2.791800012346357,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.dom.unique_interval_p95_ms",
+      "value": 17.052799987141043,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.three_views.bridge_rtt_p95_ms",
+      "value": 1.4816999901086092,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.three_views.private_commit_peak_mib",
+      "value": 691.2265625,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.three_views.cpu_core_percent",
+      "value": 71.98595729083046,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.three_views.unique_fps",
+      "value": 59.30049074447241,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.three_views.consumer_copy_p95_ms",
+      "value": 2.896099991630763,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.three_views.unique_interval_p95_ms",
+      "value": 20.570199994836003,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed10.bridge_rtt_p95_ms",
+      "value": 0.44979999074712396,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed10.private_commit_peak_mib",
+      "value": 692.7578125,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed10.cpu_core_percent",
+      "value": 54.57059886343018,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed10.unique_fps",
+      "value": 60.196016187460884,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed10.consumer_copy_p95_ms",
+      "value": 2.826599986292422,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed10.unique_interval_p95_ms",
+      "value": 20.80170001136139,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed10.hud_fps",
+      "value": 10.26984174831597,
+      "operator": ">=",
+      "limit": 7.5,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed10.static_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed30.bridge_rtt_p95_ms",
+      "value": 1.2371999910101295,
+      "operator": "<=",
+      "limit": 8,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed30.private_commit_peak_mib",
+      "value": 690.81640625,
+      "operator": "<=",
+      "limit": 900,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed30.cpu_core_percent",
+      "value": 57.10710412115936,
+      "operator": "<=",
+      "limit": 150,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed30.unique_fps",
+      "value": 60.07742154113175,
+      "operator": ">=",
+      "limit": 30,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed30.consumer_copy_p95_ms",
+      "value": 2.7676000026986003,
+      "operator": "<=",
+      "limit": 16.67,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed30.unique_interval_p95_ms",
+      "value": 20.922399999108166,
+      "operator": "<=",
+      "limit": 33.34,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed30.hud_fps",
+      "value": 30.20467049858005,
+      "operator": ">=",
+      "limit": 22.5,
+      "passed": true
+    },
+    {
+      "metric": "cef.1440p.mixed30.static_fps",
+      "value": 0.0,
+      "operator": "<=",
+      "limit": 0,
+      "passed": true
+    }
+  ],
+  "errors": []
+}

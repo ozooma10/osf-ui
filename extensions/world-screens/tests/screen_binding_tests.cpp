@@ -9,11 +9,12 @@ namespace OSFUI::WorldAssets {
     std::string ScreenMaterialPath(std::string_view view, bool) { return std::string(view); }
 }
 namespace OSFUI::ScreenMaterial {
+    bool materialAvailable = true;
     bool Supported() { return true; }
     bool FullUV(RE::NiAVObject* root) { return root->fullUV; }
     std::uint32_t Current(RE::NiAVObject* root) { return root->material; }
     bool ApplyID(RE::NiAVObject* root, std::uint32_t id) { ++BindingTest::applied; root->material=id; return true; }
-    bool Apply(RE::NiAVObject* root, std::string_view path) { return ApplyID(root,path=="mod/a" ? 28 : 31); }
+    bool Apply(RE::NiAVObject* root, std::string_view path) { return materialAvailable && ApplyID(root,path=="mod/a" ? 28 : 31); }
 }
 void BindingTest::Enqueue(RE::TESObjectREFR** ref) {
     ++enqueued;
@@ -74,8 +75,13 @@ int main() {
     S::OnSetup(&a,&aRoot,nullptr);
     Check(BindingTest::applied==appliedBefore,"unchanged appearance callback skips redundant material lookup and setter");
     aRoot.fullUV=true;
+    OSFUI::ScreenMaterial::materialAvailable=false;
     S::OnSetup(&a,&aRoot,nullptr);
-    Check(BindingTest::applied==appliedBefore+1,"changed UV variant reapplies its selected material");
+    Check(aRoot.material==28 && !S::Resolve(aToken)->ready && S::Resolve(bToken)->ready,
+        "failed UV variant change revokes input only for the affected screen");
+    OSFUI::ScreenMaterial::materialAvailable=true;
+    S::OnSetup(&a,&aRoot,nullptr);
+    Check(BindingTest::applied==appliedBefore+1 && S::Resolve(aToken)->ready,"available UV variant restores input after successful application");
     aRoot.fullUV=false;
     S::OnSetup(&a,&aRoot,nullptr);
     Check(BindingTest::applied==appliedBefore+2,"restoring UV variant reapplies its selected material");

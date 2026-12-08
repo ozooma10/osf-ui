@@ -165,6 +165,7 @@
       } else if (test.startsWith('storage-')) await storage(test, token);
       else if (test === 'media') await media();
       else if (test === 'animate') { animate = true; result(test); }
+      else if (test === 'close-self') window.close();
       else if (test === 'queue') { queueCount++; queueLast = sequence; }
       else if (test === 'queue-result') result(test, {count:queueCount,last:queueLast});
     }).catch(error => result(test, {passed:false,error:String(error),stack:error.stack}));

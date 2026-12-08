@@ -3,14 +3,11 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #include <wincodec.h>
-#include <TlHelp32.h>
-#include <Psapi.h>
-#include <pdh.h>
-#include <pdhmsg.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -18,12 +15,19 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 #include "BrowserPipe.h"
 #include "BrowserMessages.h"
 #include "Win32Util.h"
 #include "Marker.h"
+#include "Quality.h"
+#include "TransitionMemory.h"
+#include "Processes.h"
+#include "BridgeTiming.h"
+#include "PhaseSampler.h"
+#include "PhasePings.h"
 
 using Microsoft::WRL::ComPtr;
 using json=nlohmann::json;
@@ -34,36 +38,6 @@ double Seconds() { return std::chrono::duration<double>(Clock::now().time_since_
 void Check(HRESULT hr,const char* what) { if(FAILED(hr)) throw std::runtime_error(std::string(what)+" HRESULT="+std::to_string(static_cast<UINT>(hr))); }
 double Quantile(std::vector<double> v,double p) { if(v.empty())return 0;std::sort(v.begin(),v.end());return v[static_cast<size_t>((v.size()-1)*p)]; }
 double Mean(const std::vector<double>& v) { double sum=0;for(double n:v)sum+=n;return v.empty()?0:sum/v.size(); }
-UINT64 FileTicks(FILETIME t) { return (static_cast<UINT64>(t.dwHighDateTime)<<32)|t.dwLowDateTime; }
-
-struct Processes {
-    DWORD root{};
-    std::map<DWORD,HANDLE> handles;
-    PDH_HQUERY query{}; PDH_HCOUNTER gpu{};
-    Processes(){if(PdhOpenQueryW(nullptr,0,&query)==ERROR_SUCCESS){if(PdhAddEnglishCounterW(query,L"\\GPU Engine(*)\\Utilization Percentage",0,&gpu)!=ERROR_SUCCESS)gpu=nullptr;PdhCollectQueryData(query);}}
-    ~Processes(){for(auto [id,h]:handles)CloseHandle(h);if(query)PdhCloseQuery(query);}
-    void Discover(){
-        HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);if(snap==INVALID_HANDLE_VALUE)return;
-        PROCESSENTRY32W e{sizeof(e)};std::vector<std::pair<DWORD,DWORD>> all;
-        if(Process32FirstW(snap,&e))do{all.emplace_back(e.th32ProcessID,e.th32ParentProcessID);}while(Process32NextW(snap,&e));CloseHandle(snap);
-        std::set<DWORD> ids{root};bool changed=true;
-        while(changed){changed=false;for(auto [id,parent]:all)if(ids.contains(parent)&&!ids.contains(id)){ids.insert(id);changed=true;}}
-        for(DWORD id:ids)if(!handles.contains(id)){auto h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_VM_READ|SYNCHRONIZE,FALSE,id);if(h)handles[id]=h;}
-    }
-    json Sample(){
-        Discover();double cpu=0,rootCpu=0,commit=0,working=0;UINT live=0;json perProcess=json::object();
-        for(auto [id,h]:handles){FILETIME create{},exit{},kernel{},user{};if(GetProcessTimes(h,&create,&exit,&kernel,&user)){const auto seconds=(FileTicks(kernel)+FileTicks(user))/1e7;cpu+=seconds;if(id==root)rootCpu=seconds;perProcess[std::to_string(id)]["cpu_seconds"]=seconds;}
-            if(WaitForSingleObject(h,0)==WAIT_TIMEOUT){live++;PROCESS_MEMORY_COUNTERS_EX m{};if(GetProcessMemoryInfo(h,reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m),sizeof(m))){commit+=m.PrivateUsage;working+=m.WorkingSetSize;perProcess[std::to_string(id)]["private_commit_mib"]=m.PrivateUsage/1048576.0;perProcess[std::to_string(id)]["working_set_mib"]=m.WorkingSetSize/1048576.0;}}}
-        double gpuTotal=0;bool gpuValid=false;
-        if(gpu&&PdhCollectQueryData(query)==ERROR_SUCCESS){DWORD bytes=0,count=0;if(PdhGetFormattedCounterArrayW(gpu,PDH_FMT_DOUBLE|PDH_FMT_NOCAP100,&bytes,&count,nullptr)==PDH_MORE_DATA){
-            std::vector<unsigned char> memory(bytes);auto data=reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(memory.data());
-            if(PdhGetFormattedCounterArrayW(gpu,PDH_FMT_DOUBLE|PDH_FMT_NOCAP100,&bytes,&count,data)==ERROR_SUCCESS){for(DWORD i=0;i<count;i++){
-                DWORD pid=0;if(swscanf_s(data[i].szName,L"pid_%lu_",&pid)==1&&handles.contains(pid)&&data[i].FmtValue.CStatus==PDH_CSTATUS_VALID_DATA){gpuTotal+=data[i].FmtValue.doubleValue;gpuValid=true;}
-            }}}}
-        return {{"cpu_seconds",cpu},{"root_cpu_seconds",rootCpu},{"per_process",perProcess},{"private_commit_mib",commit/1048576},{"working_set_mib",working/1048576},{"processes",live},{"gpu_engine_sum_percent",gpuValid?json(gpuTotal):json(nullptr)}};
-    }
-};
-
 struct Consumer {
     ComPtr<ID3D11Device> device;ComPtr<ID3D11Device1> device1;ComPtr<ID3D11Device5> device5;
     ComPtr<ID3D11DeviceContext> context;ComPtr<ID3D11DeviceContext4> context4;
@@ -115,6 +89,14 @@ struct Consumer {
         D3D11_MAPPED_SUBRESOURCE mapped{};Check(context->Map(pixel.Get(),0,D3D11_MAP_READ,0,&mapped),"layer pixel read");
         const auto* p=static_cast<unsigned char*>(mapped.pData);std::array<int,4> value{p[2],p[1],p[0],p[3]};context->Unmap(pixel.Get(),0);return value;
     }
+    std::vector<std::uint8_t> Tile(UINT x,UINT y,UINT size){
+        if(size>32||x+size>width||y+size>height)throw std::runtime_error("quality tile outside shared texture");
+        std::vector<std::uint8_t> bytes(size*size*4);
+        const D3D11_BOX box{x,y,0,x+size,y+size,1};context->CopySubresourceRegion(pixel.Get(),0,0,0,0,owned.Get(),0,&box);
+        D3D11_MAPPED_SUBRESOURCE mapped{};Check(context->Map(pixel.Get(),0,D3D11_MAP_READ,0,&mapped),"quality readback");
+        for(UINT row=0;row<size;++row)std::copy_n(static_cast<const std::uint8_t*>(mapped.pData)+row*mapped.RowPitch,size*4,bytes.begin()+row*size*4);
+        context->Unmap(pixel.Get(),0);return bytes;
+    }
     void Save(const fs::path& path){
         if(!owned)return;
         D3D11_TEXTURE2D_DESC desc{};owned->GetDesc(&desc);desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
@@ -130,7 +112,7 @@ struct Consumer {
 };
 
 struct Bench {
-    osfui::browser::Pipe pipe;Consumer consumer;Processes processes;
+    osfui::browser::Pipe pipe;Consumer consumer;bench::Processes processes;
     HANDLE process{},job{},wake=CreateEventW(nullptr,FALSE,FALSE,nullptr);HWND window{};
     std::thread reader;std::atomic_bool disconnected{};std::mutex mutex;
     struct Received{json value;double time;};std::deque<Received> messages;
@@ -138,6 +120,15 @@ struct Bench {
     fs::path output,assets,profile,host;UINT width=1920,height=1080;double duration=10,warmup=3,start{},firstFrame{},firstContent{},loaded{};
     json result={{"phases",json::array()}};std::ofstream events;
     std::set<std::string> ready,modeReady,loadedViews;std::string phase;bool measuring=false,allowNoOutput=false,lifecycle=false,retention=false,coldOpen=false,coldLegacy=false,holdAcks=false;
+    bool quality150{},qualityOnly{},graphicsQuality{};
+    fs::path qualityReference;
+    std::optional<bench::BridgeTiming> bridgeTrace;
+    std::optional<double> bridgeThresholdMs;
+    bool sampleTransitionMemory{};
+    bool traceTiming{},synchronousSamples{},bridgeIdleOnly{};
+    double measurementBegin{},measurementEnd=std::numeric_limits<double>::max();
+    struct FrameTime { UINT64 serial; UINT slot,marker; bool complete; double received,dispatch,copied,acked; };
+    std::vector<FrameTime> frameTimeline;
     std::vector<msg::FrameAck> heldAcks;UINT64 lastEpoch{};
     std::map<UINT64,UINT> firstEpochMarker;
     std::map<UINT64,std::array<int,4>> firstEpochPixel;
@@ -146,7 +137,8 @@ struct Bench {
     std::array<size_t,3> layerChanges{},layerInvalid{};std::array<double,3> layerPrevious{};
     std::array<std::vector<double>,3> layerIntervals;
     size_t invalidHudPixels{};
-    std::vector<double> intervals,uniqueIntervals,consumeTimes,pingTimes;
+    std::vector<double> intervals,uniqueIntervals,consumeTimes;
+    bench::PhasePings timedPings;
     std::map<int,double> pings;int nextPing{};std::vector<json> pageStats;
     UINT adapterIndex{},debugPort{};
     std::string runtimeCheck,storageToken;
@@ -158,6 +150,9 @@ struct Bench {
     void Send(const json& value){if(pipe.WriteMessage(value.dump())!=osfui::browser::Pipe::WriteResult::Written)throw std::runtime_error("pipe write failed");}
     template<class T>void Send(const T& value){Send(msg::ToJson(value));}
     void Start(){
+        if(traceTiming && backend==osfui::browser::Backend::WebView2 &&
+           !SetEnvironmentVariableW(L"OSFUI_WGC_TRACE",L"1"))
+            throw std::runtime_error("Cannot enable WebView2 WGC capture tracing");
         consumer.Initialize(adapterIndex);
         fs::create_directories(output);fs::create_directories(profile);events.open(output/"events.jsonl");
         window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"STATIC",L"OSF UI benchmark consumer",WS_POPUP,-32000,-32000,width,height,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -165,11 +160,12 @@ struct Bench {
         if(!pipe.CreateServer(pipeName))throw std::runtime_error(pipe.LastErrorText());
         auto command=L"\""+host.wstring()+L"\" --pipe="+pipeName+L" --game-pid="+std::to_wstring(GetCurrentProcessId())+L" --log=\""+(output/L"host.log").wstring()+L"\"";
         if(debugPort)command+=L" --remote-debugging-port="+std::to_wstring(debugPort);
+        if(bridgeTrace)command+=L" --trace-bridge";
         STARTUPINFOW si{sizeof(si)};si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;PROCESS_INFORMATION pi{};
         job=CreateJobObjectW(nullptr,nullptr);JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};limit.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         if(!job||!SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limit,sizeof(limit)))throw std::runtime_error("create owned benchmark job");
         start=Seconds();if(!CreateProcessW(host.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_SUSPENDED|CREATE_NO_WINDOW,nullptr,host.parent_path().c_str(),&si,&pi))throw std::runtime_error("launch failed: "+std::to_string(GetLastError()));
-        process=pi.hProcess;processes.root=pi.dwProcessId;
+        process=pi.hProcess;processes.root=pi.dwProcessId;processes.job=job;
         if(!AssignProcessToJobObject(job,process)){TerminateProcess(process,1);CloseHandle(pi.hThread);throw std::runtime_error("assign benchmark job");}
         ResumeThread(pi.hThread);CloseHandle(pi.hThread);
         if(!pipe.WaitForClient(20000))throw std::runtime_error("host did not connect: "+pipe.LastErrorText());
@@ -204,7 +200,15 @@ struct Bench {
                     failedViews.insert(view);result["expected_view_failures"].push_back(v);
                 }else{loadedViews.insert(view);if(!loaded)loaded=received.time;}
             }
-            else if(type=="textures")consumer.Ring(msg::FromJson<msg::Textures>(v));
+            else if(type=="textures"){
+                consumer.Ring(msg::FromJson<msg::Textures>(v));
+                if(quality150)for(const auto& texture:consumer.slots){
+                    D3D11_TEXTURE2D_DESC desc{};texture->GetDesc(&desc);
+                    if(consumer.width!=bench::quality::width||consumer.height!=bench::quality::height||
+                        desc.Width!=consumer.width||desc.Height!=consumer.height||desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)
+                        throw std::runtime_error("quality check requires full-size 2560x1440 BGRA8 ring slots");
+                }
+            }
             else if(type=="frame"){
                 auto frame=msg::FromJson<msg::Frame>(v);const auto before=Seconds();const auto markers=consumer.Consume(frame,mixed);const UINT marker=markers[0];const auto cost=(Seconds()-before)*1000;
                 lastComplete=frame.complete;if(!frame.complete)++incompleteFrames;
@@ -216,21 +220,30 @@ struct Bench {
                         {"pixel",firstEpochPixel.at(frame.presentationEpoch)}};
                     consumer.Save(output/("first-epoch-"+std::to_string(frame.presentationEpoch)+".png"));
                 }
+                const bool measuredFrame=measuring && received.time>=measurementBegin && received.time<measurementEnd;
                 const msg::FrameAck ack{.slot=frame.slot,.serial=frame.serial};
                 if(holdAcks)heldAcks.push_back(ack);else Send(ack);lastEpoch=frame.presentationEpoch;if(!firstFrame)firstFrame=received.time;
                 const bool valid=marker>=0x110000&&marker<0x200000;if(valid&&!firstContent)firstContent=received.time;
-                if(measuring){frames++;consumeTimes.push_back(cost);if(previousFrame)intervals.push_back((received.time-previousFrame)*1000);previousFrame=received.time;
-                    if(!valid){invalid++;if(invalid<=16)events<<json{{"seconds",received.time-start},{"invalid_marker",marker},{"epoch",frame.presentationEpoch},{"phase",phase}}.dump()<<'\n';}else if(marker!=lastMarker){unique++;if(previousUnique)uniqueIntervals.push_back((received.time-previousUnique)*1000);previousUnique=received.time;}}
+                if(measuredFrame && traceTiming)frameTimeline.push_back({frame.serial,frame.slot,marker,frame.complete,received.time,before,before+cost/1000,Seconds()});
+                if(measuredFrame){frames++;consumeTimes.push_back(cost);if(previousFrame)intervals.push_back((received.time-previousFrame)*1000);previousFrame=received.time;
+                    if(!valid){
+                        ++invalid;
+                        if(invalid<=16)events<<json{{"seconds",received.time-start},{"invalid_marker",marker},
+                            {"serial",frame.serial},{"slot",frame.slot},{"complete",frame.complete},
+                            {"epoch",frame.presentationEpoch},{"phase",phase}}.dump()<<'\n';
+                        // This run is already invalid. Keep the offending frame before the next GPU copy replaces it.
+                        if(invalid==1)consumer.Save(output/(phase+"-invalid.png"));
+                    }else if(marker!=lastMarker){unique++;if(previousUnique)uniqueIntervals.push_back((received.time-previousUnique)*1000);previousUnique=received.time;}}
                 lastMarker=marker;
                 if(mixed){
                     for(size_t i=0;i<3;++i){
                         const bool layerValid=markers[i]>=0x110000+i*0x10000&&markers[i]<0x120000+i*0x10000;
-                        if(measuring){
+                        if(measuredFrame){
                             if(!layerValid)++layerInvalid[i];
                             else if(markers[i]!=layerMarkers[i]){++layerChanges[i];if(layerPrevious[i])layerIntervals[i].push_back((received.time-layerPrevious[i])*1000);layerPrevious[i]=received.time;}
                         }
                     }
-                    if(measuring){
+                    if(measuredFrame){
                         // Compare same-frame reference pixels after color management;
                         // the always-filled bar must also remain distinct from its background.
                         const bool matches=bench::ValidHudPixel(markers[1],markers[3],markers[4],markers[5]);
@@ -242,9 +255,23 @@ struct Bench {
                 const auto m=json::parse(v.value("json",""),nullptr,false);if(m.is_discarded())continue;const auto name=m.value("name","");const auto view=v.value("view","");
                 if(name=="bench.ready")ready.insert(view);
                 if(name=="runtime.result")runtimeReplies[view+":"+m.at("payload").value("test","")]=m.at("payload");
+                if(quality150&&(name=="bench.modeReady"||(measuring&&name=="bench.stats"))){
+                    const auto& probe=m.at("payload");
+                    result["quality"]["pages"][probe.at("mode").get<std::string>()][view]=probe;
+                    if(!bench::quality::MatchesGeometry(probe))throw std::runtime_error("150% quality geometry mismatch on "+view+": "+probe.dump());
+                }
                 if(name=="bench.modeReady")modeReady.insert(view);
-                if(name=="bench.stats"&&measuring)pageStats.push_back({{"view",view},{"payload",m.value("payload",json::object())}});
-                if(name=="bench.pong"){int id=m.at("payload").at("id");auto found=pings.find(id);if(found!=pings.end()){if(measuring)pingTimes.push_back((received.time-found->second)*1000);pings.erase(found);}}
+                if(name=="bench.stats"&&measuring){
+                    json stats={{"view",view},{"payload",m.value("payload",json::object())}};
+                    if(traceTiming)stats["received_qpc_seconds"]=received.time;
+                    pageStats.push_back(std::move(stats));
+                }
+                if(name=="bench.pong"){
+                    const int id=m.at("payload").at("id");
+                    if(bridgeTrace)bridgeTrace->Receive(id,received.time,timedPings.pending.contains(id) && received.time<measurementEnd,m.at("payload"));
+                    timedPings.Receive(id,received.time,measurementEnd,bridgeThresholdMs);
+                    pings.erase(id); // Lifecycle probes use their own wait condition.
+                }
             }
         }
         MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}
@@ -252,8 +279,14 @@ struct Bench {
     }
     void WaitUntil(std::function<bool()> condition,double timeout,const char* what){const auto end=Seconds()+timeout;while(!condition()){if(Seconds()>end)throw std::runtime_error(std::string("timeout: ")+what);WaitForSingleObject(wake,5);Drain();}}
     void RunFor(double seconds){const auto end=Seconds()+seconds;while(Seconds()<end){WaitForSingleObject(wake,5);Drain();}}
-    void SetMode(const std::string& view,const std::string& mode){Send(msg::PostWeb{.view=view,.json=json{{"kind","event"},{"name","bench.mode"},{"payload",{{"mode",mode}}}}.dump()});}
+    void SetMode(const std::string& view,const std::string& mode){
+        json payload={{"mode",mode},{"verifyQuality",quality150}};
+        if(traceTiming)payload["traceTiming"]=true;
+        Send(msg::PostWeb{.view=view,.json=json{{"kind","event"},{"name","bench.mode"},{"payload",std::move(payload)}}.dump()});
+    }
     void RuntimeChecks();
+    void QualityCheck();
+    void GraphicsQualityCheck();
     void ColdOpen(){
         // Production launchers load a new view while hidden, then request its
         // first presentation after a previously opened menu has been closed.
@@ -307,6 +340,25 @@ struct Bench {
         require(heldAcks.size()==osfui::browser::kRingSlots&&frames==blockedFrames,"full ring stops publication");
         ping();require(true,"messages remain responsive under backpressure");
         modeReady.clear();SetMode("bench/main","idle");WaitUntil([&]{return modeReady.size()==1;},5,"static ready");RunFor(.1);
+        if(backend==osfui::browser::Backend::WebView2){
+            constexpr UINT finalStaticMarker=0x1d2b46;
+            constexpr UINT64 repeatShowEpoch=2;
+            Send(msg::PostWeb{.view="bench/main",.json=json{{"kind","event"},{"name","bench.marker"},
+                {"payload",{{"serial",finalStaticMarker}}}}.dump()});
+            ping(); // The page processed the final static paint request.
+            RunFor(.2); // Let WGC capture it while all output slots are held.
+            Send(msg::SetHidden{.view="bench/main",.hidden=false,.presentationEpoch=repeatShowEpoch});
+            ping();
+            require(frames==blockedFrames && heldAcks.size()==osfui::browser::kRingSlots,
+                "repeat show stays backpressured until a slot is available");
+            // Release exactly one slot. A stale first publication cannot be
+            // hidden by a later correct frame drained in the same batch.
+            const auto freed=heldAcks.front();heldAcks.erase(heldAcks.begin());Send(freed);
+            WaitUntil([&]{return frames>blockedFrames;},3,"exact pending frame after repeat show");
+            result["backpressure_repeat_show"]={{"epoch",lastEpoch},{"marker",lastMarker},{"complete",lastComplete}};
+            require(lastComplete && lastEpoch==repeatShowEpoch && lastMarker==finalStaticMarker,
+                "first slot after repeat show contains the final static paint at the new epoch");
+        }
         holdAcks=false;for(const auto& ack:heldAcks)Send(ack);heldAcks.clear();
         WaitUntil([&]{return frames>blockedFrames&&lastMarker!=blockedMarker;},3,"pending static frame after ack");
         require(true,"ack publishes latest static pixels without another paint stream");
@@ -377,6 +429,20 @@ struct Bench {
         measuring=false;
     }
     void AuditPhase(bool active){if(GetEnvironmentVariableW(L"OSFUI_CEF_AUDIT_MODE",nullptr,0))Send(msg::PostWeb{.view="bench/main",.json=json{{"kind","event"},{"name","bench.audit"},{"payload",{{"phase",phase},{"measuring",active}}}}.dump()});}
+    void SendMeasuredPing() {
+        const int id=++nextPing;
+        const double sent=Seconds();
+        timedPings.Send(id,sent);
+        json payload={{"id",id}};
+        if(bridgeTrace){
+            payload["bridge_trace"]=true;
+            auto& row=bridgeTrace->rows[id];
+            row.phase=phase;
+            row.send=bridgeTrace->FromSteady(sent);
+        }
+        Send(msg::PostWeb{.view="bench/main",.json=json{{"kind","event"},{"name","bench.ping"},{"payload",std::move(payload)}}.dump()});
+        if(bridgeTrace)bridgeTrace->rows.at(id).written=bench::BridgeTiming::Tick();
+    }
     void Retention(){
         Phase("three_views","canvas",3);
         auto snapshot=[&](const std::string& name){phase=name;AuditPhase(true);RunFor(.1);result["retention"][name]=processes.Sample();AuditPhase(false);};
@@ -392,28 +458,99 @@ struct Bench {
     }
     void Phase(const std::string& name,const std::string& mode,int count){
         phase=name;mixed=mode.starts_with("mixed");modeReady.clear();
+        std::optional<bench::TransitionMemory> memoryTrace;
+        if(sampleTransitionMemory)memoryTrace.emplace(job);
         if(count>1){for(const auto* id:{"bench/second","bench/third"}){if(!ready.contains(id))Send(msg::Navigate{.id=id,.entry="index.html",.logicalHeight=height});Send(msg::SetOrder{.view=id,.order=std::string(id)=="bench/second"?1:2});Send(msg::SetHidden{.view=id,.hidden=false,.presentationEpoch=1});}
             WaitUntil([this]{return ready.size()==3;},20,"three views ready");}
         for(const auto& view:ready)SetMode(view,mode);
-        WaitUntil([this,count]{return modeReady.size()==count;},10,"mode ack");RunFor(warmup);
-        frames=unique=invalid=0;previousFrame=previousUnique=0;intervals.clear();uniqueIntervals.clear();consumeTimes.clear();pingTimes.clear();pageStats.clear();pings.clear();
+        WaitUntil([this,count]{return modeReady.size()==count;},10,"mode ack");
+        const double warmupStart=memoryTrace ? Seconds() : 0;
+        RunFor(warmup);
+        frames=unique=invalid=0;previousFrame=previousUnique=0;intervals.clear();uniqueIntervals.clear();consumeTimes.clear();timedPings={};pageStats.clear();
         layerChanges={};layerInvalid={};layerPrevious={};invalidHudPixels=0;for(auto& gaps:layerIntervals)gaps.clear();
-        std::vector<json> samples;auto first=processes.Sample();const double begin=Seconds(),end=begin+duration;double sampleAt=begin+1,pingAt=begin;
+        std::vector<json> samples;
+        std::vector<std::array<double,4>> sampleTimeline;
+        bench::PhaseSampler sample(processes,synchronousSamples);
+        sample.Start();
+        auto collect=[&]{
+            while(!sample.Ready()){
+                WaitForSingleObject(wake,1);Drain();
+            }
+            auto snapshot=sample.Take();
+            if(traceTiming)sampleTimeline.push_back({snapshot.begin,snapshot.discovered,snapshot.processCounters,snapshot.end});
+            return snapshot;
+        };
+        const auto initial=collect();
+        const auto& first=initial.counters;
+        const double begin=Seconds(),end=begin+duration;double sampleAt=begin+1,pingAt=begin;
+        measurementBegin=begin;measurementEnd=end;frameTimeline.clear();
+        if(traceTiming)frameTimeline.reserve(static_cast<size_t>(duration*120));
+        auto recordPeriodicSample=[&]{
+            auto snapshot=collect();
+            snapshot.counters["seconds"]=snapshot.end-begin;
+            samples.push_back(std::move(snapshot.counters));
+        };
         AuditPhase(true);measuring=true;
         while(Seconds()<end){WaitForSingleObject(wake,5);Drain();const auto now=Seconds();
-            if(now>=pingAt){const int id=++nextPing;pings[id]=Seconds();Send(msg::PostWeb{.view="bench/main",.json=json{{"kind","event"},{"name","bench.ping"},{"payload",{{"id",id}}}}.dump()});pingAt=now+.1;}
-            if(now>=sampleAt){auto s=processes.Sample();s["seconds"]=Seconds()-begin;samples.push_back(s);sampleAt=now+1;}}
-        measuring=false;AuditPhase(false);const auto finish=Seconds();auto last=processes.Sample();samples.push_back(last);
+            if(now>=pingAt && now<end){SendMeasuredPing();pingAt=now+bench::PhasePings::intervalSeconds;}
+            if(sample.Pending() && sample.Ready())recordPeriodicSample();
+            if(!sample.Pending() && now>=sampleAt && now<end){
+                sample.Start();
+                if(synchronousSamples)recordPeriodicSample();
+                sampleAt=now+1;
+            }}
+        Drain();measuring=false;AuditPhase(false);const double finish=end;
+        if(sample.Pending())recordPeriodicSample();
+        sample.Start();const auto final=collect();const auto& last=final.counters;samples.push_back(last);
+        // The denominator and all frame counters are frozen. Resolve the last
+        // sent pings while continuing to process and acknowledge host frames.
+        while(!timedPings.pending.empty() && Seconds()<end+3){WaitForSingleObject(wake,5);Drain();}
+        Drain();
+        const auto& pingTimes=timedPings.elapsedMs;
+        const double cpuSampleSeconds=final.discovered-initial.discovered;
         std::vector<double> memory,gpu;for(auto& s:samples){memory.push_back(s.at("private_commit_mib"));if(!s["gpu_engine_sum_percent"].is_null())gpu.push_back(s["gpu_engine_sum_percent"]);}
         json row={{"name",name},{"seconds",finish-begin},{"views",count},{"frames",frames},{"unique_frames",unique},{"invalid_markers",invalid},
             {"delivered_fps",frames/(finish-begin)},{"unique_fps",unique/(finish-begin)},{"frame_interval_p50_ms",Quantile(intervals,.5)},{"frame_interval_p95_ms",Quantile(intervals,.95)},
             {"unique_interval_p95_ms",Quantile(uniqueIntervals,.95)},{"consumer_copy_p95_ms",Quantile(consumeTimes,.95)},
             {"bridge_rtt_p50_ms",Quantile(pingTimes,.5)},{"bridge_rtt_p95_ms",Quantile(pingTimes,.95)},{"bridge_replies",pingTimes.size()},
-            {"cpu_core_percent",(last.at("cpu_seconds").get<double>()-first.at("cpu_seconds").get<double>())/(finish-begin)*100},
-            {"root_cpu_core_percent",(last.at("root_cpu_seconds").get<double>()-first.at("root_cpu_seconds").get<double>())/(finish-begin)*100},
+            {"bridge_sent",timedPings.sent},{"bridge_missing",timedPings.pending.size()},{"bridge_replies_after_window",timedPings.late},
+            {"cpu_core_percent",(last.at("cpu_seconds").get<double>()-first.at("cpu_seconds").get<double>())/cpuSampleSeconds*100},
+            {"root_cpu_core_percent",(last.at("root_cpu_seconds").get<double>()-first.at("root_cpu_seconds").get<double>())/cpuSampleSeconds*100},
             {"process_baseline",first["per_process"]},{"process_final",last["per_process"]},
             {"private_commit_mean_mib",Mean(memory)},{"private_commit_peak_mib",Quantile(memory,1)},{"processes",last["processes"]},
             {"gpu_engine_sum_mean_percent",gpu.empty()?json(nullptr):json(Mean(gpu))},{"samples",samples},{"page_stats",pageStats}};
+        row["process_sampling"]=synchronousSamples?"inline":"worker";
+        row["bridge_rtt_p99_ms"]=Quantile(pingTimes,.99);
+        row["bridge_rtt_max_ms"]=pingTimes.empty()?0:*std::max_element(pingTimes.begin(),pingTimes.end());
+        row["bridge_max_send_gap_ms"]=timedPings.longestGapMs;
+        auto& gaps=row["bridge_send_gaps"]=json::array();
+        for(const auto& gap:timedPings.gaps)
+            gaps.push_back({{"next_id",gap.id},{"previous_send_seconds",gap.previous-start},
+                {"sent_seconds",gap.sent-start},{"gap_ms",(gap.sent-gap.previous)*1000}});
+        if(bridgeThresholdMs){
+            row["bridge_rtt_threshold_ms"]=*bridgeThresholdMs;
+            row["bridge_replies_over_threshold"]=timedPings.slow.size();
+            auto& slow=row["bridge_slow_replies"]=json::array();
+            for(const auto& reply:timedPings.slow)
+                slow.push_back({{"id",reply.id},{"sent_seconds",reply.sent-start},
+                    {"received_seconds",reply.received-start},{"rtt_ms",(reply.received-reply.sent)*1000}});
+        }
+        row["cpu_sample_seconds"]=cpuSampleSeconds;
+        if(traceTiming){
+            auto us=[&](double t){return std::llround((t-begin)*1000000);};
+            json trace={{"phase",name},{"qpc_begin_seconds",begin},{"duration_us",us(end)},
+                {"frame_columns",{"serial","slot","marker","complete","received_us","dispatch_us","copied_us","acked_us"}},
+                {"sample_columns",{"begin_us","discovered_us","process_counters_us","end_us"}},
+                {"frames",json::array()},{"samples",json::array()},{"process_sampling",row["process_sampling"]}};
+            for(const auto& f:frameTimeline)trace["frames"].push_back({f.serial,f.slot,f.marker,f.complete,
+                us(f.received),us(f.dispatch),us(f.copied),us(f.acked)});
+            for(const auto& s:sampleTimeline)trace["samples"].push_back({us(s[0]),us(s[1]),us(s[2]),us(s[3])});
+            const auto path="timing-"+name+".json";
+            std::ofstream stream(output/path);stream<<trace.dump();
+            if(!stream)throw std::runtime_error("Could not write timing trace "+path);
+            row["timing_file"]=path;
+        }
+        if(memoryTrace)row["transition_memory"]=memoryTrace->Finish(warmupStart,begin,finish,processes.roles);
         if(mixed){
             row["invalid_hud_pixels"]=invalidHudPixels;
             row["layers"]=json::array();
@@ -425,6 +562,8 @@ struct Bench {
         result["diagnostic_no_output"]=allowNoOutput;
         result["phases"].push_back(row);if(!allowNoOutput)consumer.Save(output/(name+".png"));Write();
         std::cout<<name<<" fps="<<row["unique_fps"]<<" CPU="<<row["cpu_core_percent"]<<" mem="<<row["private_commit_mean_mib"]<<std::endl;
+        if(pingTimes.empty())throw std::runtime_error("no bridge replies during measured workload");
+        if(!timedPings.pending.empty())throw std::runtime_error("missing bridge replies to measured pings");
         if(invalid||(!allowNoOutput&&!unique&&mode!="idle"))throw std::runtime_error("rendered workload validation failed");
         if(mixed&&!allowNoOutput&&(invalidHudPixels||layerInvalid[0]||layerInvalid[1]||layerInvalid[2]||!layerChanges[0]||!layerChanges[1]||layerChanges[2]||layerMarkers[2]!=0x130001))
             throw std::runtime_error("mixed layer freshness/static preservation failed");
@@ -440,6 +579,7 @@ struct Bench {
 };
 
 #include "RuntimeChecks.h"
+#include "QualityChecks.h"
 
 int wmain(int argc,wchar_t** argv){
     CoInitializeEx(nullptr,COINIT_MULTITHREADED);SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -447,13 +587,33 @@ int wmain(int argc,wchar_t** argv){
         for(int i=1;i+1<argc;i+=2){std::wstring key=argv[i],value=argv[i+1];if(key==L"--backend"){if(value==L"webview2")bench.backend=osfui::browser::Backend::WebView2;else if(value==L"cef")bench.backend=osfui::browser::Backend::Cef;else throw std::runtime_error("invalid backend");}else if(key==L"--host")bench.host=fs::absolute(value);else if(key==L"--out")bench.output=fs::absolute(value);else if(key==L"--views")bench.assets=fs::absolute(value);else if(key==L"--profile")bench.profile=fs::absolute(value);else if(key==L"--width")bench.width=std::stoul(value);else if(key==L"--height")bench.height=std::stoul(value);else if(key==L"--seconds")bench.duration=std::stod(value);else if(key==L"--warmup")bench.warmup=std::stod(value);else if(key==L"--allow-no-output")bench.allowNoOutput=value==L"true";else if(key==L"--lifecycle")bench.lifecycle=value==L"true";else if(key==L"--retention")bench.retention=value==L"true";else if(key==L"--cold-open")bench.coldOpen=value==L"true";else if(key==L"--cold-legacy")bench.coldLegacy=value==L"true";}
         for(int i=1;i+1<argc;i+=2){std::wstring key=argv[i],value=argv[i+1];
             if(key==L"--adapter-index")bench.adapterIndex=std::stoul(value);
+            else if(key==L"--trace-bridge" && value==L"true")bench.bridgeTrace.emplace();
+            else if(key==L"--bridge-idle-only")bench.bridgeIdleOnly=value==L"true";
+            else if(key==L"--bridge-threshold-ms"){
+                const double ms=std::stod(value);
+                if(!std::isfinite(ms)||ms<0)throw std::runtime_error("invalid --bridge-threshold-ms");
+                bench.bridgeThresholdMs=ms;
+            }
+            else if(key==L"--sample-transition-memory")bench.sampleTransitionMemory=value==L"true";
+            else if(key==L"--trace-timing")bench.traceTiming=value==L"true";
+            else if(key==L"--synchronous-process-samples")bench.synchronousSamples=value==L"true";
+            else if(key==L"--quality-150")bench.quality150=value==L"true";
+            else if(key==L"--quality-only")bench.qualityOnly=value==L"true";
+            else if(key==L"--graphics-quality")bench.graphicsQuality=value==L"true";
+            else if(key==L"--quality-reference")bench.qualityReference=fs::absolute(value);
             else if(key==L"--runtime-check")bench.runtimeCheck=osfui::win32::ToUtf8(value);
             else if(key==L"--storage-token")bench.storageToken=osfui::win32::ToUtf8(value);
             else if(key==L"--debug-port")bench.debugPort=std::stoul(value);
         }
         if(bench.host.empty()||bench.output.empty()||bench.assets.empty()||bench.profile.empty())throw std::runtime_error("required: --host --out --views --profile");
-        try{bench.Start();if(!bench.runtimeCheck.empty())bench.RuntimeChecks();else if(bench.coldOpen)bench.ColdOpen();else if(bench.lifecycle)bench.Lifecycle();else if(bench.retention)bench.Retention();else{bench.Phase("idle","idle",1);bench.Phase("canvas","canvas",1);bench.Phase("dom","dom",1);bench.Phase("three_views","canvas",3);bench.Phase("mixed10","mixed10",3);bench.Phase("mixed30","mixed30",3);}bench.result["status"]="passed";}
+        if(bench.bridgeTrace&&(bench.backend!=osfui::browser::Backend::WebView2||bench.coldOpen||bench.lifecycle||bench.qualityOnly||!bench.runtimeCheck.empty()))
+            throw std::runtime_error("--trace-bridge requires WebView2 workload phases");
+        if(bench.bridgeIdleOnly && (!bench.bridgeTrace || bench.retention))throw std::runtime_error("--bridge-idle-only requires a traced WebView2 workload");
+        if(bench.qualityOnly||bench.graphicsQuality||!bench.qualityReference.empty())bench.quality150=true;
+        if(bench.quality150&&(bench.width!=bench::quality::width||bench.height!=bench::quality::height||bench.lifecycle||bench.coldOpen||bench.retention||!bench.runtimeCheck.empty()||bench.allowNoOutput))
+            throw std::runtime_error("150% quality requires the 2560x1440 standard fixture or quality-only mode");
+        try{bench.Start();if(!bench.runtimeCheck.empty())bench.RuntimeChecks();else if(bench.coldOpen)bench.ColdOpen();else if(bench.lifecycle)bench.Lifecycle();else if(bench.retention)bench.Retention();else if(bench.bridgeIdleOnly){bench.Phase("idle","idle",1);}else if(!bench.qualityOnly){bench.Phase("idle","idle",1);bench.Phase("canvas","canvas",1);bench.Phase("dom","dom",1);bench.Phase("three_views","canvas",3);bench.Phase("mixed10","mixed10",3);bench.Phase("mixed30","mixed30",3);}if(bench.quality150)bench.QualityCheck();bench.result["status"]="passed";}
         catch(const std::exception& e){bench.result["status"]="failed";bench.result["error"]=e.what();std::cerr<<e.what()<<std::endl;try{bench.FailureEvidence();}catch(const std::exception& capture){bench.result["failure_capture_error"]=capture.what();}}
-        bench.Stop();bench.Write();return bench.result.value("status","")=="passed"?0:1;
+        bench.Stop();bench.Write();if(bench.bridgeTrace)bench.bridgeTrace->Save(bench.output/"bridge-client.csv");return bench.result.value("status","")=="passed"?0:1;
     }catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 2;}
 }

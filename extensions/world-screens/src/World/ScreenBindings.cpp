@@ -230,6 +230,9 @@ namespace OSFUI::ScreenBindings
             // performs the normal lookup and setter.
             if (binding.applied && current==binding.applied && binding.appliedToken==binding.token &&
                 binding.appliedFullUV==fullUV) return;
+            // The old material may still need restoration if the new variant is missing.
+            // Revoke input until the setter confirms the selected material on this graph.
+            binding.appliedToken=0;
             if (ScreenMaterial::Apply(a_root,WorldAssets::ScreenMaterialPath(binding.view,fullUV))) {
                 binding.applied=ScreenMaterial::Current(a_root);
                 binding.appliedToken=binding.token;

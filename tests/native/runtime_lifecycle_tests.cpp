@@ -3,11 +3,15 @@
 #include "BrowserMessages.h"
 #include "check.h"
 
+#include <latch>
 #include <thread>
 
 using namespace OSFUI;
 using namespace RuntimeTest;
-namespace RuntimeTest { extern std::atomic_bool surfaceGpuIdle, surfaceGpuReady; }
+namespace RuntimeTest {
+    extern std::atomic_bool surfaceGpuIdle, surfaceGpuReady;
+    extern std::function<void()> beforeSurfaceCopy, afterSurfaceIdleCheck;
+}
 extern "C" void* OSFUI_RequestSurfaces(std::uint32_t, std::uint32_t*) noexcept;
 
 namespace
@@ -61,6 +65,46 @@ namespace
     void OnPointer(const char*, API::RelativePointerPhase phase, float, float, float, void*) noexcept
     {
         pointer.push_back(phase);
+    }
+
+    void ConcurrentPointerPackets()
+    {
+        struct Received { int count{}; bool wholePackets{true}; } received;
+        const auto observe = [](const char*, API::RelativePointerPhase phase, float dx, float dy, float, void* context) noexcept {
+            if (phase != API::RelativePointerPhase::kUpdate) return;
+            auto& result = *static_cast<Received*>(context);
+            result.wholePackets &= dx == -dy;
+            result.count += static_cast<int>(dx);
+        };
+        CHECK(api().RegisterRelativePointer("packets/first", observe, &received));
+        CHECK(api().RegisterRelativePointer("packets/second", observe, &received));
+        RelativePointerSession session;
+        CHECK(session.Begin("packets/first"));
+        std::atomic_bool finished{};
+        std::latch firstPacket(1);
+        int accepted = 0;
+        std::thread window([&] {
+            accepted += session.AccumulateMotion(1, -1);
+            firstPacket.count_down();
+            for (int i = 1; i < 50000; ++i) {
+                if (session.AccumulateMotion(1, -1)) ++accepted;
+            }
+            session.RequestEnd();
+            finished.store(true);
+        });
+        firstPacket.wait();
+        for (int frame = 0; !finished.load(); ++frame) {
+            session.Drain();
+            if (frame % 16 == 0) session.Begin(frame % 32 == 0 ? "packets/second" : "packets/first");
+        }
+        window.join();
+        session.Drain();
+        session.Cancel();
+        CHECK(accepted > 0 && received.count == accepted);
+        CHECK(received.wholePackets);
+        CHECK(!session.AccumulateMotion(1, -1));
+        api().UnregisterRelativePointer("packets/first");
+        api().UnregisterRelativePointer("packets/second");
     }
 
     int CountLifecycle(std::string_view view, API::ViewLifecyclePhase phase)
@@ -544,8 +588,28 @@ void SurfaceLifecycle()
     const auto shutdowns=env.rendererShutdowns.load(), destructions=env.rendererDestructions.load();
     service.CancelInteraction(); service.UpdateInteraction(true,true,true,admit);
     CHECK(phases.back() == API::Surfaces::Phase::Ended);
-    surfaceGpuIdle=false; service.Release(second); service.Update(true);
+    // Interleave the release and runtime tick after the render caller has entered
+    // CopyFrame but before its first GPU submission becomes visible to Idle().
+    beforeSurfaceCopy=[&] {
+        service.Release(second);
+        service.Update(true);
+        CHECK(service.IsInstantiated("acme/screen"));
+        surfaceGpuIdle=false;
+    };
+    service.CopyFrame(second,nullptr,1,nullptr);
+    beforeSurfaceCopy={};
+    service.Update(true);
     CHECK(service.IsInstantiated("acme/screen")); // GPU reads retain the host
+    afterSurfaceIdleCheck=[&] {
+        const auto transient=service.Acquire("acme/screen");
+        CHECK(transient);
+        service.CopyFrame(transient,nullptr,2,nullptr);
+        surfaceGpuIdle=false;
+        service.Release(transient);
+    };
+    surfaceGpuIdle=true; service.Update(true);
+    afterSurfaceIdleCheck={};
+    CHECK(service.IsInstantiated("acme/screen")); // an entire lease outlived the idle snapshot
     surfaceGpuIdle=true; service.Update(true);
     CHECK(!service.IsInstantiated("acme/screen"));
     auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);
@@ -950,6 +1014,29 @@ void DevPendingOpenReload()
     runtime().Update();
     CheckReleased();
 
+    // A replacement frame can also finish first. Keep Settings in control until its matching
+    // after-close, including when a delayed callback from the previous request arrives.
+    env.launcher.completions.clear();
+    api().ViewRequests().EnqueueLauncherOpen("devmenu/launcher", 44);
+    runtime().Update();
+    CHECK(env.launcher.completions.size() == 1 && env.launcher.completions[0].ready);
+    env.reloadCompleted = { "devmenu" };
+    runtime().Update();
+    QueueLoad("devmenu/launcher");
+    env.preparedFrameReady = true;
+    runtime().Update();
+    CHECK(!runtime().IsInputCaptured() && env.launcher.completions.size() == 1);
+    const auto completion = env.launcher.completions[0];
+    completion.afterClose("devmenu", "devmenu/launcher", 42, completion.context);
+    runtime().Update();
+    CHECK(!runtime().IsInputCaptured());
+    completion.afterClose("devmenu", "devmenu/launcher", 44, completion.context);
+    runtime().Update();
+    CHECK(runtime().IsInputCaptured() && env.inputTarget == "devmenu/launcher");
+    runtime().EnqueueCloseView("devmenu/launcher");
+    runtime().Update();
+    CheckReleased();
+
     // A failed reload during a pending open still fails cleanly instead of hanging.
     env.launcher.completions.clear();
     env.preparedFrameReady = false;
@@ -989,6 +1076,7 @@ int main(int argc, char** argv)
     else if (scenario == "normal") {
         env.settings.values["cefPrototype"] = true; // Obsolete setting cannot override the installed edition.
         NormalLifecycle();
+        ConcurrentPointerPackets();
     }
     else if (scenario == "developer-mode") {
         FixtureFiles::Write("devmenu/panel", R"({"manifestVersion":1,"kind":"menu"})");
