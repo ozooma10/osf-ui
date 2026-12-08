@@ -63,7 +63,6 @@
 					return false;
 				}
 				graphicsAdapterLuid = actualDesc.AdapterLuid;
-				useNvidia158Composition = selectedAdapter && UseNvidia158Composition(runtimeVersion, actualDesc.VendorId);
 				log.InfoFwd(std::format("D3D11 capture adapter '{}' LUID 0x{:08X}:0x{:08X}",
 					ToUtf8(actualDesc.Description),
 					static_cast<std::uint32_t>(graphicsAdapterLuid.HighPart),

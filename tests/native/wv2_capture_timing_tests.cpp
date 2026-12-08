@@ -1,6 +1,5 @@
 #include "CaptureTiming.h"
 #include "CaptureVisibility.h"
-#include "CompositionPolicy.h"
 #include "PublicationCadence.h"
 #include "check.h"
 #include <cstdio>
@@ -173,24 +172,6 @@ namespace
 int main()
 {
 	CheckPublicationCadence();
-	using osfui::webview2::UseNvidia158Composition;
-	CHECK(UseNvidia158Composition("158.0.4370.61", 0x10DE));
-	CHECK(UseNvidia158Composition("158.0.4370.99", 0x10DE));
-	CHECK(!UseNvidia158Composition("158.0.4370.61", 0x1002)); // AMD
-	CHECK(!UseNvidia158Composition("158.0.4370.61", 0x8086)); // Intel
-	CHECK(!UseNvidia158Composition("158.0.4370.61", 0));
-	for (auto version : { "157.0.0.0", "159.0.0.0", "1580.0.0.0", "158.0.0.0 beta",
-		"unknown", "", "158.0", "158..0.1", "158.0.0.", "158.0.0.x", "158.0.0.0.1" }) {
-		CHECK(!UseNvidia158Composition(version, 0x10DE));
-	}
-	const auto defaults = osfui::browser::WebViewBrowserArguments();
-	CHECK(osfui::webview2::CompositionBrowserArguments(false) == defaults);
-	CHECK(osfui::webview2::CompositionBrowserArguments(true) ==
-		defaults + L" --enable-features=DelegatedCompositing:mode/limit_to_ui --disable-skia-graphite");
-	for (const auto& option : osfui::browser::ChromiumSwitches(osfui::browser::Backend::Cef)) {
-		CHECK(option.value.find("DelegatedCompositing") == option.value.npos);
-		CHECK(option.name != "disable-skia-graphite");
-	}
 
 	// A show request can arrive before the controller or its document exists.
 	osfui::webview2::CaptureVisibility waiting;

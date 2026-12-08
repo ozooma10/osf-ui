@@ -118,7 +118,7 @@ foreach ($header in 'PaintDamage.h','FrameSchedule.h','RevealState.h','HostCompo
     $metadata.hashes += Get-FileHash -LiteralPath (Join-Path $repo "tools\cef_host\$header") -Algorithm SHA256 | Select-Object Path,Hash
 }
 if ('webview2' -in $Backends) {
-    foreach ($source in 'CompositionPolicy.h','CaptureTiming.h','CaptureVisibility.h','PublicationCadence.h','HostApp.cpp','HostCapture.inl','HostGraphics.inl','ViewController.inl','ViewPresentation.inl','GameMessages.inl') {
+    foreach ($source in 'CaptureTiming.h','CaptureVisibility.h','PublicationCadence.h','HostApp.cpp','HostCapture.inl','HostGraphics.inl','ViewController.inl','ViewPresentation.inl','GameMessages.inl') {
         $metadata.hashes += Get-FileHash -LiteralPath (Join-Path $repo "tools\webview2_host\$source") -Algorithm SHA256 | Select-Object Path,Hash
     }
     if ($TraceTiming) {

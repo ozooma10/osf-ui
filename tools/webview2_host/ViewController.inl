@@ -30,10 +30,7 @@
 					environmentRequested = false;
 					return false;
 				}
-				const auto browserArguments = CompositionBrowserArguments(useNvidia158Composition);
-				if (useNvidia158Composition) {
-					log.Info("Requesting WebView2 158 NVIDIA composition options " + ToUtf8(kNvidia158CompositionOptions));
-				}
+				const auto browserArguments = WebViewBrowserArguments();
 				const auto optionsHr = environmentOptions->put_AdditionalBrowserArguments(
 					browserArguments.c_str());
 				if (FAILED(optionsHr)) {

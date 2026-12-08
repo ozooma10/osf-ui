@@ -7,7 +7,6 @@
 #include "CaptureTrace.h"
 #include "PublicationCadence.h"
 #include "CaptureVisibility.h"
-#include "CompositionPolicy.h"
 
 #include "Core/Ids.h"
 #include "Core/Json.h"
@@ -288,8 +287,6 @@ namespace osfui::webview2
 
 			ComPtr<ICoreWebView2Environment> environment;
 			bool environmentRequested{ false };
-			std::string runtimeVersion{ "unknown" };
-			bool useNvidia158Composition{ false };
 
 			bool Send(const json& a_msg, std::unique_ptr<PipeWriter::HandleBatch> a_handles = {})
 			{
@@ -604,20 +601,21 @@ namespace osfui::webview2
 		LPWSTR webView2RuntimeVersionRaw = nullptr;
 		if (SUCCEEDED(::GetAvailableCoreWebView2BrowserVersionString(nullptr, &webView2RuntimeVersionRaw)) &&
 			webView2RuntimeVersionRaw) {
-			app.runtimeVersion = ToUtf8(webView2RuntimeVersionRaw);
+			webView2RuntimeVersion = ToUtf8(webView2RuntimeVersionRaw);
 			::CoTaskMemFree(webView2RuntimeVersionRaw);
 		} else {
 			app.log.Warn("WebView2 Runtime version unavailable; environment creation will report the failure to OSF Settings.");
 		}
 		if (!app.Send(osfui::browser::msg::ToJson(osfui::browser::msg::Hello{
 				.protocolVersion = kBrowserHostProtocolVersion,
-				.runtimeVersion = app.runtimeVersion,
-                .backend = "webview2",
+				.runtimeVersion = webView2RuntimeVersion,
+				.backend = "webview2",
 			}))) {
 			app.log.Error("hello could not be queued");
+		std::string webView2RuntimeVersion = "unknown";
 			return 7;
 		}
-		app.log.Info("hello queued (WebView2 Runtime " + app.runtimeVersion + ")");
+		app.log.Info("hello queued (WebView2 Runtime " + webView2RuntimeVersion + ")");
 
 		app.transport.StartReader();
 		int code = 10;
