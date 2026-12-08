@@ -18,9 +18,6 @@ namespace OSFUI
         ID3D12Resource* destination{}; // Identity only; submitted copies retain resources.
         std::uint64_t destinationTag{};
         bool requestedDestinationMatches{};
-        ID3D12Resource* validatedOutput{}; // Validated against device + ring generation + dimensions.
-        std::uint64_t validatedTag{}, validatedGeneration{};
-        std::uint32_t validatedSlots{}, validatedWidth{}, validatedHeight{};
         struct Copy
         {
             ComPtr<ID3D12CommandAllocator> allocator;
@@ -97,21 +94,16 @@ namespace OSFUI
             barrier.Transition = { resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after };
             return barrier;
         }
-        bool ValidateOutputAndSlot(ID3D12Resource* output, std::uint64_t tag, const FrameBufferView& frame)
+        bool ValidateOutputAndSlot(ID3D12Resource* output, const FrameBufferView& frame)
         {
-            if (frame.sharedSlot >= ring.size() || !ring[frame.sharedSlot]) {
-                Fail("frame names a missing ring slot");
-                return false;
-            }
-            const auto slotBit = 1u << frame.sharedSlot;
-            if (validatedOutput == output && validatedTag == tag && validatedGeneration == generation &&
-                validatedWidth == frame.width && validatedHeight == frame.height && (validatedSlots & slotBit)) {
-                return true;
-            }
             const auto desc = output->GetDesc();
             if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Width != frame.width || desc.Height != frame.height ||
                 desc.MipLevels != 1 || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 ||
                 (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) {
+                return false;
+            }
+            if (frame.sharedSlot >= ring.size() || !ring[frame.sharedSlot]) {
+                Fail("frame names a missing ring slot");
                 return false;
             }
             const auto sourceDesc = ring[frame.sharedSlot]->GetDesc();
@@ -121,22 +113,10 @@ namespace OSFUI
                 Fail("ring texture does not match the destination");
                 return false;
             }
-            if (validatedOutput != output || validatedTag != tag) {
-                ComPtr<ID3D12Device> outputDevice;
-                if (FAILED(output->GetDevice(IID_PPV_ARGS(&outputDevice))) || outputDevice.Get() != device.Get()) {
-                    return false;
-                }
+            ComPtr<ID3D12Device> outputDevice;
+            if (FAILED(output->GetDevice(IID_PPV_ARGS(&outputDevice))) || outputDevice.Get() != device.Get()) {
+                return false;
             }
-            if (validatedOutput != output || validatedTag != tag || validatedGeneration != generation ||
-                validatedWidth != frame.width || validatedHeight != frame.height) {
-                validatedOutput = output;
-                validatedTag = tag;
-                validatedGeneration = generation;
-                validatedWidth = frame.width;
-                validatedHeight = frame.height;
-                validatedSlots = 0;
-            }
-            validatedSlots |= slotBit;
             return true;
         }
         API::Surfaces::FrameStatus CopyTo(ID3D12Resource* output, std::uint64_t tag, ID3D12CommandQueue* onQueue)
@@ -151,7 +131,7 @@ namespace OSFUI
             if (produced == UINT64_MAX) { status.ready = false; return status; } // dead host may recover
             auto latest = frames->Latest();
             if (!latest || latest->ringGeneration != generation || latest->frameIndex > produced) return status;
-            if (!ValidateOutputAndSlot(output, tag, *latest)) return status;
+            if (!ValidateOutputAndSlot(output, *latest)) return status;
             if (lastFrame == latest->frameIndex && lastGeneration == generation && destination == output && destinationTag == tag) return status;
             auto available = std::ranges::find_if(copies, [](const Copy& copy) { return !copy.completion; });
             if (available == copies.end()) return status;
@@ -161,7 +141,7 @@ namespace OSFUI
             auto frame = frames->Record(listId, generation, produced);
             if (!frame) { copy.list->Close(); return status; }
             // Re-validate the recorded slot in case a newer frame arrived between Latest() and Record().
-            if (!ValidateOutputAndSlot(output, tag, *frame) ||
+            if (!ValidateOutputAndSlot(output, *frame) ||
                 (lastFrame == frame->frameIndex && lastGeneration == generation && destination == output && destinationTag == tag)) {
                 frames->DiscardRecorded(listId);
                 copy.list->Close();
