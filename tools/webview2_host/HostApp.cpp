@@ -190,6 +190,22 @@ namespace osfui::webview2
 				ComPtr<ICoreWebView2>                      webView;
 				ComPtr<ICoreWebView2DevToolsProtocolEventReceiver> consoleReceiver;
 				ComPtr<ICoreWebView2DevToolsProtocolEventReceiver> exceptionReceiver;
+				struct EventTokens
+				{
+					std::optional<EventRegistrationToken> navigationStarting;
+					std::optional<EventRegistrationToken> frameNavigationStarting;
+					std::optional<EventRegistrationToken> webResourceRequested;
+					std::optional<EventRegistrationToken> cursorChanged;
+					std::optional<EventRegistrationToken> gotFocus;
+					std::optional<EventRegistrationToken> webMessageReceived;
+					std::optional<EventRegistrationToken> newWindowRequested;
+					std::optional<EventRegistrationToken> navigationCompleted;
+					std::optional<EventRegistrationToken> contentLoading;
+					std::optional<EventRegistrationToken> domContentLoaded;
+					std::optional<EventRegistrationToken> processFailed;
+					std::optional<EventRegistrationToken> consoleEvent;
+					std::optional<EventRegistrationToken> exceptionEvent;
+				} tokens;
 				bool controllerRequested{ false };
 				bool securityReady{ false };
 				bool hidden{ true };
@@ -308,6 +324,42 @@ namespace osfui::webview2
 				RequestQuit(a_stage);
 			}
 
+			template <class Fn>
+			HRESULT GuardComCallback(std::string_view a_stage, std::string_view a_view, Fn&& a_fn) noexcept
+			{
+				try {
+					if constexpr (std::is_same_v<std::invoke_result_t<Fn>, HRESULT>) {
+						return a_fn();
+					} else {
+						a_fn();
+						return S_OK;
+					}
+				} catch (const winrt::hresult_error& e) {
+					try {
+						FailHost(a_stage, e.code().value, ToUtf8(e.message()), a_view);
+					} catch (...) {
+						RequestQuit(a_stage);
+					}
+					return S_OK;
+				} catch (const std::exception& e) {
+					try {
+						FailHost(a_stage, E_FAIL, e.what(), a_view);
+					} catch (...) {
+						RequestQuit(a_stage);
+					}
+					return S_OK;
+				} catch (...) {
+					RequestQuit(a_stage);
+					return S_OK;
+				}
+			}
+
+			View* FindViewGeneration(const std::string& a_id, const std::uint64_t a_generation)
+			{
+				auto* view = FindView(a_id);
+				return (view && view->generation == a_generation) ? view : nullptr;
+			}
+
 #include "HostGraphics.inl"
 #include "HostCapture.inl"
 #include "CdpInput.inl"
@@ -389,53 +441,61 @@ namespace osfui::webview2
 				EnableCaptureTiming();
 				winrt::init_apartment(winrt::apartment_type::single_threaded);
 				int exitCode = 0;
-				if (CreateWindows() && InitializeComposition()) {
-					const HANDLE waits[2] = { wakeEvent, gameProcess };
-					const auto captureGameExit = [this] {
-						if (::WaitForSingleObject(gameProcess, 0) != WAIT_OBJECT_0) {
-							return false;
+				try {
+					if (CreateWindows() && InitializeComposition()) {
+						const HANDLE waits[2] = { wakeEvent, gameProcess };
+						const auto captureGameExit = [this] {
+							if (::WaitForSingleObject(gameProcess, 0) != WAIT_OBJECT_0) {
+								return false;
+							}
+							DWORD code = 0;
+							if (!::GetExitCodeProcess(gameProcess, &code) || code == STILL_ACTIVE) {
+								return false;
+							}
+							log.Info(std::format(
+								"game process exited (code 0x{:08X}) - shutting down", code));
+							return true;
+						};
+						while (!quit.load()) {
+							if (!SendHeartbeatIfDue()) break;
+							DWORD waitMs = AnyRevealPending() ? 50 : 1000;
+							const auto now = ::GetTickCount64();
+							if (captureOpening.settleUntil > now) {
+								waitMs = static_cast<DWORD>((std::min)(std::uint64_t{ waitMs }, captureOpening.settleUntil - now));
+							}
+							const DWORD wait = ::MsgWaitForMultipleObjectsEx(
+								2, waits, waitMs,
+								QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+							if (wait == WAIT_OBJECT_0 + 1) {
+								captureGameExit();
+								break;
+							}
+							if (transport.Disconnected()) {
+								if (!captureGameExit()) log.Info("game pipe closed - shutting down");
+								break;
+							}
+							DrainGameMessages();
+							if (quit.load()) break;
+							TickReveals();
+							MSG message{};
+							// Limit callback processing so native commands can still revoke focus.
+							for (std::size_t dispatched = 0; dispatched < 64 &&
+								::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++dispatched) {
+								::TranslateMessage(&message);
+								::DispatchMessageW(&message);
+							}
+							// A static page may not produce another capture after its final paint.
+							if (captureOpening.settleUntil) RetryPendingCapture();
 						}
-						DWORD code = 0;
-						if (!::GetExitCodeProcess(gameProcess, &code) || code == STILL_ACTIVE) {
-							return false;
-						}
-						log.Info(std::format(
-							"game process exited (code 0x{:08X}) - shutting down", code));
-						return true;
-					};
-					while (!quit.load()) {
-						if (!SendHeartbeatIfDue()) break;
-						DWORD waitMs = AnyRevealPending() ? 50 : 1000;
-						const auto now = ::GetTickCount64();
-						if (captureOpening.settleUntil > now) {
-							waitMs = static_cast<DWORD>((std::min)(std::uint64_t{ waitMs }, captureOpening.settleUntil - now));
-						}
-						const DWORD wait = ::MsgWaitForMultipleObjectsEx(
-							2, waits, waitMs,
-							QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-						if (wait == WAIT_OBJECT_0 + 1) {
-							captureGameExit();
-							break;
-						}
-						if (transport.Disconnected()) {
-							if (!captureGameExit()) log.Info("game pipe closed - shutting down");
-							break;
-						}
-						DrainGameMessages();
-						if (quit.load()) break;
-						TickReveals();
-						MSG message{};
-						// Limit callback processing so native commands can still revoke focus.
-						for (std::size_t dispatched = 0; dispatched < 64 &&
-							::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++dispatched) {
-							::TranslateMessage(&message);
-							::DispatchMessageW(&message);
-						}
-						// A static page may not produce another capture after its final paint.
-						if (captureOpening.settleUntil) RetryPendingCapture();
+					} else {
+						exitCode = 5;
 					}
-				} else {
-					exitCode = 5;
+				} catch (const winrt::hresult_error& e) {
+					exitCode = 10;
+					FailHost("host-loop", e.code().value, ToUtf8(e.message()));
+				} catch (const std::exception& e) {
+					exitCode = 10;
+					FailHost("host-loop", E_FAIL, e.what());
 				}
 
 				if (transport.WriterFailure() == PipeWriter::Failure::Overflow) {
@@ -542,6 +602,8 @@ namespace osfui::webview2
 			code = app.Run();
 		} catch (const winrt::hresult_error& e) {
 			app.log.Error("unhandled browser-host failure: " + ToUtf8(e.message()));
+		} catch (const std::exception& e) {
+			app.log.Error(std::string("unhandled browser-host failure: ") + e.what());
 		}
 		// Run() normally stops both transport threads; this also covers the exception path.
 		app.quit.store(true);

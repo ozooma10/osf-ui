@@ -96,7 +96,7 @@
 
 			void RevealDocumentWhenReady(View& a_view)
 			{
-				if (a_view.hidden || !a_view.domSeen || !a_view.visual ||
+				if (a_view.hidden || !a_view.domSeen || !a_view.webView || !a_view.visual ||
 					a_view.visual.IsVisible() || a_view.revealPending) return;
 				pendingReveals.push_back(&a_view);
 				a_view.revealPending = true;
@@ -147,7 +147,9 @@
 				if (now < nextCdpCheck) return;
 				nextCdpCheck = CdpInputQueue::Clock::time_point::max();
 				for (const auto& view : views) {
-					if (view->cdpInput) nextCdpCheck = (std::min)(nextCdpCheck, view->cdpInput->CheckTimeout(now));
+					if (const auto input = view->cdpInput) {
+						nextCdpCheck = (std::min)(nextCdpCheck, input->CheckTimeout(now));
+					}
 				}
 			}
 
@@ -161,14 +163,43 @@
 				}
 				SuspendCdpInput(a_view);
 				RecoverPressedMouseButtons(a_view, "view destruction");
+				auto& tokens = a_view.tokens;
+				if (a_view.consoleReceiver && tokens.consoleEvent) {
+					a_view.consoleReceiver->remove_DevToolsProtocolEventReceived(*tokens.consoleEvent);
+				}
+				if (a_view.exceptionReceiver && tokens.exceptionEvent) {
+					a_view.exceptionReceiver->remove_DevToolsProtocolEventReceived(*tokens.exceptionEvent);
+				}
+				if (a_view.webView) {
+					if (tokens.navigationStarting) a_view.webView->remove_NavigationStarting(*tokens.navigationStarting);
+					if (tokens.frameNavigationStarting) a_view.webView->remove_FrameNavigationStarting(*tokens.frameNavigationStarting);
+					if (tokens.webResourceRequested) a_view.webView->remove_WebResourceRequested(*tokens.webResourceRequested);
+					if (tokens.webMessageReceived) a_view.webView->remove_WebMessageReceived(*tokens.webMessageReceived);
+					if (tokens.newWindowRequested) a_view.webView->remove_NewWindowRequested(*tokens.newWindowRequested);
+					if (tokens.navigationCompleted) a_view.webView->remove_NavigationCompleted(*tokens.navigationCompleted);
+					if (tokens.contentLoading) a_view.webView->remove_ContentLoading(*tokens.contentLoading);
+					if (tokens.processFailed) a_view.webView->remove_ProcessFailed(*tokens.processFailed);
+					if (tokens.domContentLoaded) {
+						ComPtr<ICoreWebView2_2> webView2;
+						if (SUCCEEDED(a_view.webView.As(&webView2)) && webView2) {
+							webView2->remove_DOMContentLoaded(*tokens.domContentLoaded);
+						}
+					}
+				}
 				if (a_view.compositionController) {
+					if (tokens.cursorChanged) a_view.compositionController->remove_CursorChanged(*tokens.cursorChanged);
 					a_view.compositionController->put_RootVisualTarget(nullptr);
 				}
 				if (a_view.controller) {
+					if (tokens.gotFocus) a_view.controller->remove_GotFocus(*tokens.gotFocus);
 					a_view.controller->Close();
 				}
+				tokens = {};
 				if (a_view.visual) {
-					if (rootVisual) rootVisual.Children().Remove(a_view.visual);
+					if (rootVisual) {
+						try { rootVisual.Children().Remove(a_view.visual); }
+						catch (const winrt::hresult_error&) {}
+					}
 					a_view.visual = nullptr;
 				}
 				a_view.consoleReceiver.Reset();

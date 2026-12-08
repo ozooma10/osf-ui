@@ -24,6 +24,7 @@ namespace osfui::webview2
 			m_dispatch(std::move(a_dispatch)), m_failure(std::move(a_failure)), m_schedule(std::move(a_schedule)) {}
 		Clock::time_point CheckTimeout(Clock::time_point a_now)
 		{
+			const auto self = weak_from_this().lock();
 			if (!m_closed && m_busy && a_now >= m_deadline) Fail();
 			return !m_closed && m_busy ? m_deadline : Clock::time_point::max();
 		}
@@ -55,6 +56,7 @@ namespace osfui::webview2
 	private:
 		void Fail()
 		{
+			const auto self = weak_from_this().lock();
 			auto failure = m_failure;
 			Close();
 			if (failure) failure();

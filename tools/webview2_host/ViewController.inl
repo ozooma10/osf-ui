@@ -11,16 +11,18 @@
 				const auto callback =
 					Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
 						[this](HRESULT a_hr, ICoreWebView2Environment* a_environment) -> HRESULT {
-							if (quit.load()) return S_OK;
-							if (FAILED(a_hr) || !a_environment) {
-								FailHost("environment", FAILED(a_hr) ? a_hr : E_POINTER, "WebView2 environment callback failed");
+							return GuardComCallback("environment", {}, [&]() -> HRESULT {
+								if (quit.load()) return S_OK;
+								if (FAILED(a_hr) || !a_environment) {
+									FailHost("environment", FAILED(a_hr) ? a_hr : E_POINTER, "WebView2 environment callback failed");
+									return S_OK;
+								}
+								environment = a_environment;
+								for (auto& view : views) {
+									RequestController(*view);
+								}
 								return S_OK;
-							}
-							environment = a_environment;
-							for (auto& view : views) {
-								RequestController(*view);
-							}
-							return S_OK;
+							});
 						});
 				auto environmentOptions = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
 				if (!environmentOptions) {
@@ -73,17 +75,19 @@
 					Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
 						[this, id = a_view.id, generation = a_view.generation](HRESULT a_controllerHr,
 							ICoreWebView2CompositionController* a_controller) -> HRESULT {
-							if (auto* view = FindView(id); view && view->generation == generation) {
-								return OnController(*view, a_controllerHr, a_controller);
-							}
-							if (a_controller) {
-								ComPtr<ICoreWebView2Controller> orphan;
-								if (SUCCEEDED(ComPtr<ICoreWebView2CompositionController>(
-										a_controller).As(&orphan))) {
-									orphan->Close();
+							return GuardComCallback("composition-controller", id, [&]() -> HRESULT {
+								if (auto* view = FindViewGeneration(id, generation)) {
+									return OnController(*view, a_controllerHr, a_controller);
 								}
-							}
-							return S_OK;
+								if (a_controller) {
+									ComPtr<ICoreWebView2Controller> orphan;
+									if (SUCCEEDED(ComPtr<ICoreWebView2CompositionController>(
+											a_controller).As(&orphan))) {
+										orphan->Close();
+									}
+								}
+								return S_OK;
+							});
 						}).Get());
 				if (FAILED(hr)) {
 					FailHost("composition-controller", hr, "CreateCompositionController failed", a_view.id);
@@ -174,19 +178,31 @@
 
 			HRESULT InstallOriginGuards(View& a_view)
 			{
-				View* view = &a_view;
+				const auto id = a_view.id;
+				const auto generation = a_view.generation;
 				EventRegistrationToken token{};
 				auto hr = a_view.webView->add_NavigationStarting(
 					Callback<ICoreWebView2NavigationStartingEventHandler>(
-						[this, view](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a_args) -> HRESULT {
-							return HandleNavigationStarting(*view, a_args, false);
+						[this, id, generation](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a_args) -> HRESULT {
+							return GuardComCallback("navigation-starting", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								if (!view) return S_OK;
+								return HandleNavigationStarting(*view, a_args, false);
+							});
 						}).Get(), &token);
 				if (FAILED(hr)) return hr;
+				a_view.tokens.navigationStarting = token;
+				token = {};
 				hr = a_view.webView->add_FrameNavigationStarting(
 					Callback<ICoreWebView2NavigationStartingEventHandler>(
-						[this, view](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a_args) -> HRESULT {
-							return HandleNavigationStarting(*view, a_args, true);
+						[this, id, generation](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a_args) -> HRESULT {
+							return GuardComCallback("frame-navigation-starting", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								if (!view) return S_OK;
+								return HandleNavigationStarting(*view, a_args, true);
+							});
 						}).Get(), &token);
+				if (SUCCEEDED(hr)) a_view.tokens.frameNavigationStarting = token;
 				return hr;
 			}
 
@@ -283,16 +299,18 @@
 				return a_view.webView->AddScriptToExecuteOnDocumentCreated(source.c_str(),
 					Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
 						[this, id = a_view.id, generation = a_view.generation](const HRESULT a_hr, LPCWSTR) -> HRESULT {
-							auto* view = FindView(id);
-							if (!view || view->generation != generation) return S_OK;
-							if (FAILED(a_hr)) {
-								log.Error(std::format("view '{}': document script install failed (0x{:08X})",
-									id, static_cast<unsigned>(a_hr)));
-								ReportSecurityFailure(*view, a_hr, "document script installation failed");
-							} else {
-								FinishControllerSetup(*view);
-							}
-							return S_OK;
+							return GuardComCallback("document-script", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								if (!view) return S_OK;
+								if (FAILED(a_hr)) {
+									log.Error(std::format("view '{}': document script install failed (0x{:08X})",
+										id, static_cast<unsigned>(a_hr)));
+									ReportSecurityFailure(*view, a_hr, "document script installation failed");
+								} else {
+									FinishControllerSetup(*view);
+								}
+								return S_OK;
+							});
 						}).Get());
 			}
 
@@ -324,7 +342,8 @@
 
 			HRESULT InstallNetworkGuard(View& a_view)
 			{
-				View* view = &a_view;
+				const auto id = a_view.id;
+				const auto generation = a_view.generation;
 				ComPtr<ICoreWebView2_22> webView22;
 				auto filterHr = a_view.webView.As(&webView22);
 				if (FAILED(filterHr) || !webView22) {
@@ -347,43 +366,47 @@
 				EventRegistrationToken token{};
 				const auto eventHr = a_view.webView->add_WebResourceRequested(
 					Callback<ICoreWebView2WebResourceRequestedEventHandler>(
-						[this, view](ICoreWebView2*,
+						[this, id, generation](ICoreWebView2*,
 							ICoreWebView2WebResourceRequestedEventArgs* a_args) -> HRESULT {
-							if (!a_args) {
-								ReportSecurityFailure(*view, E_POINTER, "intercepted web-request arguments were unavailable");
-								return S_OK;
-							}
-							ComPtr<ICoreWebView2WebResourceRequest> request;
-							const auto requestHr = a_args->get_Request(&request);
-							if (FAILED(requestHr) || !request) {
-								ReportSecurityFailure(*view, FAILED(requestHr) ? requestHr : E_POINTER, "could not inspect an intercepted web request");
-								return S_OK;
-							}
-							LPWSTR raw = nullptr;
-							const auto uriHr = request->get_Uri(&raw);
-							if (FAILED(uriHr) || !raw) {
-								ReportSecurityFailure(*view, FAILED(uriHr) ? uriHr : E_POINTER, "could not inspect an intercepted request URI");
-								return S_OK;
-							}
-							std::wstring uri(raw);
-							::CoTaskMemFree(raw);
-							if (IsAllowedViewResourceUri(uri, kViewHost)) return S_OK;
-							ComPtr<ICoreWebView2WebResourceResponse> response;
-							const auto responseHr = environment ? environment->CreateWebResourceResponse(nullptr, 403, L"Forbidden", L"", &response) : E_POINTER;
-							const auto putHr = SUCCEEDED(responseHr) && response ? a_args->put_Response(response.Get()) : E_POINTER;
-							if (FAILED(responseHr) || !response || FAILED(putHr)) {
-								ReportSecurityFailure(*view, FAILED(responseHr) ? responseHr : FAILED(putHr) ? putHr : E_POINTER, "could not synthesize the blocked-request response");
-								return S_OK;
-							}
-							auto& warned = egressWarned[view->id];
-							if (warned.size() < kMaxEgressWarnsPerView &&
-								warned.insert(ToUtf8(UriHost(uri))).second) {
-								log.Warn(std::format("view '{}': blocked network egress to {} (further denials for this origin are silent)", view->id, ToUtf8(uri)));
-								if (warned.size() == kMaxEgressWarnsPerView) {
-									log.Warn(std::format("view '{}': {} distinct blocked origins - further " "egress denials for this view are silent", view->id, kMaxEgressWarnsPerView));
+							return GuardComCallback("web-resource-requested", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								if (!view) return S_OK;
+								if (!a_args) {
+									ReportSecurityFailure(*view, E_POINTER, "intercepted web-request arguments were unavailable");
+									return S_OK;
 								}
-							}
-							return S_OK;
+								ComPtr<ICoreWebView2WebResourceRequest> request;
+								const auto requestHr = a_args->get_Request(&request);
+								if (FAILED(requestHr) || !request) {
+									ReportSecurityFailure(*view, FAILED(requestHr) ? requestHr : E_POINTER, "could not inspect an intercepted web request");
+									return S_OK;
+								}
+								LPWSTR raw = nullptr;
+								const auto uriHr = request->get_Uri(&raw);
+								if (FAILED(uriHr) || !raw) {
+									ReportSecurityFailure(*view, FAILED(uriHr) ? uriHr : E_POINTER, "could not inspect an intercepted request URI");
+									return S_OK;
+								}
+								std::wstring uri(raw);
+								::CoTaskMemFree(raw);
+								if (IsAllowedViewResourceUri(uri, kViewHost)) return S_OK;
+								ComPtr<ICoreWebView2WebResourceResponse> response;
+								const auto responseHr = environment ? environment->CreateWebResourceResponse(nullptr, 403, L"Forbidden", L"", &response) : E_POINTER;
+								const auto putHr = SUCCEEDED(responseHr) && response ? a_args->put_Response(response.Get()) : E_POINTER;
+								if (FAILED(responseHr) || !response || FAILED(putHr)) {
+									ReportSecurityFailure(*view, FAILED(responseHr) ? responseHr : FAILED(putHr) ? putHr : E_POINTER, "could not synthesize the blocked-request response");
+									return S_OK;
+								}
+								auto& warned = egressWarned[view->id];
+								if (warned.size() < kMaxEgressWarnsPerView &&
+									warned.insert(ToUtf8(UriHost(uri))).second) {
+									log.Warn(std::format("view '{}': blocked network egress to {} (further denials for this origin are silent)", view->id, ToUtf8(uri)));
+									if (warned.size() == kMaxEgressWarnsPerView) {
+										log.Warn(std::format("view '{}': {} distinct blocked origins - further " "egress denials for this view are silent", view->id, kMaxEgressWarnsPerView));
+									}
+								}
+								return S_OK;
+							});
 						}).Get(), &token);
 				if (FAILED(eventHr)) {
 					log.Error(std::format(
@@ -391,6 +414,7 @@
 						a_view.id, static_cast<unsigned>(eventHr)));
 					return eventHr;
 				}
+				a_view.tokens.webResourceRequested = token;
 				return S_OK;
 			}
 
@@ -405,237 +429,305 @@
 
 			void InstallEvents(View& a_view)
 			{
-				View* view = &a_view;
+				const auto id = a_view.id;
+				const auto generation = a_view.generation;
 				EventRegistrationToken token{};
-				a_view.compositionController->add_CursorChanged(
+				if (SUCCEEDED(a_view.compositionController->add_CursorChanged(
 					Callback<ICoreWebView2CursorChangedEventHandler>(
-						[this, view](ICoreWebView2CompositionController* a_sender, ::IUnknown*) -> HRESULT {
-							// Only the input-target view drives the real OS pointer.
-							if (view != inputTarget) return S_OK;
-							UINT32 id = 0;
-							if (SUCCEEDED(a_sender->get_SystemCursorId(&id))) {
-								Send(msg::ToJson(msg::Cursor{ .id = id }));
-							}
-							return S_OK;
-						}).Get(), &token);
-				a_view.controller->add_GotFocus(
-					Callback<ICoreWebView2FocusChangedEventHandler>(
-						[this](ICoreWebView2Controller*, ::IUnknown*) -> HRESULT {
-							// Visibility changes can request browser HWND focus unexpectedly.
-							if (windowActive) QueueGameFocusRestore();
-							return S_OK;
-						}).Get(), &token);
-				a_view.webView->add_WebMessageReceived(
-					Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-						[this, view](ICoreWebView2*,
-							ICoreWebView2WebMessageReceivedEventArgs* a_args) -> HRESULT {
-							constexpr std::size_t kMaxPageMessageChars = kMaxPageMessageBytes;
-							const auto admitted = [this, view](PageMessageGate::Admission a_admission) {
-								if (!a_admission.warning.empty())
-									log.Warn(std::format("view '{}': {}", view->id, a_admission.warning));
-								return a_admission.accepted;
-							};
-							if (!a_args) {
-								ReportSecurityFailure(*view, E_POINTER, "web-message arguments were unavailable");
-								return S_OK;
-							}
-							LPWSTR sourceRaw = nullptr;
-							const auto sourceHr = a_args->get_Source(&sourceRaw);
-							if (FAILED(sourceHr) || !sourceRaw) {
-								ReportSecurityFailure(*view, FAILED(sourceHr) ? sourceHr : E_POINTER, "web-message source was unavailable");
-								return S_OK;
-							}
-							std::wstring source(sourceRaw);
-							::CoTaskMemFree(sourceRaw);
-							if (!IsTrustedViewDocumentUri(
-									source, kViewHost, view->modId, view->viewName)) {
-								log.Error(std::format("view '{}': rejected native-bound message from {}", view->id, ToUtf8(source)));
-								ReportSecurityFailure(*view, E_ACCESSDENIED, "web-message source violated the view origin policy");
-								return S_OK;
-							}
-							LPWSTR value = nullptr;
-							if (FAILED(a_args->TryGetWebMessageAsString(&value)) || !value)
-								return S_OK;
-							// Bound the UTF-16 scan before converting; a UTF-16 unit is at least one UTF-8 byte.
-							std::size_t chars = 0;
-							while (chars <= kMaxPageMessageChars && value[chars] != L'\0') ++chars;
-							if (!admitted(view->pageGate.AdmitSize(chars))) {
-								::CoTaskMemFree(value);
-								return S_OK;
-							}
-							auto text = ToUtf8(value);
-							::CoTaskMemFree(value);
-							if (!admitted(view->pageGate.AdmitSize(text.size()))) return S_OK;
-							// Reveal sentinels count too; WebView2 reveals also have a deadline.
-							if (!admitted(view->pageGate.AdmitRate(::GetTickCount64()))) return S_OK;
-							if (text.starts_with(kRevealSentinelPrefix)) {
-								// Browser-host-internal paint handshake; not forwarded.
-								if (view->revealPending && text == view->revealToken) {
-									CompleteReveal(*view, /*a_timedOut=*/false);
+						[this, id, generation](ICoreWebView2CompositionController* a_sender, ::IUnknown*) -> HRESULT {
+							return GuardComCallback("cursor-changed", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								// Only the input-target view drives the real OS pointer.
+								if (!view || view != inputTarget) return S_OK;
+								UINT32 cursorId = 0;
+								if (a_sender && SUCCEEDED(a_sender->get_SystemCursorId(&cursorId))) {
+									Send(msg::ToJson(msg::Cursor{ .id = cursorId }));
 								}
 								return S_OK;
-							}
-							// A trusted page can greet before DOMContentLoaded. Its bridge already receives replies.
-							auto& navigation = view->documentNavigation;
-							if (!view->domSeen && navigation.loading && navigation.committed && !navigation.errorPage &&
-								!navigation.greeted && msg::IsPageGreeting(text)) {
-								navigation.greeted = true;
-								DrainQueuedViewWork(*view);
-							}
-							SendWire(msg::EncodeWebMessage(view->id, text), {});
-							return S_OK;
-						}).Get(), &token);
-				a_view.webView->add_NewWindowRequested(
-					Callback<ICoreWebView2NewWindowRequestedEventHandler>(
-						[this, view](ICoreWebView2*,
-							ICoreWebView2NewWindowRequestedEventArgs* a_args) -> HRESULT {
-							a_args->put_Handled(TRUE);
-							if (!view->newWindowBlockedWarned) {
-								view->newWindowBlockedWarned = true;
-								log.Warn(std::format("view '{}': blocked external new-window request", view->id));
-							}
-							return S_OK;
-						}).Get(), &token);
-				a_view.webView->add_NavigationCompleted(
-					Callback<ICoreWebView2NavigationCompletedEventHandler>(
-						[this, view](ICoreWebView2* a_sender,
-							ICoreWebView2NavigationCompletedEventArgs* a_args) -> HRESULT {
-							BOOL success = FALSE;
-							COREWEBVIEW2_WEB_ERROR_STATUS status{};
-							a_args->get_IsSuccess(&success);
-							a_args->get_WebErrorStatus(&status);
-							UINT64 navigationId{};
-							a_args->get_NavigationId(&navigationId);
-							int httpStatus = -1;
-							ComPtr<ICoreWebView2NavigationCompletedEventArgs2> args2;
-							if (SUCCEEDED(a_args->QueryInterface(IID_PPV_ARGS(&args2))))
-								args2->get_HttpStatusCode(&httpStatus);
-							// HTTP success alone does not imply completed navigation: a response
-							// may be followed by a connection abort. Keep both results in evidence.
-							log.Info(std::format(
-								"view '{}': navigation {} completed (success={}, webErrorStatus={}, httpStatus={})",
-								view->id, navigationId, success == TRUE, static_cast<int>(status), httpStatus));
-							if (!view->documentNavigation.Current(navigationId) || !view->documentNavigation.loading) return S_OK;
-							// Settle the current cancellation without a recovery failure; a
-							// superseded navigation must not change the replacement's state.
-							if (status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
-								CancelNavigation(*view, navigationId);
+							});
+						}).Get(), &token))) {
+					a_view.tokens.cursorChanged = token;
+				}
+				token = {};
+				if (SUCCEEDED(a_view.controller->add_GotFocus(
+					Callback<ICoreWebView2FocusChangedEventHandler>(
+						[this, id, generation](ICoreWebView2Controller*, ::IUnknown*) -> HRESULT {
+							return GuardComCallback("got-focus", id, [&]() -> HRESULT {
+								if (!FindViewGeneration(id, generation)) return S_OK;
+								// Visibility changes can request browser HWND focus unexpectedly.
+								if (windowActive) QueueGameFocusRestore();
 								return S_OK;
-							}
-							LPWSTR raw = nullptr;
-							std::string source;
-							if (SUCCEEDED(a_sender->get_Source(&raw)) && raw) source = ToUtf8(raw);
-							::CoTaskMemFree(raw);
-							CompleteNavigation(*view, success == TRUE, static_cast<int>(status), std::move(source));
-							return S_OK;
-						}).Get(), &token);
-				a_view.webView->add_ContentLoading(
+							});
+						}).Get(), &token))) {
+					a_view.tokens.gotFocus = token;
+				}
+				token = {};
+				if (SUCCEEDED(a_view.webView->add_WebMessageReceived(
+					Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+						[this, id, generation](ICoreWebView2*,
+							ICoreWebView2WebMessageReceivedEventArgs* a_args) -> HRESULT {
+							return GuardComCallback("web-message", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								if (!view) return S_OK;
+								constexpr std::size_t kMaxPageMessageChars = kMaxPageMessageBytes;
+								const auto admitted = [this, view](PageMessageGate::Admission a_admission) {
+									if (!a_admission.warning.empty())
+										log.Warn(std::format("view '{}': {}", view->id, a_admission.warning));
+									return a_admission.accepted;
+								};
+								if (!a_args) {
+									ReportSecurityFailure(*view, E_POINTER, "web-message arguments were unavailable");
+									return S_OK;
+								}
+								LPWSTR sourceRaw = nullptr;
+								const auto sourceHr = a_args->get_Source(&sourceRaw);
+								if (FAILED(sourceHr) || !sourceRaw) {
+									ReportSecurityFailure(*view, FAILED(sourceHr) ? sourceHr : E_POINTER, "web-message source was unavailable");
+									return S_OK;
+								}
+								std::wstring source(sourceRaw);
+								::CoTaskMemFree(sourceRaw);
+								if (!IsTrustedViewDocumentUri(
+										source, kViewHost, view->modId, view->viewName)) {
+									log.Error(std::format("view '{}': rejected native-bound message from {}", view->id, ToUtf8(source)));
+									ReportSecurityFailure(*view, E_ACCESSDENIED, "web-message source violated the view origin policy");
+									return S_OK;
+								}
+								LPWSTR value = nullptr;
+								if (FAILED(a_args->TryGetWebMessageAsString(&value)) || !value)
+									return S_OK;
+								// Bound the UTF-16 scan before converting; a UTF-16 unit is at least one UTF-8 byte.
+								std::size_t chars = 0;
+								while (chars <= kMaxPageMessageChars && value[chars] != L'\0') ++chars;
+								if (!admitted(view->pageGate.AdmitSize(chars))) {
+									::CoTaskMemFree(value);
+									return S_OK;
+								}
+								auto text = ToUtf8(value);
+								::CoTaskMemFree(value);
+								if (!admitted(view->pageGate.AdmitSize(text.size()))) return S_OK;
+								// Reveal sentinels count too; WebView2 reveals also have a deadline.
+								if (!admitted(view->pageGate.AdmitRate(::GetTickCount64()))) return S_OK;
+								if (text.starts_with(kRevealSentinelPrefix)) {
+									// Browser-host-internal paint handshake; not forwarded.
+									if (view->revealPending && text == view->revealToken) {
+										CompleteReveal(*view, /*a_timedOut=*/false);
+									}
+									return S_OK;
+								}
+								// A trusted page can greet before DOMContentLoaded. Its bridge already receives replies.
+								auto& navigation = view->documentNavigation;
+								if (!view->domSeen && navigation.loading && navigation.committed && !navigation.errorPage &&
+									!navigation.greeted && msg::IsPageGreeting(text)) {
+									navigation.greeted = true;
+									DrainQueuedViewWork(*view);
+								}
+								SendWire(msg::EncodeWebMessage(view->id, text), {});
+								return S_OK;
+							});
+						}).Get(), &token))) {
+					a_view.tokens.webMessageReceived = token;
+				}
+				token = {};
+				if (SUCCEEDED(a_view.webView->add_NewWindowRequested(
+					Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+						[this, id, generation](ICoreWebView2*,
+							ICoreWebView2NewWindowRequestedEventArgs* a_args) -> HRESULT {
+							return GuardComCallback("new-window", id, [&]() -> HRESULT {
+								if (a_args) a_args->put_Handled(TRUE);
+								auto* view = FindViewGeneration(id, generation);
+								if (!view) return S_OK;
+								if (!view->newWindowBlockedWarned) {
+									view->newWindowBlockedWarned = true;
+									log.Warn(std::format("view '{}': blocked external new-window request", view->id));
+								}
+								return S_OK;
+							});
+						}).Get(), &token))) {
+					a_view.tokens.newWindowRequested = token;
+				}
+				token = {};
+				if (SUCCEEDED(a_view.webView->add_NavigationCompleted(
+					Callback<ICoreWebView2NavigationCompletedEventHandler>(
+						[this, id, generation](ICoreWebView2* a_sender,
+							ICoreWebView2NavigationCompletedEventArgs* a_args) -> HRESULT {
+							return GuardComCallback("navigation-completed", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								if (!view || !a_args) return S_OK;
+								BOOL success = FALSE;
+								COREWEBVIEW2_WEB_ERROR_STATUS status{};
+								a_args->get_IsSuccess(&success);
+								a_args->get_WebErrorStatus(&status);
+								UINT64 navigationId{};
+								a_args->get_NavigationId(&navigationId);
+								int httpStatus = -1;
+								ComPtr<ICoreWebView2NavigationCompletedEventArgs2> args2;
+								if (SUCCEEDED(a_args->QueryInterface(IID_PPV_ARGS(&args2))))
+									args2->get_HttpStatusCode(&httpStatus);
+								// HTTP success alone does not imply completed navigation: a response
+								// may be followed by a connection abort. Keep both results in evidence.
+								log.Info(std::format(
+									"view '{}': navigation {} completed (success={}, webErrorStatus={}, httpStatus={})",
+									view->id, navigationId, success == TRUE, static_cast<int>(status), httpStatus));
+								if (!view->documentNavigation.Current(navigationId) || !view->documentNavigation.loading) return S_OK;
+								// Settle the current cancellation without a recovery failure; a
+								// superseded navigation must not change the replacement's state.
+								if (status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
+									CancelNavigation(*view, navigationId);
+									return S_OK;
+								}
+								LPWSTR raw = nullptr;
+								std::string source;
+								if (a_sender && SUCCEEDED(a_sender->get_Source(&raw)) && raw) source = ToUtf8(raw);
+								::CoTaskMemFree(raw);
+								CompleteNavigation(*view, success == TRUE, static_cast<int>(status), std::move(source));
+								return S_OK;
+							});
+						}).Get(), &token))) {
+					a_view.tokens.navigationCompleted = token;
+				}
+				token = {};
+				if (SUCCEEDED(a_view.webView->add_ContentLoading(
 					Callback<ICoreWebView2ContentLoadingEventHandler>(
-						[view](ICoreWebView2*, ICoreWebView2ContentLoadingEventArgs* args) -> HRESULT {
-							UINT64 navigationId{};
-							BOOL errorPage{};
-							args->get_NavigationId(&navigationId);
-							args->get_IsErrorPage(&errorPage);
-							view->documentNavigation.Commit(navigationId, errorPage == TRUE);
-							return S_OK;
-						}).Get(), &token);
+						[this, id, generation](ICoreWebView2*, ICoreWebView2ContentLoadingEventArgs* args) -> HRESULT {
+							return GuardComCallback("content-loading", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								if (!view || !args) return S_OK;
+								UINT64 navigationId{};
+								BOOL errorPage{};
+								args->get_NavigationId(&navigationId);
+								args->get_IsErrorPage(&errorPage);
+								view->documentNavigation.Commit(navigationId, errorPage == TRUE);
+								return S_OK;
+							});
+						}).Get(), &token))) {
+					a_view.tokens.contentLoading = token;
+				}
 				ComPtr<ICoreWebView2_2> webView2;
 				if (SUCCEEDED(a_view.webView.As(&webView2))) {
-					webView2->add_DOMContentLoaded(
+					token = {};
+					if (SUCCEEDED(webView2->add_DOMContentLoaded(
 						Callback<ICoreWebView2DOMContentLoadedEventHandler>(
-							[this, view](ICoreWebView2*, ICoreWebView2DOMContentLoadedEventArgs* args) -> HRESULT {
-								UINT64 navigationId{};
-								args->get_NavigationId(&navigationId);
-								if (!view->documentNavigation.DomReady(navigationId)) return S_OK;
-								view->domSeen = true;
-								RevealDocumentWhenReady(*view);
-								InitializeCdpInput(*view);
-								DrainQueuedViewWork(*view);
-								return S_OK;
-							}).Get(), &token);
+							[this, id, generation](ICoreWebView2*, ICoreWebView2DOMContentLoadedEventArgs* args) -> HRESULT {
+								return GuardComCallback("dom-content-loaded", id, [&]() -> HRESULT {
+									auto* view = FindViewGeneration(id, generation);
+									if (!view || !args) return S_OK;
+									UINT64 navigationId{};
+									args->get_NavigationId(&navigationId);
+									if (!view->documentNavigation.DomReady(navigationId)) return S_OK;
+									view->domSeen = true;
+									RevealDocumentWhenReady(*view);
+									InitializeCdpInput(*view);
+									DrainQueuedViewWork(*view);
+									return S_OK;
+								});
+							}).Get(), &token))) {
+						a_view.tokens.domContentLoaded = token;
+					}
 				}
-				a_view.webView->add_ProcessFailed(
+				token = {};
+				if (SUCCEEDED(a_view.webView->add_ProcessFailed(
 					Callback<ICoreWebView2ProcessFailedEventHandler>(
-						[this, view](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* a_args) -> HRESULT {
-							COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
-							a_args->get_ProcessFailedKind(&kind);
-							log.Error(std::format("view '{}': browser process failed (kind {})",
-								view->id, static_cast<int>(kind)));
-							switch (kind) {
-							case COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED:
-								RequestQuit("browser-process-exited");
-								break;
-							case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
-							case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
-								view->domSeen = false;
-								view->documentNavigation = {};
-								SuspendCdpInput(*view);
-								Send(msg::ToJson(msg::LoadEvent{
-									.view = view->id,
-									.failed = true,
-									.url = ToUtf8(view->currentUrl),
-									.description =
-										kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
-											? "WebView2 render process exited"
-											: "WebView2 render process unresponsive",
-									.code = static_cast<std::int32_t>(kind) }));
-								break;
-							default:
-								// Frame/GPU/utility children restart on their own.
-								break;
-							}
-							return S_OK;
-						}).Get(), &token);
+						[this, id, generation](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* a_args) -> HRESULT {
+							return GuardComCallback("process-failed", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								if (!view || !a_args) return S_OK;
+								COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+								a_args->get_ProcessFailedKind(&kind);
+								log.Error(std::format("view '{}': browser process failed (kind {})",
+									view->id, static_cast<int>(kind)));
+								switch (kind) {
+								case COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED:
+									RequestQuit("browser-process-exited");
+									break;
+								case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
+								case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
+									view->domSeen = false;
+									view->documentNavigation = {};
+									SuspendCdpInput(*view);
+									Send(msg::ToJson(msg::LoadEvent{
+										.view = view->id,
+										.failed = true,
+										.url = ToUtf8(view->currentUrl),
+										.description =
+											kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+												? "WebView2 render process exited"
+												: "WebView2 render process unresponsive",
+										.code = static_cast<std::int32_t>(kind) }));
+									break;
+								default:
+									// Frame/GPU/utility children restart on their own.
+									break;
+								}
+								return S_OK;
+							});
+						}).Get(), &token))) {
+					a_view.tokens.processFailed = token;
+				}
 				if (devMode &&
 					SUCCEEDED(a_view.webView->GetDevToolsProtocolEventReceiver(
 						L"Runtime.consoleAPICalled", &a_view.consoleReceiver)) &&
 					a_view.consoleReceiver) {
-					a_view.consoleReceiver->add_DevToolsProtocolEventReceived(
+					token = {};
+					if (SUCCEEDED(a_view.consoleReceiver->add_DevToolsProtocolEventReceived(
 						Callback<ICoreWebView2DevToolsProtocolEventReceivedEventHandler>(
-							[this, view](ICoreWebView2*,
+							[this, id, generation](ICoreWebView2*,
 								ICoreWebView2DevToolsProtocolEventReceivedEventArgs* a_args) -> HRESULT {
-								LPWSTR value = nullptr;
-								if (SUCCEEDED(a_args->get_ParameterObjectAsJson(&value)) && value) {
-									Send(msg::ToJson(msg::Console{ .view = view->id,
-										.json = ToUtf8(value) }));
-									::CoTaskMemFree(value);
-								}
-								return S_OK;
-							}).Get(), &token);
+								return GuardComCallback("console-event", id, [&]() -> HRESULT {
+									auto* view = FindViewGeneration(id, generation);
+									if (!view || !a_args) return S_OK;
+									LPWSTR value = nullptr;
+									if (SUCCEEDED(a_args->get_ParameterObjectAsJson(&value)) && value) {
+										Send(msg::ToJson(msg::Console{ .view = view->id,
+											.json = ToUtf8(value) }));
+										::CoTaskMemFree(value);
+									}
+									return S_OK;
+								});
+							}).Get(), &token))) {
+						a_view.tokens.consoleEvent = token;
+					}
 					if (SUCCEEDED(a_view.webView->GetDevToolsProtocolEventReceiver(
 							L"Runtime.exceptionThrown", &a_view.exceptionReceiver)) &&
 						a_view.exceptionReceiver) {
-						a_view.exceptionReceiver->add_DevToolsProtocolEventReceived(
+						token = {};
+						if (SUCCEEDED(a_view.exceptionReceiver->add_DevToolsProtocolEventReceived(
 							Callback<ICoreWebView2DevToolsProtocolEventReceivedEventHandler>(
-								[this, view](ICoreWebView2*,
+								[this, id, generation](ICoreWebView2*,
 									ICoreWebView2DevToolsProtocolEventReceivedEventArgs* a_args) -> HRESULT {
-									LPWSTR value = nullptr;
-									if (FAILED(a_args->get_ParameterObjectAsJson(&value)) || !value) {
-										return S_OK;
-									}
-									const auto raw = ToUtf8(value);
-									::CoTaskMemFree(value);
-									std::string text = raw;
-									if (const auto parsed = Json::Parse(raw)) {
-										const json  empty = json::object();
-										const auto* found = Json::GetObject(*parsed, "exceptionDetails");
-										const json& details = found ? *found : empty;
-										const auto* thrown = Json::GetObject(details, "exception");
-										text = Json::Get(thrown ? *thrown : empty, "description",
-											Json::Get(details, "text", "uncaught exception"));
-										const auto url = Json::Get(details, "url", "");
-										if (!url.empty()) {
-											text += std::format(" ({}:{}:{})", url,
-												Json::Get(details, "lineNumber", 0) + 1,
-												Json::Get(details, "columnNumber", 0) + 1);
+									return GuardComCallback("exception-event", id, [&]() -> HRESULT {
+										auto* view = FindViewGeneration(id, generation);
+										if (!view || !a_args) return S_OK;
+										LPWSTR value = nullptr;
+										if (FAILED(a_args->get_ParameterObjectAsJson(&value)) || !value) {
+											return S_OK;
 										}
-									}
-									Send(msg::ToJson(msg::Console{ .view = view->id,
-										.json = Json::Dump(json{ { "type", "error" },
-											{ "args", json::array({ json{ { "value",
-												"uncaught: " + text } } }) } }) }));
-									return S_OK;
-								}).Get(), &token);
+										const auto raw = ToUtf8(value);
+										::CoTaskMemFree(value);
+										std::string text = raw;
+										if (const auto parsed = Json::Parse(raw)) {
+											const json  empty = json::object();
+											const auto* found = Json::GetObject(*parsed, "exceptionDetails");
+											const json& details = found ? *found : empty;
+											const auto* thrown = Json::GetObject(details, "exception");
+											text = Json::Get(thrown ? *thrown : empty, "description",
+												Json::Get(details, "text", "uncaught exception"));
+											const auto url = Json::Get(details, "url", "");
+											if (!url.empty()) {
+												text += std::format(" ({}:{}:{})", url,
+													Json::Get(details, "lineNumber", 0) + 1,
+													Json::Get(details, "columnNumber", 0) + 1);
+											}
+										}
+										Send(msg::ToJson(msg::Console{ .view = view->id,
+											.json = Json::Dump(json{ { "type", "error" },
+												{ "args", json::array({ json{ { "value",
+													"uncaught: " + text } } }) } }) }));
+										return S_OK;
+									});
+								}).Get(), &token))) {
+							a_view.tokens.exceptionEvent = token;
+						}
 					}
 					a_view.webView->CallDevToolsProtocolMethod(L"Runtime.enable", L"{}",
 						Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(

@@ -16,15 +16,20 @@
 						const auto hr = web->CallDevToolsProtocolMethod(ToWide(method).c_str(),
 							ToWide(Json::Dump(params)).c_str(),
 							Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
-								[done](HRESULT result, LPCWSTR) -> HRESULT { done(SUCCEEDED(result)); return S_OK; }).Get());
+								[done](HRESULT result, LPCWSTR) -> HRESULT {
+									try { done(SUCCEEDED(result)); } catch (...) {}
+									return S_OK;
+								}).Get());
 						if (FAILED(hr)) done(false);
 					},
-					[this, id = a_view.id] {
+					[this, id = a_view.id, generation = a_view.generation] {
 						log.Error("CDP input failed, timed out, or exceeded its queue limit for view '" + id + "'");
-						if (auto* view = FindView(id)) {
+						if (auto* view = FindViewGeneration(id, generation)) {
+							const auto url = ToUtf8(view->currentUrl);
 							view->domSeen = false;
+							SuspendCdpInput(*view);
 							Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = true,
-								.url = ToUtf8(view->currentUrl), .description = "CDP input failed or timed out" }));
+								.url = url, .description = "CDP input failed or timed out" }));
 						}
 					}, [this](CdpInputQueue::Clock::time_point deadline) {
 						nextCdpCheck = (std::min)(nextCdpCheck, deadline);
@@ -84,11 +89,13 @@
 					ToWide(Json::Dump(CdpKeyParams(escape))).c_str(),
 					Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
 						[web = ComPtr<ICoreWebView2>(a_web), a_down, a_done](HRESULT result, LPCWSTR) -> HRESULT {
-							if (SUCCEEDED(result) && a_down) {
-								DispatchBackKey(web.Get(), false, a_done);
-							} else {
-								a_done(SUCCEEDED(result));
-							}
+							try {
+								if (SUCCEEDED(result) && a_down) {
+									DispatchBackKey(web.Get(), false, a_done);
+								} else {
+									a_done(SUCCEEDED(result));
+								}
+							} catch (...) {}
 							return S_OK;
 						}).Get());
 				if (FAILED(hr)) a_done(false);
@@ -105,22 +112,24 @@
 					const auto hr = web->ExecuteScript(kHasOpenSelectScript,
 						Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
 							[this, request, input, epoch, done](HRESULT result, LPCWSTR value) -> HRESULT {
-								auto* current = CdpInputTarget();
-								// Navigation, hide, target change and focus loss invalidate a pending browser decision.
-								if (quit.load() || !current || !current->domSeen || current->id != request.view || current->cdpInput != input || presentationEpoch != epoch) {
-									done(true);
+								return GuardComCallback("cdp-back", request.view, [&]() -> HRESULT {
+									auto* current = CdpInputTarget();
+									// Navigation, hide, target change and focus loss invalidate a pending browser decision.
+									if (quit.load() || !current || !current->domSeen || current->id != request.view || current->cdpInput != input || presentationEpoch != epoch) {
+										done(true);
+										return S_OK;
+									}
+									if (FAILED(result) || !value || (std::wstring_view(value) != L"true" && std::wstring_view(value) != L"false")) {
+										done(false);
+									} else if (std::wstring_view(value) == L"true") {
+										// Queue the check and Escape together so later keys cannot run between them.
+										DispatchBackKey(current->webView.Get(), true, done);
+									} else {
+										Send(msg::ToJson(msg::BackUnhandled{ .view = request.view, .presentationEpoch = request.presentationEpoch }));
+										done(true);
+									}
 									return S_OK;
-								}
-								if (FAILED(result) || !value || (std::wstring_view(value) != L"true" && std::wstring_view(value) != L"false")) {
-									done(false);
-								} else if (std::wstring_view(value) == L"true") {
-									// Queue the check and Escape together so later keys cannot run between them.
-									DispatchBackKey(current->webView.Get(), true, done);
-								} else {
-									Send(msg::ToJson(msg::BackUnhandled{ .view = request.view, .presentationEpoch = request.presentationEpoch }));
-									done(true);
-								}
-								return S_OK;
+								});
 							}).Get());
 					if (FAILED(hr)) done(false);
 				});
