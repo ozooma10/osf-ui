@@ -78,10 +78,11 @@ namespace osfui::cefhost
                 return true;
             }
             auto context = CefV8Context::GetCurrentContext();
-            if (!context || !context->GetFrame()->IsMain()) return false;
+            auto frame = context ? context->GetFrame() : nullptr;
+            if (!frame || !frame->IsMain()) return false;
             auto message = CefProcessMessage::Create(name == "__osfCefPost" ? "osfui.post" : "osfui.reveal");
             message->GetArgumentList()->SetString(0, text);
-            context->GetFrame()->SendProcessMessage(PID_BROWSER, message);
+            frame->SendProcessMessage(PID_BROWSER, message);
             return true;
         }
     private:
@@ -228,6 +229,7 @@ namespace osfui::cefhost
         CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
         CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
         void OnAfterCreated(CefRefPtr<CefBrowser> value) override { browser = value; }
+        bool DoClose(CefRefPtr<CefBrowser>) override { return !closing; }
         void OnBeforeClose(CefRefPtr<CefBrowser>) override;
         bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&, const CefString&,
             cef_window_open_disposition_t, bool, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>&,
@@ -306,6 +308,7 @@ namespace osfui::cefhost
         // Repeated state coalesces at the tail; outbound writes never run on the UI thread.
         browser::HostTransport transport{ kMaxGameMessages, {
             .onWake = [this] { QueueMessages(); },
+            .onWriteFailed = [this] { QueueMessages(); },
         } };
         FrameSchedule output;
         FrameTimer frameTimer;
@@ -378,7 +381,8 @@ namespace osfui::cefhost
         View* Input()
         {
             const auto found = views.find(inputTarget);
-            return found != views.end() && !found->second->hidden && found->second->loaded && !found->second->closing
+            return found != views.end() && found->second->browser && !found->second->hidden &&
+                found->second->loaded && !found->second->closing
                 ? found->second.get() : nullptr;
         }
         void ReconcileFocus()
@@ -430,7 +434,9 @@ namespace osfui::cefhost
             if (found != views.end()) {
                 auto& view = *found->second;
                 view.ResetDocument(true);
-                view.browser->GetMainFrame()->LoadURL(url);
+                if (view.browser) {
+                    if (auto frame = view.browser->GetMainFrame()) frame->LoadURL(url);
+                }
                 return;
             }
             auto view = CefRefPtr<View>(new View(*this, nav,
@@ -458,6 +464,7 @@ namespace osfui::cefhost
             MarkDirty();
             for (auto& [id, view] : views) {
                 view->ReleaseInput(); view->ClearSurfaces();
+                if (!view->browser) continue;
                 view->browser->GetHost()->NotifyScreenInfoChanged();
                 view->browser->GetHost()->WasResized();
                 if (!view->hidden) view->Reveal();
@@ -536,7 +543,7 @@ namespace osfui::cefhost
             }
             if (type == msg::GameWindow::kType) {
                 gameWindow = reinterpret_cast<HWND>(msg::FromJson<msg::GameWindow>(raw).hwnd);
-                for (auto& [id, view] : views) view->browser->GetHost()->NotifyScreenInfoChanged();
+                for (auto& [id, view] : views) if (view->browser) view->browser->GetHost()->NotifyScreenInfoChanged();
                 return;
             }
             if (type == msg::PointerInput::kType) {
@@ -558,10 +565,14 @@ namespace osfui::cefhost
                 const bool wasHidden = view->hidden;
                 view->hidden = value.hidden;
                 if (view->hidden) {
-                    view->ReleaseInput(); view->browser->GetHost()->WasHidden(true);
+                    view->ReleaseInput();
+                    if (view->browser) view->browser->GetHost()->WasHidden(true);
                     view->ClearSurfaces(); view->lastPaint = {}; view->reveal.Reset();
                 }
-                else if (wasHidden) { view->browser->GetHost()->WasHidden(false); view->Reveal(); }
+                else if (wasHidden) {
+                    if (view->browser) view->browser->GetHost()->WasHidden(false);
+                    view->Reveal();
+                }
                 MarkDirty(); ReconcileFocus();
             } else if (type == msg::SetOrder::kType) {
                 const int order = msg::FromJson<msg::SetOrder>(raw).order;
@@ -571,7 +582,7 @@ namespace osfui::cefhost
             else if (type == msg::PostWeb::kType) view->Deliver(msg::FromJson<msg::PostWeb>(raw).json);
             else if (type == msg::Back::kType) {
                 const auto value = msg::FromJson<msg::Back>(raw);
-                if (view->popupShown) {
+                if (view->popupShown && view->browser) {
                     CefKeyEvent escape; escape.windows_key_code = VK_ESCAPE;
                     escape.type = KEYEVENT_RAWKEYDOWN; view->browser->GetHost()->SendKeyEvent(escape);
                     escape.type = KEYEVENT_KEYUP; view->browser->GetHost()->SendKeyEvent(escape);
@@ -580,9 +591,12 @@ namespace osfui::cefhost
                 view->ReleaseInput(); view->closing = true; view->hidden = true;
                 retiring.push_back(view); views.erase(found);
                 orderDirty = true;
-                view->browser->GetHost()->CloseDevTools();
-                view->browser->GetHost()->CloseBrowser(true); MarkDirty();
-            } else if (type == msg::OpenDevTools::kType && init.devMode) {
+                if (view->browser) {
+                    view->browser->GetHost()->CloseDevTools();
+                    view->browser->GetHost()->CloseBrowser(true);
+                }
+                MarkDirty();
+            } else if (type == msg::OpenDevTools::kType && init.devMode && view->browser) {
                 // Explicit developer action; never invoked by page-requested window.open.
                 CefWindowInfo window; window.SetAsPopup(gameWindow, "OSF UI CEF DevTools");
                 view->browser->GetHost()->ShowDevTools(window, nullptr, CefBrowserSettings{}, CefPoint{});
@@ -649,6 +663,7 @@ namespace osfui::cefhost
     { return true; }
     void View::OnBeforeClose(CefRefPtr<CefBrowser>)
     {
+        closing = true; loaded = false; webMessagesReady = false;
         browser = nullptr; surface.Clear(); popup.Clear();
         owner.Post([host = &owner] { host->CheckShutdown(); });
     }
@@ -696,6 +711,7 @@ namespace osfui::cefhost
     { popupRect = rect; if (!hidden && popupShown) owner.MarkDirty(); }
     void View::SendMouse(const msg::Mouse& event)
     {
+        if (!browser) return;
         auto host = browser->GetHost();
         const bool button = event.kind == "button";
         const bool move = event.kind == "move";
@@ -777,12 +793,15 @@ namespace osfui::cefhost
     {
         reveal.Begin(++owner.revealSerial);
         if (!loaded || hidden || !browser) return;
-        browser->GetMainFrame()->ExecuteJavaScript(
+        auto frame = browser->GetMainFrame();
+        if (!frame) return;
+        frame->ExecuteJavaScript(
             "requestAnimationFrame(()=>requestAnimationFrame(()=>window.__osfCefReveal?.('" + std::to_string(reveal.Token()) + "')))",
-            browser->GetMainFrame()->GetURL(), 0);
+            frame->GetURL(), 0);
     }
     void View::InvalidateForReveal()
     {
+        if (!browser) return;
         browser->GetHost()->Invalidate(PET_VIEW);
         // A refresh immediately after the show paint can produce no further
         // callback. A static page has no later paint to open the reveal gate.
@@ -801,9 +820,11 @@ namespace osfui::cefhost
                 owner.Log("view '" + id + "': pending web messages exceeded the 64-message/8-MiB cap; dropping oldest");
             return;
         }
+        auto frame = browser->GetMainFrame();
+        if (!frame) return;
         auto message = CefProcessMessage::Create("osfui.receive");
         message->GetArgumentList()->SetString(0, payload);
-        browser->GetMainFrame()->SendProcessMessage(PID_RENDERER, message);
+        frame->SendProcessMessage(PID_RENDERER, message);
     }
     void View::EnableWebMessages()
     {
@@ -813,8 +834,9 @@ namespace osfui::cefhost
     }
     bool View::CurrentMainFrame(CefRefPtr<CefFrame> frame) const
     {
-        return !closing && browser && frame && frame->IsMain() && frame->IsValid() &&
-            browser->GetMainFrame()->GetIdentifier() == frame->GetIdentifier();
+        auto main = browser ? browser->GetMainFrame() : nullptr;
+        return !closing && main && frame && frame->IsMain() && frame->IsValid() &&
+            main->GetIdentifier() == frame->GetIdentifier();
     }
     void View::OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType)
     {

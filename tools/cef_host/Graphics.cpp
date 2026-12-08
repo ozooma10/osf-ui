@@ -114,7 +114,10 @@ namespace osfui::cefhost
     bool Graphics::Publish(std::span<const Layer> layers, UINT width, UINT height, std::uint64_t epoch, bool complete)
     {
         if (ring_.Width() != width || ring_.Height() != height) targets_ = {};
-        Check(ring_.Ensure(width, height));
+        if (const auto error = ring_.Ensure(width, height)) {
+            if (error->sendFailed) return false; // transport shutdown/overflow is handled by Host::CheckConnection
+            Check(error);
+        }
         const auto index = ring_.Acquire();
         if (!index) return false; // normal backpressure; retain owned view surfaces
         auto& target = targets_[*index];
@@ -139,7 +142,10 @@ namespace osfui::cefhost
         ID3D11ShaderResourceView* empty = nullptr;
         context_->PSSetShaderResources(0, 1, &empty);
         context_->OMSetRenderTargets(0, nullptr, nullptr);
-        Check(ring_.Publish(*index, epoch, complete));
+        if (const auto error = ring_.Publish(*index, epoch, complete)) {
+            if (error->sendFailed) return false;
+            Check(error);
+        }
         return true;
     }
     void Graphics::Acknowledge(UINT slot, std::uint64_t serial)
