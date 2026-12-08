@@ -133,11 +133,19 @@ namespace OSFUI
             std::size_t demand;
             { std::scoped_lock lock(m_mutex); demand=e->demand; }
             if (!demand && e->host) {
-                if (InputView() == e->manifest.id) FinishInteraction("surface-released");
+                if (InputView() == e->manifest.id) {
+                    const bool wasFullscreen = FullscreenActive();
+                    FinishInteraction("surface-released");
+                    if (wasFullscreen) {
+                        // Let Runtime::ReconcileFrameState detach the fullscreen source from
+                        // D3D12Compositor before checking GPU idleness and retiring the host.
+                        continue;
+                    }
+                }
                 if (e->gpu && !e->gpu->Idle()) continue;
                 std::shared_ptr<BrowserHostClient> retired;
                 { std::scoped_lock lock(m_mutex);
-                  if (e->refreshPins) continue;
+                  if (e->demand || e->refreshPins) continue;
                   e->gpu.reset(); retired=std::move(e->host); }
                 if (m_resetPage) m_resetPage(e->manifest.id);
                 m_bridge->OnViewDestroyed(e->manifest.id);

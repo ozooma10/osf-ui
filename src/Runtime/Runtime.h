@@ -187,6 +187,8 @@ namespace OSFUI
 		InputCaptureController m_inputCapture;
 		PointerInputState m_pointerInput;
 		PointerInputState m_surfacePointer; // fullscreen surface, in surface pixels
+		std::weak_ptr<BrowserHostClient> m_lastSurfaceInput;
+		bool m_lastSurfaceInputActive{ false };
 		RelativePointerSession m_relativePointer;
 		ViewInputGrants m_viewInputGrants;
 		XInputPoller m_gamepadSource;

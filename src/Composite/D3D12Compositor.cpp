@@ -34,6 +34,7 @@ namespace OSFUI
 		using ExecuteCommandListsFn = void (STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 		std::atomic<ExecuteCommandListsFn> g_origExecuteCommandLists{ nullptr };
 		constexpr std::size_t kExecuteCommandListsSlot = 10;
+		thread_local std::uint32_t g_ignoreCompositorSubmit{ 0 };
 
 		struct DrawResources
 		{
@@ -338,6 +339,7 @@ namespace OSFUI
 		void OnExecuted(ID3D12CommandQueue* a_queue, UINT a_count, ID3D12CommandList* const* a_lists)
 		{
 			if (!a_queue || !a_lists || !a_count) return;
+			if (g_ignoreCompositorSubmit != 0) return;
 			if (!frames->HasRecorded() && !hasSurfaceReaders.load(std::memory_order_acquire)) return;
 			// Convert once so lookup and submit each take the consumer lock once per batch.
 			constexpr UINT kInlineLists = 32;
@@ -682,6 +684,16 @@ namespace OSFUI
 	{
 		auto* self = static_cast<D3D12Compositor::Impl*>(g_overlay.load(std::memory_order_acquire));
 		return self && a_list && a_buffer && self->RecordOverlay(a_list, a_buffer, a_desc);
+	}
+
+	ScopedIgnoreCompositorSubmit::ScopedIgnoreCompositorSubmit() noexcept
+	{
+		++g_ignoreCompositorSubmit;
+	}
+
+	ScopedIgnoreCompositorSubmit::~ScopedIgnoreCompositorSubmit() noexcept
+	{
+		--g_ignoreCompositorSubmit;
 	}
 
 	void D3D12Compositor::SetVisible(bool a_visible)

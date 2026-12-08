@@ -58,9 +58,24 @@ namespace OSFUI::ScreenBindingRuntime
             std::vector<std::uint32_t> result;
             auto* handler = RE::TESDataHandler::GetSingleton();
             const auto folder = Extension::DataDir() / "screens";
-            if (!handler || !std::filesystem::is_directory(folder)) return result;
-            for (const auto& file : std::filesystem::directory_iterator(folder)) {
-                if (!file.is_regular_file() || file.path().extension() != ".json" || file.file_size() > 65536) continue;
+            std::error_code ec;
+            if (!handler || !std::filesystem::is_directory(folder, ec) || ec) return result;
+            std::filesystem::directory_iterator it(folder, ec);
+            if (ec) {
+                REX::ERROR("ScreenBindingRuntime: could not enumerate '{}': {}", folder.string(), ec.message());
+                return result;
+            }
+            for (const std::filesystem::directory_iterator end; it != end; it.increment(ec)) {
+                if (ec) {
+                    REX::ERROR("ScreenBindingRuntime: directory iteration failed in '{}': {}", folder.string(), ec.message());
+                    break;
+                }
+                const auto& file = *it;
+                std::error_code entryEc;
+                const bool regular = file.is_regular_file(entryEc);
+                if (entryEc || !regular || file.path().extension() != ".json") continue;
+                const auto size = file.file_size(entryEc);
+                if (entryEc || size > 65536) continue;
                 try {
                     const auto document = Json::ParseFile(file.path());
                     if (!document || document->at("version") != 1 || !document->at("bases").is_array() ||

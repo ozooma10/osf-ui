@@ -15,6 +15,17 @@ namespace OSFUI
 	bool OverlayDrawRequested();
 	bool RecordOverlayIntoRenderTarget(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer, const D3D12_RESOURCE_DESC& a_desc);
 
+	// Prevents D3D12Compositor's ExecuteCommandLists hook from intercepting internal
+	// SurfaceFrames copy submissions that manage their own fence and SharedFrameConsumer state.
+	class ScopedIgnoreCompositorSubmit final
+	{
+	public:
+		ScopedIgnoreCompositorSubmit() noexcept;
+		~ScopedIgnoreCompositorSubmit() noexcept;
+		ScopedIgnoreCompositorSubmit(const ScopedIgnoreCompositorSubmit&) = delete;
+		ScopedIgnoreCompositorSubmit& operator=(const ScopedIgnoreCompositorSubmit&) = delete;
+	};
+
 	class D3D12Compositor final
 	{
 	public:

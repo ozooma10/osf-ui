@@ -115,6 +115,7 @@ namespace OSFUI::WorldTexture
 			bool                    evictRequested{ false };
 			API::Surfaces::Handle feed{};
             bool demanded{}; // bound and the engine holds the material
+            bool feedFailed{}; // current SurfaceFrames lease failed; release once idle
             std::chrono::steady_clock::time_point residentAt; // last tick with demand
 		};
 
@@ -159,10 +160,11 @@ namespace OSFUI::WorldTexture
 			bool                                         hooksAttempted{ false };
 			std::atomic<bool>                            enabled{ false };
 			std::atomic<bool>                            installed{ false };
-			// Only a scheduled feed poll, pending maintenance, or owner release needs the hooks.
+			// Only a scheduled feed/maintenance poll or an owner release needs the hooks.
 			std::atomic<bool>                            feedActive{ false };
 			std::atomic<bool>                            feedPollPending{ false };
 			std::atomic<bool>                            maintenancePending{ false };
+			std::atomic<bool>                            maintenancePollPending{ false };
 			bool                                         gpuFailed{ false };
 		};
 
@@ -184,13 +186,14 @@ namespace OSFUI::WorldTexture
 			for (const auto& surface : state.surfaces) {
 				if (!surface.output) continue;
 				if (surface.output->engineOwners.load())
-					feed |= surface.feed && surface.demanded;
+					feed |= surface.feed && surface.demanded && !surface.feedFailed;
 				else
 					maintenance |= !surface.output->retirementFence || surface.evictRequested;
 			}
 			state.feedActive = !state.gpuFailed && feed;
 			state.maintenancePending = !state.gpuFailed && maintenance;
 			if (!state.feedActive) state.feedPollPending = false;
+			if (!state.maintenancePending) state.maintenancePollPending = false;
 		}
 
 		bool PlainTexture(const D3D12_RESOURCE_DESC& a_desc)
@@ -361,17 +364,29 @@ namespace OSFUI::WorldTexture
             std::scoped_lock lock(state.mutex);
             // Clear before QueueRetirements reads the owner counts, so a concurrent final release is never lost.
             const bool released = g_ownerReleased.exchange(false);
+            const bool pollMaintenance = state.maintenancePollPending.exchange(false);
             if (!state.installed || state.gpuFailed || !state.service) return;
-            if (released || state.maintenancePending.load()) {
+            if (released || (pollMaintenance && state.maintenancePending.load())) {
                 if (!QueueRetirements(state) || !RetireCopies(state)) return;
                 RefreshWork(state);
             }
             if (state.feedPollPending.exchange(false)) {
+                bool feedStateChanged = false;
                 for (auto& surface : state.surfaces) {
                     // An unloaded cell's material has no engine owner: nothing samples the output.
-                    if (!surface.feed || !surface.demanded || !surface.output || !surface.output->engineOwners.load()) continue;
-                    state.service->CopyFrame(surface.feed,surface.output->texture,surface.output->generation,state.engine.directQueue);
+                    if (!surface.feed || !surface.demanded || surface.feedFailed || !surface.output || !surface.output->engineOwners.load()) continue;
+                    const auto copyStatus = state.service->CopyFrame(surface.feed,surface.output->texture,surface.output->generation,state.engine.directQueue);
+                    if (copyStatus.failed) {
+                        const auto reason = state.engine.device->GetDeviceRemovedReason();
+                        if (FAILED(reason)) {
+                            GpuFailure(state, "surface frame copy", reason);
+                            return;
+                        }
+                        surface.feedFailed = true;
+                        feedStateChanged = true;
+                    }
                 }
+                if (feedStateChanged) RefreshWork(state);
             }
         }
         thread_local bool insideSubmit{};
@@ -384,13 +399,13 @@ namespace OSFUI::WorldTexture
 			auto& state = GetState();
 			// The engine submits many lists per frame; most need nothing from us.
 			if (insideSubmit || a_queue != state.engine.directQueue ||
-				!(state.feedPollPending.load() || state.maintenancePending.load() || g_ownerReleased.load())) {
+				!(state.feedPollPending.load() || state.maintenancePollPending.load() || g_ownerReleased.load())) {
 				original(a_queue, a_count, a_lists);
 				return;
 			}
 			std::scoped_lock queueLock(state.queueMutex);
             struct Guard { Guard(){insideSubmit=true;} ~Guard(){insideSubmit=false;} } guard;
-			if (state.feedPollPending.load() || state.maintenancePending.load() || g_ownerReleased.load())
+			if (state.feedPollPending.load() || state.maintenancePollPending.load() || g_ownerReleased.load())
 				CopyPending(state);
 			original(a_queue, a_count, a_lists);
 		}
@@ -524,6 +539,10 @@ namespace OSFUI::WorldTexture
 			return true;
 		if (state.hooksAttempted || state.count == 0)
 			return false;
+		if (!EngineTextureIdentity::Install()) {
+			state.hooksAttempted = true;
+			return false;
+		}
 		state.engine = LocateEngineD3D12();
 		if (!state.engine)
 			return false;
@@ -537,12 +556,11 @@ namespace OSFUI::WorldTexture
 		// hook immediately. Output initialization is queued before each asset binding.
 		state.hooksAttempted = true;
 
-		if (!EngineTextureIdentity::Install())
-			return false;
 		auto** queueSlot = &(*reinterpret_cast<void***>(state.engine.directQueue))[kExecuteSlot];
 		g_execute.store(reinterpret_cast<ExecuteFn>(*queueSlot), std::memory_order_release);
 		if (!REL::WriteSafeData(queueSlot, reinterpret_cast<void*>(&ExecuteThunk)) && *queueSlot != reinterpret_cast<void*>(&ExecuteThunk)) {
 			REX::ERROR("WorldTexture: ExecuteCommandLists hook installation failed");
+			ReleaseUninstalled(state);
 			return false;
 		}
 		auto** deviceSlot = &(*reinterpret_cast<void***>(state.engine.device))[kCreateSrvSlot];
@@ -576,7 +594,13 @@ namespace OSFUI::WorldTexture
             surface.demanded=bound && surface.output && surface.output->engineOwners.load();
             if (surface.demanded) surface.residentAt=now;
             surface.evictRequested=!surface.demanded;
-            if (surface.demanded) {
+            if (surface.feed && surface.feedFailed) {
+                if (state.service->IsIdle(surface.feed)) {
+                    state.service->Release(surface.feed);
+                    surface.feed = 0;
+                    surface.feedFailed = false;
+                }
+            } else if (surface.demanded) {
                 if (!surface.feed) surface.feed=state.service->Acquire(surface.view.id.c_str());
             } else if (surface.feed && (!bound || now-surface.residentAt >= kFeedGrace) && state.service->IsIdle(surface.feed)) {
                 state.service->Release(surface.feed); surface.feed=0;
@@ -584,8 +608,10 @@ namespace OSFUI::WorldTexture
         }
         RefreshWork(state);
         // Browser frames are complete snapshots. One poll on the next DIRECT submission
-        // consumes the newest available frame; owner loss and GPU retirement run independently.
+        // consumes the newest available frame; maintenance polls at most once per tick while
+        // owner loss still wakes retirement immediately.
         if (state.feedActive.load()) state.feedPollPending = true;
+        if (state.maintenancePending.load()) state.maintenancePollPending = true;
     }
     API::Surfaces::Handle Feed(std::size_t index)
     {

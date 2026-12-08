@@ -200,19 +200,25 @@ namespace OSFUI
     }
     void Runtime::UpdateSurfaceInteraction()
     {
-        if (!m_surfaces.WantsInteraction()) return;
-        const auto before=m_surfaces.InputRenderer();
-        // Neutral input gates admission only. Keep active-session cancellation
-        // checks below without rescanning every virtual key each frame.
-        bool neutral=false;
-        if (!before) {
-            const auto pad=m_gamepadSource.Poll(m_nowSeconds);
-            neutral = OverlayInputHook::KeysNeutral() && !pad.buttons && std::abs(pad.lx)<0.15f && std::abs(pad.ly)<0.15f && std::abs(pad.rx)<0.15f && std::abs(pad.ry)<0.15f;
+        const auto current=m_surfaces.InputRenderer();
+        if (m_surfaces.WantsInteraction()) {
+            // Neutral input gates admission only. Keep active-session cancellation
+            // checks below without rescanning every virtual key each frame.
+            bool neutral=false;
+            if (!current) {
+                const auto pad=m_gamepadSource.Poll(m_nowSeconds);
+                neutral = OverlayInputHook::KeysNeutral() && !pad.buttons && std::abs(pad.lx)<0.15f && std::abs(pad.ly)<0.15f && std::abs(pad.rx)<0.15f && std::abs(pad.ry)<0.15f;
+            }
+            const bool allowed=m_inputCapture.IntegrationAvailable() && !MenuEventSink::SurfaceBlocked() &&
+                !m_presentation.ActiveMenu() && !m_viewOpens.PendingMenu() && OverlayInputHook::IsGameWindowActive();
+            m_surfaces.UpdateInteraction(allowed,neutral,static_cast<bool>(m_compositor),[this]{return m_osfSettings.AcquireInputSuppression();});
         }
-        const bool allowed=m_inputCapture.IntegrationAvailable() && !MenuEventSink::SurfaceBlocked() &&
-            !m_presentation.ActiveMenu() && !m_viewOpens.PendingMenu() && OverlayInputHook::IsGameWindowActive();
-        m_surfaces.UpdateInteraction(allowed,neutral,static_cast<bool>(m_compositor),[this]{return m_osfSettings.AcquireInputSuppression();});
-        if (before != m_surfaces.InputRenderer()) {
+        const auto after=m_surfaces.InputRenderer();
+        const bool changed = (m_lastSurfaceInput.owner_before(after) || after.owner_before(m_lastSurfaceInput)) ||
+            (m_lastSurfaceInputActive != static_cast<bool>(after));
+        if (changed) {
+            m_lastSurfaceInput=after;
+            m_lastSurfaceInputActive=static_cast<bool>(after);
             (void)m_gamepadSession.End(); m_gamepadSource.Reset(); m_inputCapture.ResetBrowserFocus();
             if (const auto size=m_surfaces.FullscreenSize()) {
                 const ViewSize surface{size->first,size->second};
