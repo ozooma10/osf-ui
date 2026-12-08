@@ -166,16 +166,6 @@ namespace OSFUI::OverlayInputHook
 			if (keyboardCaptured != g_keyboardCaptured) {
 				g_keyboardCaptured = keyboardCaptured;
 				g_textInput.Reset();
-				if (keyboardCaptured) {
-					// Seed keys already held by the game so their raw releases stay forwarded;
-					// while uncaptured with no overlay-owned keys we skip GetRawInputData on WM_INPUT.
-					g_rawKeyOwnership.ClearGameOwned();
-					for (std::uint32_t vk = 1; vk < 256; ++vk) {
-						if (::GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) {
-							g_rawKeyOwnership.SeedGameHeld(vk);
-						}
-					}
-				}
 				const bool cancelComposition = !keyboardCaptured && g_imeComposing;
 				g_imeComposing = false;
 				if (cancelComposition) {
@@ -300,9 +290,6 @@ namespace OSFUI::OverlayInputHook
 				}
 				break;
 			case WM_INPUT: {
-				if (!keyboardCaptured && !g_rawKeyOwnership.HasOverlayOwned()) {
-					break;
-				}
 				RAWINPUT raw{};
 				UINT size = sizeof(raw);
 				const auto bytes = ::GetRawInputData(reinterpret_cast<HRAWINPUT>(a_lparam), RID_INPUT, &raw, &size,
