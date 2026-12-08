@@ -10,10 +10,11 @@ VERSION
 CHANGELOG
 - Added separate WebView2 (recommended default) and bundled CEF editions with automatic renderer selection and identical public APIs.
 - Added optional F11 performance diagnostics for browser frame timing, long tasks, and hitch logs on both editions. Turn on "Enable UI debugging" in OSF Settings and restart Starfield to use them (off by default).
-- Reduced idle and per-frame UI overhead: bypassed uncaptured raw-input syscalls, added lock-free idle fast paths, coalesced named-pipe IPC I/O, direct-encoded hot-path messages, reduced retained-state copying, and precompiled CEF host D3D11 composition shaders.
+- Reduced idle and per-frame UI overhead: added lock-free idle fast paths, coalesced named-pipe IPC I/O, direct-encoded hot-path messages, reduced retained-state copying, and precompiled CEF host D3D11 composition shaders.
 - Forwarded Mouse 4 and Mouse 5 to focused OSF UI views.
-- Guarded WebView2 capture timing while views are visible and improved non-blocking browser-host recovery.
+- Improved WebView2 capture pacing across single and multiple views, guarded capture timing while views are visible, and improved non-blocking browser-host recovery.
 - Refined CEF damage copying, publication scheduling, and view reveal handling while retaining safe texture completion and full-copy fallbacks.
+- Hardened host, input, and view-cache lifecycles: prevented WebView2 focus-loss/COM teardown crashes, fixed CEF self-close and handle-lifetime guards, retried transient view-cache file locks, and fixed FocusMenu/relative-pointer/surface retirement races.
 - Prevented blank/empty first frames on CEF and during Settings launcher handoffs, preserved initial menu opens through Developer mode view refresh, and fixed missed repeated hotkeys after closing an overlay.
 - Improved browser recovery and CEF view isolation, bounded message queues, graceful shutdown, GPU selection, and local media seeking.
 - Product version 2.1.0 retains native API 2.0, browser protocol 2, and the documented 1.6 compatibility interfaces.
