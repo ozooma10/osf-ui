@@ -1,10 +1,12 @@
 #include "HostApp.h"
+#ifdef OSFUI_PROFILE_TRACE
 #include "BridgeTrace.h"
+#include "CaptureTrace.h"
+#endif
 #include "EmbeddedScripts.h"
 #include "FormControls.h"
 #include "DocumentNavigation.h"
 #include "CaptureTiming.h"
-#include "CaptureTrace.h"
 #include "PublicationCadence.h"
 #include "CaptureVisibility.h"
 
@@ -135,7 +137,9 @@ namespace osfui::webview2
 
 			HANDLE      gameProcess{ nullptr };
 			HANDLE      wakeEvent{ nullptr };
+#ifdef OSFUI_PROFILE_TRACE
 			std::unique_ptr<BridgeTrace> bridgeTrace;
+#endif
 			HostTransport transport{ kMaxGameMessages, {
 				.onWake = [this] { if (wakeEvent) ::SetEvent(wakeEvent); },
 				.onWriteFailed = [this] { if (wakeEvent) ::SetEvent(wakeEvent); },
@@ -267,9 +271,11 @@ namespace osfui::webview2
 			CaptureVisibility captureVisibility;
 			std::uint32_t      captureCadenceHz{ 0 };
 			CaptureTiming     captureTiming;
-			CaptureTrace      captureTrace;
 			PublicationCadence publicationCadence;
+#ifdef OSFUI_PROFILE_TRACE
+			CaptureTrace      captureTrace;
 			std::int64_t      pendingTraceSourceTime{};
+#endif
 
 			TextureRing                ring;
 			bool                       lastFrameComplete{ false };
@@ -470,11 +476,15 @@ namespace osfui::webview2
 								const auto left = std::chrono::ceil<std::chrono::milliseconds>(*due - PublicationCadence::Clock::now()).count();
 								waitMs = static_cast<DWORD>(std::clamp<std::int64_t>(left, 0, waitMs));
 							}
+#ifdef OSFUI_PROFILE_TRACE
 							const auto waitStarted = bridgeTrace ? BridgeTrace::Tick() : 0;
+#endif
 							const DWORD wait = ::MsgWaitForMultipleObjectsEx(
 								2, waits, waitMs,
 								QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+#ifdef OSFUI_PROFILE_TRACE
 							if (bridgeTrace) bridgeTrace->WaitReturned(waitStarted, BridgeTrace::Tick(), wait);
+#endif
 							if (wait == WAIT_OBJECT_0 + 1) {
 								captureGameExit();
 								break;
@@ -521,7 +531,9 @@ namespace osfui::webview2
 												 : "init-failed" }));
 				transport.Stop(std::chrono::milliseconds{ 250 });
 				CloseWebResources();
+#ifdef OSFUI_PROFILE_TRACE
 				if (!captureTrace.Save()) log.Warn("could not write WGC timing trace");
+#endif
 				if (dispatcher) {
 					try { dispatcher.ShutdownQueueAsync(); }
 					catch (const winrt::hresult_error& e) {
@@ -556,6 +568,7 @@ namespace osfui::webview2
 	{
 		App app;
 		app.log.Open(a_options.logFile);
+#ifdef OSFUI_PROFILE_TRACE
 		if (a_options.traceBridge) {
 			app.bridgeTrace = std::make_unique<BridgeTrace>();
 			app.transport.SetWireObservers(
@@ -563,6 +576,7 @@ namespace osfui::webview2
 				[&app](const std::string& wire) { app.bridgeTrace->Wire(BridgeTrace::Write, wire); });
 		}
 		app.captureTrace.Open(a_options.logFile);
+#endif
 
 		const bool elevated = osfui::win32::IsProcessElevated();
 		const auto exePath = osfui::win32::ModulePath();
@@ -598,6 +612,7 @@ namespace osfui::webview2
 		app.transport.StartWriter();
 
 		LPWSTR webView2RuntimeVersionRaw = nullptr;
+		std::string webView2RuntimeVersion = "unknown";
 		if (SUCCEEDED(::GetAvailableCoreWebView2BrowserVersionString(nullptr, &webView2RuntimeVersionRaw)) &&
 			webView2RuntimeVersionRaw) {
 			webView2RuntimeVersion = ToUtf8(webView2RuntimeVersionRaw);
@@ -611,7 +626,6 @@ namespace osfui::webview2
 				.backend = "webview2",
 			}))) {
 			app.log.Error("hello could not be queued");
-		std::string webView2RuntimeVersion = "unknown";
 			return 7;
 		}
 		app.log.Info("hello queued (WebView2 Runtime " + webView2RuntimeVersion + ")");
@@ -629,7 +643,9 @@ namespace osfui::webview2
 		app.quit.store(true);
 		::SetEvent(app.wakeEvent);
 		app.transport.Stop();
+#ifdef OSFUI_PROFILE_TRACE
 		if (app.bridgeTrace && !app.bridgeTrace->Save(a_options.logFile.parent_path() / "bridge-host.csv")) return 11;
+#endif
 		return code;
 	}
 }

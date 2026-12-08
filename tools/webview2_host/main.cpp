@@ -19,8 +19,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 			options.pipeName = std::wstring(arg.substr(7));
 		} else if (arg.starts_with(L"--game-pid=")) {
 			options.gamePid = static_cast<std::uint32_t>(std::wcstoul(arg.substr(11).data(), nullptr, 10));
+#ifdef OSFUI_PROFILE_TRACE
 		} else if (arg == L"--trace-bridge") {
 			options.traceBridge = true;
+#endif
 		} else if (arg.starts_with(L"--log=")) {
 			options.logFile = std::filesystem::path(std::wstring(arg.substr(6)));
 		}

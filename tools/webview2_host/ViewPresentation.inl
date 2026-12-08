@@ -236,13 +236,17 @@
 				if (!a_view.domSeen && !(a_view.documentNavigation.loading && a_view.documentNavigation.greeted)) return;
 				for (const auto& message : a_view.queuedPostWeb.Take()) {
 					const auto wide = ToWide(message);
+#ifdef OSFUI_PROFILE_TRACE
 					const auto postTick = bridgeTrace ? BridgeTrace::Tick() : 0;
+#endif
 					a_view.webView->PostWebMessageAsString(wide.c_str());
+#ifdef OSFUI_PROFILE_TRACE
 					if (bridgeTrace && a_view.id == "bench/main") {
 						const auto returned = BridgeTrace::Tick();
 						bridgeTrace->Page(BridgeTrace::Post, message, postTick);
 						bridgeTrace->Page(BridgeTrace::PostReturned, message, returned);
 					}
+#endif
 				}
 			}
 

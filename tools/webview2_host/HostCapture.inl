@@ -83,24 +83,32 @@
 			void OnFrameArrived(const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& a_pool)
 			{
 				if (quit.load() || captureClosing) return;
+#ifdef OSFUI_PROFILE_TRACE
 				auto* trace = captureTrace.Begin("capture", presentationEpoch);
 				CaptureTrace::Finish finish{ trace };
+#endif
 				try {
 					const auto framePresentationEpoch = presentationEpoch;
 					const auto capturedFrame = a_pool.TryGetNextFrame();
+#ifdef OSFUI_PROFILE_TRACE
 					if (trace) {
 						trace->acquired = CaptureTrace::Now();
 						if (capturedFrame) trace->sourceTime = capturedFrame.SystemRelativeTime().count();
 					}
+#endif
 					if (!capturedFrame) return;
 					// Drain captures while hidden so the WGC pool stays current.
 					if (captureVisibility.presentedViews == 0) {
+#ifdef OSFUI_PROFILE_TRACE
 						if (trace) trace->outcome = "hidden";
+#endif
 						return;
 					}
 					if (!captureOpening.view.empty() &&
 						(framePresentationEpoch != captureOpening.epoch || AnyRevealPending())) {
+#ifdef OSFUI_PROFILE_TRACE
 						if (trace) trace->outcome = "reveal";
+#endif
 						return;
 					}
 					auto access = capturedFrame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
@@ -108,10 +116,16 @@
 					winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(&source)));
 					D3D11_TEXTURE2D_DESC desc{};
 					source->GetDesc(&desc);
+#ifdef OSFUI_PROFILE_TRACE
 					PublishFrame(source.Get(), desc.Width, desc.Height, framePresentationEpoch, trace);
+#else
+					PublishFrame(source.Get(), desc.Width, desc.Height, framePresentationEpoch);
+#endif
 					captureCallbackFailures = 0;
 				} catch (const winrt::hresult_error& a_error) {
+#ifdef OSFUI_PROFILE_TRACE
 					if (trace) trace->outcome = "error";
+#endif
 					// Preserve 2.0's tolerance of an isolated callback error. Device loss
 					// needs immediate recovery; persistent unknown failures still surface.
 					if (!osfui::browser::IsRetryableFailure("capture-frame", static_cast<std::uint32_t>(a_error.code().value)) &&

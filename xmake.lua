@@ -27,6 +27,13 @@ option("world_views")
     set_description("Build world views and the Surfaces export for the unpublished World Screens extension")
 option_end()
 
+option("profile_trace")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Compile diagnostic bridge/WGC tracing hooks into the WebView2 browser host")
+    add_defines("OSFUI_PROFILE_TRACE=1")
+option_end()
+
 target("osfui-cef-host")
     set_kind("phony")
     set_default(false)
@@ -62,6 +69,7 @@ target("osfui-webview2-host")
     add_headerfiles("tools/webview2_host/**.h", "tools/browser_shared/**.h")
     add_includedirs("src", "tools/browser_shared")
     add_packages("nlohmann_json")
+    add_options("profile_trace")
     add_syslinks(
         "d3d11", "dxgi", "windowsapp", "runtimeobject", "CoreMessaging", "winmm",
         "ole32", "oleaut32", "uuid", "advapi32", "user32", "shell32", "taskschd", "comsuppw")

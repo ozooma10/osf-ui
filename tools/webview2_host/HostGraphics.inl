@@ -135,11 +135,20 @@
 			}
 
 			// Host STA: publish one captured surface through the ring.
+#ifdef OSFUI_PROFILE_TRACE
 			void PublishFrame(ID3D11Texture2D* a_source, std::uint32_t a_width,
 				std::uint32_t a_height, std::uint64_t a_presentationEpoch, CaptureTrace::Row* trace)
+#else
+			void PublishFrame(ID3D11Texture2D* a_source, std::uint32_t a_width,
+				std::uint32_t a_height, std::uint64_t a_presentationEpoch)
+#endif
 			{
 				pendingCaptureEpoch.reset(); // a newer capture supersedes any queued pixels
+#ifdef OSFUI_PROFILE_TRACE
 				if (TryPublishFrame(a_source, a_width, a_height, a_presentationEpoch, trace)) return;
+#else
+				if (TryPublishFrame(a_source, a_width, a_height, a_presentationEpoch)) return;
+#endif
 				if (captureClosing) return;
 				// WGC reuses a_source; copy it so the final frame can be retried when a slot is free.
 				D3D11_TEXTURE2D_DESC desc{};
@@ -155,7 +164,9 @@
 				}
 				context->CopyResource(pendingCapture.Get(), a_source);
 				pendingCaptureEpoch = a_presentationEpoch;
+#ifdef OSFUI_PROFILE_TRACE
 				if (trace) pendingTraceSourceTime = trace->sourceTime;
+#endif
 			}
 
 			void RetryPendingCapture()
@@ -171,33 +182,47 @@
 					pendingCaptureEpoch.reset(); // a resize superseded these pixels
 					return;
 				}
+#ifdef OSFUI_PROFILE_TRACE
 				auto* trace = captureTrace.Begin("retry", *pendingCaptureEpoch);
 				CaptureTrace::Finish finish{ trace };
 				if (trace) trace->sourceTime = pendingTraceSourceTime;
 				if (TryPublishFrame(pendingCapture.Get(), desc.Width, desc.Height, *pendingCaptureEpoch, trace)) {
+#else
+				if (TryPublishFrame(pendingCapture.Get(), desc.Width, desc.Height, *pendingCaptureEpoch)) {
+#endif
 					pendingCaptureEpoch.reset();
 				}
 			}
 
 			// An ack releases a slot after all GPU reads finish. Keep the current slot reserved.
+#ifdef OSFUI_PROFILE_TRACE
 			bool TryPublishFrame(ID3D11Texture2D* a_source, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_presentationEpoch, CaptureTrace::Row* trace)
+#else
+			bool TryPublishFrame(ID3D11Texture2D* a_source, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_presentationEpoch)
+#endif
 			{
 				if (captureClosing) return false;
 				if (!captureOpening.view.empty() &&
 					(a_presentationEpoch != captureOpening.epoch || AnyRevealPending() ||
 						::GetTickCount64() < captureOpening.settleUntil)) {
+#ifdef OSFUI_PROFILE_TRACE
 					if (trace) trace->outcome = "settle";
+#endif
 					return false;
 				}
 				if (publicationCadence.Defer(PublicationCadence::Clock::now())) {
+#ifdef OSFUI_PROFILE_TRACE
 					if (trace) trace->outcome = "paced";
+#endif
 					return false;
 				}
 				if (!EnsureRing(a_width, a_height)) return false;
 
 				const auto writableSlot = ring.Acquire();
 				if (!writableSlot) {
+#ifdef OSFUI_PROFILE_TRACE
 					if (trace) trace->outcome = "backpressure";
+#endif
 					++consumeLagDrops;
 					if (consumeLagDrops == 1 || consumeLagDrops % 300 == 0) {
 						log.Info(std::format("capture backpressure (all {} slots reserved, {} deferrals); retaining latest capture", kRingSlots, consumeLagDrops));
@@ -205,25 +230,33 @@
 					return false;
 				}
 				// A republish of the latest slot can land back in that same slot.
+#ifdef OSFUI_PROFILE_TRACE
 				if (trace) {
 					trace->slot = static_cast<std::int32_t>(*writableSlot);
 					trace->copy = CaptureTrace::Now();
 				}
+#endif
 				if (auto* slot = ring.Texture(*writableSlot); slot != a_source) {
 					context->CopyResource(slot, a_source);
 				}
 
+#ifdef OSFUI_PROFILE_TRACE
 				if (trace) trace->publish = CaptureTrace::Now();
+#endif
 				if (const auto error = ring.Publish(*writableSlot, a_presentationEpoch, captureVisibility.complete)) {
+#ifdef OSFUI_PROFILE_TRACE
 					if (trace) trace->outcome = "error";
+#endif
 					if (!error->sendFailed) FailHost("capture-signal", error->code, error->operation);
 					return false;
 				}
+#ifdef OSFUI_PROFILE_TRACE
 				if (trace) {
 					trace->enqueued = CaptureTrace::Now();
 					trace->serial = ring.Serial();
 					trace->outcome = "published";
 				}
+#endif
 				lastFrameComplete = captureVisibility.complete;
 				publicationCadence.Published(PublicationCadence::Clock::now());
 				if (ring.Serial() == 1) {
@@ -298,9 +331,13 @@
 				auto* latest = ring.Latest();
 				if (!latest) return;
 				// Reading a held slot is safe; wait for an ack if no output slot is free.
+#ifdef OSFUI_PROFILE_TRACE
 				auto* trace = captureTrace.Begin("republish", presentationEpoch);
 				CaptureTrace::Finish finish{ trace };
 				PublishFrame(latest, ring.Width(), ring.Height(), presentationEpoch, trace);
+#else
+				PublishFrame(latest, ring.Width(), ring.Height(), presentationEpoch);
+#endif
 			}
 
 			View* FindView(std::string_view a_id)

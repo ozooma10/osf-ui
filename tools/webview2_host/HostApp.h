@@ -20,7 +20,9 @@ namespace osfui::webview2
 		std::wstring          pipeName;
 		std::uint32_t         gamePid{ 0 };
 		std::filesystem::path logFile;       // empty = no file log
+#ifdef OSFUI_PROFILE_TRACE
 		bool traceBridge{};                  // standalone benchmark diagnostic
+#endif
 	};
 
 	// Returns the process exit code.

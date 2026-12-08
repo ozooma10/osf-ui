@@ -462,11 +462,13 @@
 					a_view.tokens.gotFocus = token;
 				}
 				token = {};
-				if (SUCCEEDED(a_view.webView->add_WebMessageReceived(
+				const auto webMsgHr = a_view.webView->add_WebMessageReceived(
 					Callback<ICoreWebView2WebMessageReceivedEventHandler>(
 						[this, id, generation](ICoreWebView2*,
 							ICoreWebView2WebMessageReceivedEventArgs* a_args) -> HRESULT {
+#ifdef OSFUI_PROFILE_TRACE
 							const auto callbackTick = bridgeTrace ? BridgeTrace::Tick() : 0;
+#endif
 							return GuardComCallback("web-message", id, [&]() -> HRESULT {
 								auto* view = FindViewGeneration(id, generation);
 								if (!view) return S_OK;
@@ -523,14 +525,17 @@
 									navigation.greeted = true;
 									DrainQueuedViewWork(*view);
 								}
+#ifdef OSFUI_PROFILE_TRACE
 								if (bridgeTrace && view->id == "bench/main") {
 									bridgeTrace->Page(BridgeTrace::Callback, text, callbackTick);
 									bridgeTrace->Page(BridgeTrace::Enqueue, text, BridgeTrace::Tick());
 								}
+#endif
 								SendWire(msg::EncodeWebMessage(view->id, text), {});
 								return S_OK;
 							});
-						}).Get(), &token))) {
+						}).Get(), &token);
+				if (SUCCEEDED(webMsgHr)) {
 					a_view.tokens.webMessageReceived = token;
 				}
 				token = {};
