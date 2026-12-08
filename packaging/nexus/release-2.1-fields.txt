@@ -23,7 +23,7 @@ WEBVIEW2 FILE TITLE
 OSF UI 2.1 - WebView2 (Recommended Default)
 
 WEBVIEW2 ARCHIVE
-Use the archive ending in -webview2.zip. Final archive: dist/2.1.0-dfa5d50e/OSF-UI-v2.1.0-webview2.zip (SHA-256: 099D5201366B07368BBC56F08434512E0C26D449921756DB34BEE8C9D873BB3C).
+Use the archive ending in -webview2.zip. Current release candidate archive: dist/2.1.0-b04a2e26/OSF-UI-v2.1.0-webview2.zip (SHA-256: 0A230895446C770E76A3066EFC298E28C1B1B92FBB661A40ED225E504F124A08).
 
 WEBVIEW2 FILE DESCRIPTION
 Recommended default: smaller download and lower measured CPU/memory overhead. Requires WebView2 Evergreen, SFSE, Address Library, and OSF Settings. Renderer selected by the installed edition. Install one edition only; both provide the same mod APIs.
@@ -32,7 +32,7 @@ CEF FILE TITLE
 OSF UI 2.1 - CEF (Bundled-Runtime Alternative)
 
 CEF ARCHIVE
-Use the archive ending in -cef.zip. Final archive: dist/2.1.0-dfa5d50e/OSF-UI-v2.1.0-cef.zip (SHA-256: BDCB949DBC3195E42E0F2CDA03D68F1E6BF899EC66993F44E9CED84C79182D56).
+Use the archive ending in -cef.zip. Current release candidate archive: dist/2.1.0-b04a2e26/OSF-UI-v2.1.0-cef.zip (SHA-256: C745AB34B4DF856520F69802A4B6C470F7A4A189FE6469EE30C13462C8764E0A).
 
 CEF FILE DESCRIPTION
 Bundled-runtime alternative with Chromium included; no WebView2 required. Larger download and higher measured CPU/memory overhead. Requires SFSE, Address Library, and OSF Settings. Renderer selected by the installed edition. Install one edition only.
