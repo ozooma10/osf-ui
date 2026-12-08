@@ -53,43 +53,51 @@ namespace OSFUI::API
 
 	bool BridgeApi::RegisterSend(const char* a_name, SendFn a_handler, void* a_user) noexcept
 	{
-		if (!a_name || !a_handler) return false;
-		const std::string name(a_name);
-		std::lock_guard lock(m_mutex);
-		if (!CanRegisterEndpointLocked(name, "RegisterSend")) return false;
-		m_sends[name] = { a_handler, a_user };
-		m_dirty = true;
-		if (m_bridge) m_hasRuntimeWork.store(true, std::memory_order_release);
-		return true;
+		try {
+			if (!a_name || !a_handler) return false;
+			const std::string name(a_name);
+			std::lock_guard lock(m_mutex);
+			if (!CanRegisterEndpointLocked(name, "RegisterSend")) return false;
+			m_sends[name] = { a_handler, a_user };
+			m_dirty = true;
+			if (m_bridge) m_hasRuntimeWork.store(true, std::memory_order_release);
+			return true;
+		} catch (...) { return false; }
 	}
 
 	bool BridgeApi::RegisterRequest(const char* a_name, RequestFn a_handler, void* a_user) noexcept
 	{
-		if (!a_name || !a_handler) return false;
-		const std::string name(a_name);
-		std::lock_guard lock(m_mutex);
-		if (!CanRegisterEndpointLocked(name, "RegisterRequest")) return false;
-		m_requests[name] = { a_handler, a_user };
-		m_dirty = true;
-		if (m_bridge) m_hasRuntimeWork.store(true, std::memory_order_release);
-		return true;
+		try {
+			if (!a_name || !a_handler) return false;
+			const std::string name(a_name);
+			std::lock_guard lock(m_mutex);
+			if (!CanRegisterEndpointLocked(name, "RegisterRequest")) return false;
+			m_requests[name] = { a_handler, a_user };
+			m_dirty = true;
+			if (m_bridge) m_hasRuntimeWork.store(true, std::memory_order_release);
+			return true;
+		} catch (...) { return false; }
 	}
 
 	bool BridgeApi::RegisterRelativePointer(const char* a_viewId,
 		RelativePointerFn a_handler, void* a_user) noexcept
 	{
-		if (!a_viewId || !a_handler || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
-		std::lock_guard lock(m_mutex);
-		return m_relativePointers.emplace(StringUtil::ToLowerAscii(a_viewId),
-			RelativePointerRegistration{ a_handler, a_user }).second;
+		try {
+			if (!a_viewId || !a_handler || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
+			std::lock_guard lock(m_mutex);
+			return m_relativePointers.emplace(StringUtil::ToLowerAscii(a_viewId),
+				RelativePointerRegistration{ a_handler, a_user }).second;
+		} catch (...) { return false; }
 	}
 
 	void BridgeApi::UnregisterRelativePointer(const char* a_viewId) noexcept
 	{
-		if (!a_viewId) return;
-		std::lock_guard dispatchLock(m_callbackDispatchMutex);
-		std::lock_guard lock(m_mutex);
-		m_relativePointers.erase(StringUtil::ToLowerAscii(a_viewId));
+		try {
+			if (!a_viewId) return;
+			std::lock_guard dispatchLock(m_callbackDispatchMutex);
+			std::lock_guard lock(m_mutex);
+			m_relativePointers.erase(StringUtil::ToLowerAscii(a_viewId));
+		} catch (...) {}
 	}
 
 	bool BridgeApi::HasRelativePointer(std::string_view a_viewId)
@@ -117,18 +125,22 @@ namespace OSFUI::API
 	bool BridgeApi::RegisterViewLifecycle(const char* a_viewId,
 		ViewLifecycleFn a_handler, void* a_user) noexcept
 	{
-		if (!a_viewId || !a_handler || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
-		std::lock_guard lock(m_mutex);
-		return m_viewLifecycles.emplace(StringUtil::ToLowerAscii(a_viewId),
-			ViewLifecycleRegistration{ a_handler, a_user }).second;
+		try {
+			if (!a_viewId || !a_handler || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
+			std::lock_guard lock(m_mutex);
+			return m_viewLifecycles.emplace(StringUtil::ToLowerAscii(a_viewId),
+				ViewLifecycleRegistration{ a_handler, a_user }).second;
+		} catch (...) { return false; }
 	}
 
 	void BridgeApi::UnregisterViewLifecycle(const char* a_viewId) noexcept
 	{
-		if (!a_viewId) return;
-		std::lock_guard dispatchLock(m_callbackDispatchMutex);
-		std::lock_guard lock(m_mutex);
-		m_viewLifecycles.erase(StringUtil::ToLowerAscii(a_viewId));
+		try {
+			if (!a_viewId) return;
+			std::lock_guard dispatchLock(m_callbackDispatchMutex);
+			std::lock_guard lock(m_mutex);
+			m_viewLifecycles.erase(StringUtil::ToLowerAscii(a_viewId));
+		} catch (...) {}
 	}
 
 	bool BridgeApi::DispatchViewLifecycle(const std::string& a_viewId,
@@ -149,65 +161,75 @@ namespace OSFUI::API
 	bool BridgeApi::EmitEvent(const char* a_viewId, const char* a_type,
 		const char* a_payloadJson) noexcept
 	{
-		if (!a_viewId || !a_type || !a_type[0] || !a_payloadJson ||
-			!Ids::IsValidQualifiedViewId(a_viewId) || std::string_view(a_type).size() > 128 ||
-			std::string_view(a_payloadJson).size() > 1024u * 1024u) return false;
-		auto parsed = Json::Parse(a_payloadJson);
-		if (!parsed) return false;
-		auto canonicalPayload = Json::Dump(*parsed);
-		std::lock_guard lock(m_mutex);
-		const auto foundPending = m_pendingSends.find(a_viewId);
-		auto& pending = foundPending != m_pendingSends.end() ? foundPending->second : m_pendingSends[a_viewId];
-		if (pending.size() == kMaxPendingSendsPerView) pending.pop_front();
-		if (pending.empty() && (m_instantiatedViews.contains(a_viewId) || (m_viewCatalogReady && !m_knownViews.contains(a_viewId)))) {
-			m_checkSendViews.emplace(a_viewId);
-			if (m_bridgeAvailable.load(std::memory_order_relaxed)) m_hasRuntimeWork.store(true, std::memory_order_release);
-		}
-		pending.push_back({ m_nextSendSequence++, {}, a_type, std::move(canonicalPayload) });
-		return true;
+		try {
+			if (!a_viewId || !a_type || !a_type[0] || !a_payloadJson ||
+				!Ids::IsValidQualifiedViewId(a_viewId) || std::string_view(a_type).size() > 128 ||
+				std::string_view(a_payloadJson).size() > 1024u * 1024u) return false;
+			auto parsed = Json::Parse(a_payloadJson);
+			if (!parsed) return false;
+			auto canonicalPayload = Json::Dump(*parsed);
+			std::lock_guard lock(m_mutex);
+			const auto foundPending = m_pendingSends.find(a_viewId);
+			auto& pending = foundPending != m_pendingSends.end() ? foundPending->second : m_pendingSends[a_viewId];
+			if (pending.size() == kMaxPendingSendsPerView) pending.pop_front();
+			if (pending.empty() && (m_instantiatedViews.contains(a_viewId) || (m_viewCatalogReady && !m_knownViews.contains(a_viewId)))) {
+				m_checkSendViews.emplace(a_viewId);
+				if (m_bridgeAvailable.load(std::memory_order_relaxed)) m_hasRuntimeWork.store(true, std::memory_order_release);
+			}
+			pending.push_back({ m_nextSendSequence++, {}, a_type, std::move(canonicalPayload) });
+			return true;
+		} catch (...) { return false; }
 	}
 
 	bool BridgeApi::SetState(const char* a_modId, const char* a_key,
 		const char* a_payloadJson) noexcept
 	{
-		if (!a_modId || !a_key || !a_key[0] || !a_payloadJson ||
-			!Ids::IsValidModId(a_modId) || std::string_view(a_key).size() > 128) return false;
-		auto parsed = Json::Parse(a_payloadJson);
-		if (!parsed) return false;
-		std::lock_guard lock(m_mutex);
-		if (m_pendingStateOps.size() >= 256) return false;
-		m_pendingStateOps.push_back({ a_modId, a_key, std::move(*parsed) });
-		m_hasPendingState.store(true, std::memory_order_release);
-		return true;
+		try {
+			if (!a_modId || !a_key || !a_key[0] || !a_payloadJson ||
+				!Ids::IsValidModId(a_modId) || std::string_view(a_key).size() > 128) return false;
+			auto parsed = Json::Parse(a_payloadJson);
+			if (!parsed) return false;
+			std::lock_guard lock(m_mutex);
+			if (m_pendingStateOps.size() >= 256) return false;
+			m_pendingStateOps.push_back({ a_modId, a_key, std::move(*parsed) });
+			m_hasPendingState.store(true, std::memory_order_release);
+			return true;
+		} catch (...) { return false; }
 	}
 
 	void BridgeApi::SetLegacyReadyCallback(LegacyReadyFn a_callback, void* a_user) noexcept
 	{
-		std::lock_guard dispatchLock(m_callbackDispatchMutex);
-		std::lock_guard lock(m_mutex);
-		m_legacyReadyCb = a_callback;
-		m_legacyReadyUser = a_user;
-		m_legacyReadyFired = false;
+		try {
+			std::lock_guard dispatchLock(m_callbackDispatchMutex);
+			std::lock_guard lock(m_mutex);
+			m_legacyReadyCb = a_callback;
+			m_legacyReadyUser = a_user;
+			m_legacyReadyFired = false;
+		} catch (...) {}
 	}
 
 	bool BridgeApi::RequestMenu(const char* a_viewId, bool a_open) noexcept
 	{
-		if (!a_viewId || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
-		std::lock_guard lock(m_mutex);
-		const auto id = m_knownViews.find(a_viewId);
-		if (id == m_knownViews.end()) return false;
-		m_viewRequests.EnqueueView(*id, a_open);
-		return true;
+		try {
+			if (!a_viewId || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
+			std::lock_guard lock(m_mutex);
+			const auto id = m_knownViews.find(a_viewId);
+			if (id == m_knownViews.end()) return false;
+			m_viewRequests.EnqueueView(*id, a_open);
+			return true;
+		} catch (...) { return false; }
 	}
 
 	bool BridgeApi::RequestLauncherOpen(const char* a_viewId, std::uint64_t a_requestId) noexcept
 	{
-		if (!a_requestId || !a_viewId || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
-		std::lock_guard lock(m_mutex);
-		const auto id = m_knownViews.find(a_viewId);
-		if (id == m_knownViews.end()) return false;
-		m_viewRequests.EnqueueLauncherOpen(*id, a_requestId);
-		return true;
+		try {
+			if (!a_requestId || !a_viewId || !Ids::IsValidQualifiedViewId(a_viewId)) return false;
+			std::lock_guard lock(m_mutex);
+			const auto id = m_knownViews.find(a_viewId);
+			if (id == m_knownViews.end()) return false;
+			m_viewRequests.EnqueueLauncherOpen(*id, a_requestId);
+			return true;
+		} catch (...) { return false; }
 	}
 
 	void BridgeApi::SetViewCatalog(const std::vector<std::string>& a_viewIds)
@@ -243,11 +265,13 @@ namespace OSFUI::API
 
 	bool BridgeApi::RegisterView(const char* a_viewId) noexcept
 	{
-		if (!a_viewId || !Ids::IsValidQualifiedViewId(a_viewId) || !Ids::IsValidModId(Ids::ModOf(a_viewId))) return false;
-		std::lock_guard lock(m_mutex);
-		m_pendingViewRegs.emplace_back(a_viewId);
-		m_hasPendingViewRegs.store(true, std::memory_order_release);
-		return true;
+		try {
+			if (!a_viewId || !Ids::IsValidQualifiedViewId(a_viewId) || !Ids::IsValidModId(Ids::ModOf(a_viewId))) return false;
+			std::lock_guard lock(m_mutex);
+			m_pendingViewRegs.emplace_back(a_viewId);
+			m_hasPendingViewRegs.store(true, std::memory_order_release);
+			return true;
+		} catch (...) { return false; }
 	}
 
 	BridgeApi::PendingBatch BridgeApi::TakePendingBatch()
@@ -288,32 +312,38 @@ namespace OSFUI::API
 	// Any thread. The bridge filters late, duplicate and stale answers on the main thread.
 	void BridgeApi::ReplyRequest(std::uint64_t token, const char* json) noexcept
 	{
-		const auto parsed = json ? Json::Parse(json) : std::nullopt;
-		if (!parsed) {
-			QueueReply({ .token = token, .rejected = true, .code = "invalid-response",
-				.message = "plugin returned invalid JSON" });
-		} else {
-			QueueReply({ .token = token, .payloadJson = Json::Dump(*parsed) });
-		}
+		try {
+			const auto parsed = json ? Json::Parse(json) : std::nullopt;
+			if (!parsed) {
+				QueueReply({ .token = token, .rejected = true, .code = "invalid-response",
+					.message = "plugin returned invalid JSON" });
+			} else {
+				QueueReply({ .token = token, .payloadJson = Json::Dump(*parsed) });
+			}
+		} catch (...) {}
 	}
 
 	void BridgeApi::RejectRequest(std::uint64_t token, const char* code,
 		const char* message) noexcept
 	{
-		QueueReply({ .token = token, .rejected = true,
-			.code = code && code[0] ? code : "plugin-error", .message = message ? message : "" });
+		try {
+			QueueReply({ .token = token, .rejected = true,
+				.code = code && code[0] ? code : "plugin-error", .message = message ? message : "" });
+		} catch (...) {}
 	}
 
 	void BridgeApi::QueueReply(QueuedReply a_reply) noexcept
 	{
-		if (a_reply.token == 0) return;
-		std::lock_guard lock(m_mutex);
-		if (m_queuedReplies.size() >= kMaxQueuedReplies) {
-			REX::WARN("BridgeApi: dropped a plugin reply; {} replies already wait for the game thread", kMaxQueuedReplies);
-			return;
-		}
-		m_queuedReplies.push_back(std::move(a_reply));
-		if (m_bridgeAvailable.load(std::memory_order_relaxed)) m_hasRuntimeWork.store(true, std::memory_order_release);
+		try {
+			if (a_reply.token == 0) return;
+			std::lock_guard lock(m_mutex);
+			if (m_queuedReplies.size() >= kMaxQueuedReplies) {
+				REX::WARN("BridgeApi: dropped a plugin reply; {} replies already wait for the game thread", kMaxQueuedReplies);
+				return;
+			}
+			m_queuedReplies.push_back(std::move(a_reply));
+			if (m_bridgeAvailable.load(std::memory_order_relaxed)) m_hasRuntimeWork.store(true, std::memory_order_release);
+		} catch (...) {}
 	}
 
 	void BridgeApi::DispatchRequest(const std::string& a_name,
@@ -358,6 +388,7 @@ namespace OSFUI::API
 
 	void BridgeApi::SetBridgeAvailability(bool a_available)
 	{
+		if (m_bridgeAvailable.load(std::memory_order_acquire) == a_available) return;
 		std::lock_guard lock(m_mutex);
 		assert(!a_available || m_bridge);
 		if (m_bridgeAvailable.exchange(a_available, std::memory_order_acq_rel) != a_available) {

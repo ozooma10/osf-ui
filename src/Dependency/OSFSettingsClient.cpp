@@ -39,8 +39,14 @@ namespace OSFUI
 				.modId = view.launcherMod.c_str(), .id = view.id.c_str(), .modTitle = view.launcherModTitle.c_str(),
 				.title = view.title.c_str(), .description = view.description.c_str(),
 				.open = [](const char*, const char* id, std::uint64_t requestId, void* context) noexcept {
-					if (!API::BridgeApi::Get().RequestLauncherOpen(id, requestId)) {
-						static_cast<OSFSettingsClient*>(context)->CompleteLaunch(requestId, false, "The interface could not be queued.");
+					try {
+						if (!API::BridgeApi::Get().RequestLauncherOpen(id, requestId) && context) {
+							static_cast<OSFSettingsClient*>(context)->CompleteLaunch(requestId, false, "The interface could not be queued.");
+						}
+					} catch (const std::exception& e) {
+						REX::ERROR("OSFSettingsClient: launcher open callback threw: {}", e.what());
+					} catch (...) {
+						REX::ERROR("OSFSettingsClient: launcher open callback threw an unknown exception");
 					}
 				}, .context = this
 			});
@@ -57,7 +63,14 @@ namespace OSFUI
 		if (!m_launcher) return false;
 		const std::string reason(a_reason);
 		const Launcher::OpenFn afterClose = [](const char*, const char* id, std::uint64_t requestId, void*) noexcept {
-			API::BridgeApi::Get().ViewRequests().EnqueueView(id, true, requestId);
+			if (!id) return;
+			try {
+				API::BridgeApi::Get().ViewRequests().EnqueueView(id, true, requestId);
+			} catch (const std::exception& e) {
+				REX::ERROR("OSFSettingsClient: launcher afterClose callback threw: {}", e.what());
+			} catch (...) {
+				REX::ERROR("OSFSettingsClient: launcher afterClose callback threw an unknown exception");
+			}
 		};
 		const auto status = m_launcher.Complete(a_requestId, a_ready ? afterClose : nullptr, nullptr, reason.c_str());
 		if (status != Status::Ok && status != Status::UnknownLaunchRequest) {

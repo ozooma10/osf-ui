@@ -23,7 +23,13 @@ namespace OSFUI::Plugin
 		void* AdvanceThunk(void* a_ui, void* a_functor1, void* a_functor2, void* a_arg4) noexcept
 		{
 			void* result = (*g_advanceHooks[Index])(a_ui, a_functor1, a_functor2, a_arg4);
-			Runtime::Get().Update();
+			try {
+				Runtime::Get().Update();
+			} catch (const std::exception& e) {
+				REX::ERROR("Plugin: uncaught exception in Runtime::Update: {}", e.what());
+			} catch (...) {
+				REX::ERROR("Plugin: unknown uncaught exception in Runtime::Update");
+			}
 			return result;
 		}
 
@@ -49,43 +55,57 @@ namespace OSFUI::Plugin
 			if (!a_msg) {
 				return;
 			}
-			switch (a_msg->type) {
-				case SFSE::MessagingInterface::kPostLoad:
-					REX::INFO("Plugin: SFSE message kPostLoad");
-					Runtime::Get().OnPostLoad();
-					break;
-				case SFSE::MessagingInterface::kPostPostDataLoad:
-					REX::INFO("Plugin: SFSE message kPostPostDataLoad");
-					Runtime::Get().OnPostPostDataLoad();
-					break;
+			try {
+				switch (a_msg->type) {
+					case SFSE::MessagingInterface::kPostLoad:
+						REX::INFO("Plugin: SFSE message kPostLoad");
+						Runtime::Get().OnPostLoad();
+						break;
+					case SFSE::MessagingInterface::kPostPostDataLoad:
+						REX::INFO("Plugin: SFSE message kPostPostDataLoad");
+						Runtime::Get().OnPostPostDataLoad();
+						break;
+				}
+			} catch (const std::exception& e) {
+				REX::ERROR("Plugin: uncaught exception in SFSE message {}: {}", a_msg->type, e.what());
+			} catch (...) {
+				REX::ERROR("Plugin: unknown uncaught exception in SFSE message {}", a_msg->type);
 			}
 		}
 	}
 
 	bool OnLoad() noexcept
 	{
-		if (!Runtime::Get().Initialize()) {
-			REX::ERROR("{}: Runtime initialization failed", kPluginName);
-			return false;
-		}
-		if (const auto* messaging = SFSE::GetMessagingInterface()) {
-			if (!messaging->RegisterListener(OnSFSEMessage)) {
-				REX::WARN("Plugin: failed to register SFSE message listener (non-fatal)");
+		try {
+			if (!Runtime::Get().Initialize()) {
+				REX::ERROR("{}: Runtime initialization failed", kPluginName);
+				return false;
 			}
-		}
+			if (const auto* messaging = SFSE::GetMessagingInterface()) {
+				if (!messaging->RegisterListener(OnSFSEMessage)) {
+					REX::WARN("Plugin: failed to register SFSE message listener (non-fatal)");
+				}
+			}
 
-		if (!InstallUiFrameHook()) {
-			REX::ERROR("{}: frame tick hook unavailable; plugin load aborted", kPluginName);
+			if (!InstallUiFrameHook()) {
+				REX::ERROR("{}: frame tick hook unavailable; plugin load aborted", kPluginName);
+				return false;
+			}
+			if (!API::Papyrus::InstallBindHook()) {
+				REX::WARN("{}: Papyrus bind hook unavailable; natives bind on the first UI tick after data load instead", kPluginName);
+			}
+
+			if (!UiPass::Install()) {
+				REX::ERROR("{}: UI pass hook unavailable; plugin load aborted", kPluginName);
+				return false;
+			}
+			return true;
+		} catch (const std::exception& e) {
+			REX::ERROR("{}: uncaught exception during OnLoad: {}", kPluginName, e.what());
+			return false;
+		} catch (...) {
+			REX::ERROR("{}: unknown uncaught exception during OnLoad", kPluginName);
 			return false;
 		}
-		if (!API::Papyrus::InstallBindHook()) {
-			REX::WARN("{}: Papyrus bind hook unavailable; natives bind on the first UI tick after data load instead", kPluginName);
-		}
-
-		if (!UiPass::Install()) {
-			REX::ERROR("{}: UI pass hook unavailable; plugin load aborted", kPluginName);
-			return false;
-		}
-		return true;
 	}
 }

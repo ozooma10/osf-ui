@@ -346,16 +346,20 @@ namespace OSFUI::Compat::V1::Papyrus
             if (!hasHotkeys) return;
             std::vector<std::pair<std::string, std::string>> keys;
             const auto result = S().settings.ReadRegistry(nullptr, [](const Settings::RegistryView& registry, void* context) noexcept {
-                auto& selected = *static_cast<decltype(keys)*>(context);
-                for (std::uint32_t m = 0; m < registry.modCount; ++m) {
-                    const auto& mod = registry.mods[m];
-                    for (std::uint32_t g = 0; g < mod.groupCount; ++g)
-                        for (std::uint32_t k = 0; k < mod.groups[g].settingCount; ++k) {
-                            const auto& setting = mod.groups[g].settings[k];
-                            if (setting.type == Settings::SettingType::Key)
-                                selected.emplace_back(std::string(mod.id.data, mod.id.size), std::string(setting.key.data, setting.key.size));
-                        }
-                }
+                try {
+                    auto& selected = *static_cast<decltype(keys)*>(context);
+                    for (std::uint32_t m = 0; m < registry.modCount; ++m) {
+                        const auto& mod = registry.mods[m];
+                        for (std::uint32_t g = 0; g < mod.groupCount; ++g)
+                            for (std::uint32_t k = 0; k < mod.groups[g].settingCount; ++k) {
+                                const auto& setting = mod.groups[g].settings[k];
+                                if (setting.type == Settings::SettingType::Key)
+                                    selected.emplace_back(
+                                        mod.id.data ? std::string(mod.id.data, mod.id.size) : std::string{},
+                                        setting.key.data ? std::string(setting.key.data, setting.key.size) : std::string{});
+                            }
+                    }
+                } catch (...) {}
             }, &keys);
             if (result != Settings::Status::Ok) return;
             for (auto& [_, entry] : S().entries) {

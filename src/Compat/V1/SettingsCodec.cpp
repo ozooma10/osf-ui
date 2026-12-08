@@ -100,12 +100,40 @@ namespace OSFUI::Compat::V1
         return std::nullopt;
     }
 
+    namespace
+    {
+        bool TryReadKeyCode(const Document& value, std::uint32_t& out)
+        {
+            if (!value.is_number_integer()) return false;
+            if (value.is_number_unsigned()) {
+                const auto v = value.get<std::uint64_t>();
+                if (!std::in_range<std::uint32_t>(v)) return false;
+                out = static_cast<std::uint32_t>(v);
+                return true;
+            }
+            const auto v = value.get<std::int64_t>();
+            if (!std::in_range<std::uint32_t>(v)) return false;
+            out = static_cast<std::uint32_t>(v);
+            return true;
+        }
+    }
+
     Document SettingsDefinition::Encode(const Document& current) const
     {
         auto output = preserved;
+        if (!current.is_object()) {
+            if (version) output["$schemaVersion"] = version;
+            output["$formatVersion"] = formatVersion;
+            return output;
+        }
         for (const auto& [key, value] : current.items()) {
             if (defaults.contains(key) && value == defaults[key]) continue;
-            output[key] = std::ranges::find(keys, key) != keys.end() ? Document(KeyName(value.get<std::uint32_t>())) : value;
+            if (std::ranges::find(keys, key) != keys.end()) {
+                std::uint32_t code{};
+                output[key] = TryReadKeyCode(value, code) ? Document(KeyName(code)) : value;
+            } else {
+                output[key] = value;
+            }
         }
         if (version) output["$schemaVersion"] = version;
         output["$formatVersion"] = formatVersion;
@@ -116,9 +144,12 @@ namespace OSFUI::Compat::V1
 
     bool SaveValues(const SettingsDefinition& definition, const Document& values)
     {
+        if (!values.is_object()) return false;
         // Legacy callers use key names; reject keys that have no matching name.
         for (const auto& key : definition.keys) {
-            const auto code = values.at(key).get<std::uint32_t>();
+            const auto it = values.find(key);
+            std::uint32_t code{};
+            if (it == values.end() || !TryReadKeyCode(*it, code)) return false;
             if (KeyCode(KeyName(code)) != code) return false;
         }
         const auto path = Root() / "settings" / "values" / (definition.id + ".json");
@@ -128,7 +159,7 @@ namespace OSFUI::Compat::V1
         const auto temp = std::filesystem::path(path.native() + L".tmp");
         {
             std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-            file << definition.Encode(values).dump(2) << '\n';
+            file << definition.Encode(values).dump(2, ' ', false, Document::error_handler_t::replace) << '\n';
             file.flush();
             if (!file) return false;
         }

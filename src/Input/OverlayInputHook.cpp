@@ -155,6 +155,7 @@ namespace OSFUI::OverlayInputHook
 
 		LRESULT CALLBACK WndProc(HWND a_hwnd, UINT a_msg, WPARAM a_wparam, LPARAM a_lparam)
 		{
+			try {
 			auto& runtime = Runtime::Get();
 
 			// Apply capture changes on the window thread.
@@ -338,6 +339,13 @@ namespace OSFUI::OverlayInputHook
 			}
 
 			return ForwardDown(a_hwnd, a_msg, a_wparam, a_lparam);
+			} catch (const std::exception& e) {
+				REX::ERROR("OverlayInputHook: WndProc exception on msg 0x{:X}: {}", a_msg, e.what());
+				return ForwardDown(a_hwnd, a_msg, a_wparam, a_lparam);
+			} catch (...) {
+				REX::ERROR("OverlayInputHook: WndProc unknown exception on msg 0x{:X}", a_msg);
+				return ForwardDown(a_hwnd, a_msg, a_wparam, a_lparam);
+			}
 		}
 
 		bool Subclass(HWND a_hwnd)

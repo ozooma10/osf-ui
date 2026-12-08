@@ -62,7 +62,7 @@ namespace OSFUI
 
 	RE::Scaleform::Ptr<RE::IMenu> FocusMenu::Creator()
 	{
-		return RE::Scaleform::Ptr<RE::IMenu>{ new FocusMenu() };
+		return RE::Scaleform::make_shared<FocusMenu>();
 	}
 
 	bool FocusMenu::Register()

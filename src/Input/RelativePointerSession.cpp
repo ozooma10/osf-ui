@@ -4,9 +4,34 @@
 
 namespace OSFUI
 {
+	void RelativePointerSession::ClearState(bool a_advanceGeneration)
+	{
+		auto current = m_state.load(std::memory_order_acquire);
+		for (;;) {
+			const auto gen = (current >> kGenShift) + (a_advanceGeneration ? 1ull : 0ull);
+			const auto next = PackState(gen, false, Stop::kNone);
+			if (m_state.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
+				return;
+			}
+		}
+	}
+
+	RelativePointerSession::Stop RelativePointerSession::TakeStop()
+	{
+		auto current = m_state.load(std::memory_order_acquire);
+		for (;;) {
+			const auto stop = StopOf(current);
+			if (stop == Stop::kNone) return Stop::kNone;
+			const auto next = current & ~kStopMask;
+			if (m_state.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
+				return stop;
+			}
+		}
+	}
+
 	bool RelativePointerSession::Begin(std::string_view a_viewId)
 	{
-		if (m_active.load(std::memory_order_acquire) && m_view == a_viewId) {
+		if (IsActiveState(m_state.load(std::memory_order_acquire)) && m_view == a_viewId) {
 			return true;
 		}
 		if (!m_view.empty()) {
@@ -15,11 +40,16 @@ namespace OSFUI
 		m_dx.store(0.0f, std::memory_order_relaxed);
 		m_dy.store(0.0f, std::memory_order_relaxed);
 		m_wheel.store(0.0f, std::memory_order_relaxed);
-		m_stop.store(Stop::kNone, std::memory_order_release);
 		m_view = a_viewId;
-		m_active.store(true, std::memory_order_release);
+		auto current = m_state.load(std::memory_order_acquire);
+		for (;;) {
+			const auto next = PackState((current >> kGenShift) + 1ull, true, Stop::kNone);
+			if (m_state.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
+				break;
+			}
+		}
 		if (!API::BridgeApi::Get().DispatchRelativePointer(m_view, API::RelativePointerPhase::kBegin)) {
-			m_active.store(false, std::memory_order_release);
+			ClearState(true);
 			m_view.clear();
 			return false;
 		}
@@ -46,8 +76,7 @@ namespace OSFUI
 		if (m_view.empty()) {
 			return;
 		}
-		m_active.store(false, std::memory_order_release);
-		m_stop.store(Stop::kNone, std::memory_order_release);
+		ClearState(true);
 		const float dx = m_dx.exchange(0.0f, std::memory_order_acq_rel);
 		const float dy = m_dy.exchange(0.0f, std::memory_order_acq_rel);
 		const float wheel = m_wheel.exchange(0.0f, std::memory_order_acq_rel);
@@ -68,16 +97,15 @@ namespace OSFUI
 			m_dx.store(0.0f, std::memory_order_relaxed);
 			m_dy.store(0.0f, std::memory_order_relaxed);
 			m_wheel.store(0.0f, std::memory_order_relaxed);
-			m_stop.store(Stop::kNone, std::memory_order_release);
+			TakeStop();
 			return;
 		}
 		if (!API::BridgeApi::Get().HasRelativePointer(m_view)) {
-			m_active.store(false, std::memory_order_release);
+			ClearState(true);
 			m_view.clear();
 			m_dx.store(0.0f, std::memory_order_relaxed);
 			m_dy.store(0.0f, std::memory_order_relaxed);
 			m_wheel.store(0.0f, std::memory_order_relaxed);
-			m_stop.store(Stop::kNone, std::memory_order_release);
 			return;
 		}
 		const float dx = m_dx.exchange(0.0f, std::memory_order_acq_rel);
@@ -85,12 +113,12 @@ namespace OSFUI
 		const float wheel = m_wheel.exchange(0.0f, std::memory_order_acq_rel);
 		if (dx != 0.0f || dy != 0.0f || wheel != 0.0f) {
 			if (!API::BridgeApi::Get().DispatchRelativePointer(m_view, API::RelativePointerPhase::kUpdate, dx, dy, wheel)) {
-				m_active.store(false, std::memory_order_release);
+				ClearState(true);
 				m_view.clear();
 				return;
 			}
 		}
-		const auto stop = m_stop.exchange(Stop::kNone, std::memory_order_acq_rel);
+		const auto stop = TakeStop();
 		if (stop == Stop::kEnd) {
 			Finish(API::RelativePointerPhase::kEnd);
 		} else if (stop == Stop::kCancel) {
@@ -100,7 +128,7 @@ namespace OSFUI
 
 	bool RelativePointerSession::AccumulateMotion(int a_dx, int a_dy)
 	{
-		if (!m_active.load(std::memory_order_acquire)) {
+		if (!IsActiveState(m_state.load(std::memory_order_acquire))) {
 			return false;
 		}
 		if (a_dx != 0) {
@@ -114,7 +142,7 @@ namespace OSFUI
 
 	bool RelativePointerSession::AccumulateWheel(int a_wheelDelta)
 	{
-		if (!m_active.load(std::memory_order_acquire)) return false;
+		if (!IsActiveState(m_state.load(std::memory_order_acquire))) return false;
 		// Match DOM WheelEvent.deltaY: positive scrolls down, opposite Win32.
 		m_wheel.fetch_add(-static_cast<float>(a_wheelDelta) / 120.0f, std::memory_order_relaxed);
 		return true;
@@ -122,8 +150,12 @@ namespace OSFUI
 
 	void RelativePointerSession::RequestStop(Stop a_stop)
 	{
-		if (m_active.exchange(false, std::memory_order_acq_rel)) {
-			m_stop.store(a_stop, std::memory_order_release);
+		auto current = m_state.load(std::memory_order_acquire);
+		while (IsActiveState(current)) {
+			const auto next = PackState(current >> kGenShift, false, a_stop);
+			if (m_state.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
+				return;
+			}
 		}
 	}
 

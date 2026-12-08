@@ -69,18 +69,30 @@ namespace OSFUI::Compat::V1
             std::atomic_flag pumping{};
             std::map<std::string, Endpoint> sends, requests;
             std::map<std::string, std::set<std::string>> issues;
+            std::vector<std::shared_ptr<Provider>> retiredProviders;
+            std::recursive_mutex callbackDispatchMutex;
             std::uint32_t nextToken{1};
             bool initialized{};
 
             bool Publish(Provider& provider)
             {
                 auto& definition = provider.definition;
-                const auto schema = definition.schema.dump();
-                const auto values = definition.values.dump();
+                const auto schema = definition.schema.dump(-1, ' ', false, Document::error_handler_t::replace);
+                const auto values = definition.values.dump(-1, ' ', false, Document::error_handler_t::replace);
                 const auto status = providers.Register(definition.id.c_str(), schema.c_str(), values.c_str(),
-                    [](const char*, const char* json, void* context) noexcept {
-                        auto parsed = Document::parse(json, nullptr, false);
-                        return !parsed.is_discarded() && SaveValues(static_cast<Provider*>(context)->definition, parsed);
+                    [](const char*, const char* json, void* context) noexcept -> bool {
+                        if (!json || !context) return false;
+                        try {
+                            auto parsed = Document::parse(json, nullptr, false);
+                            return !parsed.is_discarded() && parsed.is_object() &&
+                                SaveValues(static_cast<Provider*>(context)->definition, parsed);
+                        } catch (const std::exception& e) {
+                            REX::ERROR("LegacyBridge: failed saving legacy settings: {}", e.what());
+                            return false;
+                        } catch (...) {
+                            REX::ERROR("LegacyBridge: unknown error saving legacy settings");
+                            return false;
+                        }
                     }, &provider, &provider.token);
                 if (status != Settings::Status::Ok) {
                     REX::WARN("Legacy settings '{}' registration failed: {}", definition.id, static_cast<unsigned>(status));
@@ -154,7 +166,7 @@ namespace OSFUI::Compat::V1
                     if (!schema || !schema->is_object()) continue;
                     const auto id = Json::Get(*schema, "id", "");
                     if (id == "osfui" || definitions.contains(id)) continue;
-                    RegisterSettingsSchema(schema->dump().c_str());
+                    RegisterSettingsSchema(Json::Dump(*schema).c_str());
                 }
                 for (auto& [token, listener] : listeners) Activate(*listener);
                 if (!listeners.empty()) listenerWork.store(true);
@@ -192,7 +204,7 @@ namespace OSFUI::Compat::V1
                             if (!listener->active.load()) break;
                             const auto old = values.find(key);
                             if (old == values.end() || *old != value) {
-                                const auto json = value.dump();
+                                const auto json = value.dump(-1, ' ', false, Document::error_handler_t::replace);
                                 listener->changed(listener->mod.c_str(), key.c_str(), json.c_str(), listener->user);
                             }
                         }
@@ -217,18 +229,28 @@ namespace OSFUI::Compat::V1
                 std::lock_guard lock(mutex);
                 auto [it, added] = sends.try_emplace(name);
                 if (added && !Current().RegisterSend(name, [](const char* name, const char* json, const char* view, void* context) noexcept {
-                    auto& self = *static_cast<LegacyBridge*>(context);
-                    std::lock_guard lock(self.mutex);
-                    const auto entry = self.sends.find(name);
-                    if (entry != self.sends.end() && entry->second.send) {
-                        const auto callback = entry->second;
+                    try {
+                        auto& self = *static_cast<LegacyBridge*>(context);
+                        std::lock_guard dispatchLock(self.callbackDispatchMutex);
+                        Endpoint callback{};
+                        {
+                            std::lock_guard lock(self.mutex);
+                            const auto entry = self.sends.find(name);
+                            if (entry == self.sends.end() || !entry->second.send) return;
+                            callback = entry->second;
+                        }
                         callback.send(name, json, view, callback.user);
+                    } catch (const std::exception& e) {
+                        REX::ERROR("LegacyBridge: command '{}' threw: {}", name ? name : "", e.what());
+                    } catch (...) {
+                        REX::ERROR("LegacyBridge: command '{}' threw an unknown exception", name ? name : "");
                     }
                 }, this)) { sends.erase(it); return; }
                 it->second = {fn, nullptr, user};
             }
             void UnregisterCommand(const char* name) override
             {
+                std::lock_guard dispatchLock(callbackDispatchMutex);
                 std::lock_guard lock(mutex);
                 if (name && sends.erase(name)) Current().RemoveOwnedEndpoint(name, this);
             }
@@ -307,7 +329,14 @@ namespace OSFUI::Compat::V1
                 if (!mod) return;
                 const auto found = definitions.find(mod);
                 if (found == definitions.end()) return;
-                if (found->second->token) providers.Unregister(found->second->token);
+                if (found->second->token) {
+                    const auto status = providers.Unregister(found->second->token);
+                    if (status != Settings::Status::Ok && status != Settings::Status::UnknownSubscription) {
+                        REX::WARN("Legacy settings '{}' unregister failed ({}); retaining provider context",
+                            mod, static_cast<unsigned>(status));
+                        retiredProviders.push_back(std::move(found->second));
+                    }
+                }
                 definitions.erase(found);
             }
             std::uint32_t SubscribeHotkey(const char* mod, const char* key, HotkeyFn fn, void* user) override
@@ -358,25 +387,45 @@ namespace OSFUI::Compat::V1
                 std::lock_guard lock(mutex);
                 auto [it, added] = requests.try_emplace(name);
                 if (added && !Current().RegisterRequest(name, [](const API::Request& current, void* context) noexcept {
-                    auto& self = *static_cast<LegacyBridge*>(context);
-                    std::lock_guard lock(self.mutex);
-                    const auto found = self.requests.find(current.name);
-                    if (found == self.requests.end() || !found->second.request) { current.Reject("unregistered", "legacy handler was removed"); return; }
-                    const auto callback = found->second;
-                    Request request{current.name, current.payloadJson, current.sourceViewId, current.m_token,
-                        [](std::uint64_t token, const char* type, const char* json) noexcept {
-                            const auto parsed = json ? Json::Parse(json) : std::nullopt;
-                            if (!parsed) { Current().RejectRequest(token, "invalid-response", "legacy handler returned invalid JSON"); return; }
-                            const auto reply = Json::Dump({{"__osfuiV1Reply", true}, {"type", type && *type ? type : "ui.result"}, {"payload", *parsed}});
-                            Current().ReplyRequest(token, reply.c_str());
-                        },
-                        [](std::uint64_t token, const char* code, const char* message) noexcept { Current().RejectRequest(token, code, message); }};
-                    callback.request(request, callback.user);
+                    try {
+                        auto& self = *static_cast<LegacyBridge*>(context);
+                        std::lock_guard dispatchLock(self.callbackDispatchMutex);
+                        Endpoint callback{};
+                        {
+                            std::lock_guard lock(self.mutex);
+                            const auto found = self.requests.find(current.name);
+                            if (found == self.requests.end() || !found->second.request) {
+                                current.Reject("unregistered", "legacy handler was removed");
+                                return;
+                            }
+                            callback = found->second;
+                        }
+                        Request request{current.name, current.payloadJson, current.sourceViewId, current.m_token,
+                            [](std::uint64_t token, const char* type, const char* json) noexcept {
+                                try {
+                                    const auto parsed = json ? Json::Parse(json) : std::nullopt;
+                                    if (!parsed) { Current().RejectRequest(token, "invalid-response", "legacy handler returned invalid JSON"); return; }
+                                    const auto reply = Json::Dump({{"__osfuiV1Reply", true}, {"type", type && *type ? type : "ui.result"}, {"payload", *parsed}});
+                                    Current().ReplyRequest(token, reply.c_str());
+                                } catch (...) {
+                                    Current().RejectRequest(token, "internal", "legacy reply failed");
+                                }
+                            },
+                            [](std::uint64_t token, const char* code, const char* message) noexcept { Current().RejectRequest(token, code, message); }};
+                        callback.request(request, callback.user);
+                    } catch (const std::exception& e) {
+                        REX::ERROR("LegacyBridge: request '{}' threw: {}", current.name ? current.name : "", e.what());
+                        current.Reject("internal", "legacy handler failed");
+                    } catch (...) {
+                        REX::ERROR("LegacyBridge: request '{}' threw an unknown exception", current.name ? current.name : "");
+                        current.Reject("internal", "legacy handler failed");
+                    }
                 }, this)) { requests.erase(it); return; }
                 it->second = {nullptr, fn, user};
             }
             void UnregisterRequest(const char* name) override
             {
+                std::lock_guard dispatchLock(callbackDispatchMutex);
                 std::lock_guard lock(mutex);
                 if (name && requests.erase(name)) Current().RemoveOwnedEndpoint(name, this);
             }
