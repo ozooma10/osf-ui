@@ -183,24 +183,31 @@ namespace OSFUI
 		bool PublishConnected(std::vector<osfui::browser::BoundedQueue<std::string>::Item> a_bootstrap)
 		{
 			// Prepend before Running: a Send that observes Running is ordered after the snapshot.
-			// Stop or failure can cancel startup and close the queue.
-			if (!outbound.Prepend(std::move(a_bootstrap))) return false;
+			// Allow bootstrap headroom above kMaxOutbound so a full pre-connect/replay queue cannot
+			// kill a healthy helper on connect; stop or failure still closes the queue.
+			if (!outbound.Prepend(std::move(a_bootstrap), /*a_allowOverflow=*/true)) return false;
 			auto expected = Lifecycle::Starting;
 			return lifecycle.compare_exchange_strong(expected, Lifecycle::Running, std::memory_order_acq_rel);
 		}
 
 		void WriterMain()
 		{
-			decltype(outbound)::Item item;
-			while (outbound.WaitPop(item)) {
-				const auto result = pipe.WriteMessage(item.value);
-				if (result == osfui::browser::Pipe::WriteResult::InvalidPayload) {
-					REX::WARN("BrowserHostClient: dropped oversized outbound message");
+			try {
+				decltype(outbound)::Item item;
+				while (outbound.WaitPop(item)) {
+					const auto result = pipe.WriteMessage(item.value);
+					if (result == osfui::browser::Pipe::WriteResult::InvalidPayload) {
+						REX::WARN("BrowserHostClient: dropped oversized outbound message");
+					}
+					if (result == osfui::browser::Pipe::WriteResult::Disconnected) {
+						SignalDead("outbound pipe writer failed: " + pipe.LastErrorText());
+						return;
+					}
 				}
-				if (result == osfui::browser::Pipe::WriteResult::Disconnected) {
-					SignalDead("outbound pipe writer failed: " + pipe.LastErrorText());
-					return;
-				}
+			} catch (const std::exception& e) {
+				SignalDead(std::format("outbound pipe writer threw: {}", e.what()));
+			} catch (...) {
+				SignalDead("outbound pipe writer threw an unknown exception");
 			}
 		}
 
@@ -275,6 +282,7 @@ namespace OSFUI
 
 		void WorkerMain()
 		{
+			try {
 			if (!env.WaitForViewFiles()) {
 				SignalDead("views cache preparation failed");
 				return;
@@ -385,6 +393,7 @@ namespace OSFUI
 			const auto addBootstrap = [&](json a_message) {
 				bootstrap.push_back(OutItem{ Json::Dump(a_message) });
 			};
+			bool connected = false;
 			{
 				std::scoped_lock lock(stateMutex);
 				addBootstrap(ToJson(msg::Init{
@@ -418,16 +427,22 @@ namespace OSFUI
 				}
 				addBootstrap(ToJson(msg::Focus{ .focused = focusRequested }));
 				// Hold stateMutex so the snapshot is queued before later changes.
-				if (!PublishConnected(std::move(bootstrap))) {
-					SignalDead("connection snapshot exceeded the outbound queue limit");
-					return;
-				}
+				connected = PublishConnected(std::move(bootstrap));
+			}
+			if (!connected) {
+				SignalDead("browser-host startup cancelled before connection snapshot could publish");
+				return;
 			}
 
 			// Retirement joins the worker before the writer, so this assignment is visible to it.
 			writer = std::thread([this] { WriterMain(); });
 			ReadLoop();
 			SignalDead("browser-host connection ended unexpectedly: " + pipe.LastErrorText());
+			} catch (const std::exception& e) {
+				SignalDead(std::format("browser-host transport worker threw: {}", e.what()));
+			} catch (...) {
+				SignalDead("browser-host transport worker threw an unknown exception");
+			}
 		}
 		// Inbound (worker thread)
 

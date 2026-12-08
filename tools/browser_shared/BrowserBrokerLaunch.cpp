@@ -16,6 +16,8 @@
 #include <taskschd.h>
 #include <wrl/client.h>
 
+#include <atomic>
+#include <cstdint>
 #include <format>
 
 #ifdef ShellExecute
@@ -191,7 +193,10 @@ namespace osfui::browser
 			exec->put_Path(_bstr_t(a_exe.c_str()));
 			exec->put_Arguments(_bstr_t(a_args.c_str()));
 
-			const _bstr_t taskName(L"OSFUI-Browser-Host");
+			static std::atomic<std::uint32_t> nextTaskNonce{ static_cast<std::uint32_t>(::GetTickCount64()) };
+			const auto taskNameStr = std::format(L"OSFUI-Browser-Host-{}-{:08x}",
+				::GetCurrentProcessId(), nextTaskNonce.fetch_add(1, std::memory_order_relaxed));
+			const _bstr_t taskName(taskNameStr.c_str());
 			root->DeleteTask(taskName, 0);
 
 			ComPtr<IRegisteredTask> registered;

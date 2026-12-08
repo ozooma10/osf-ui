@@ -62,10 +62,10 @@ namespace osfui::browser
 			return PushResult::Queued;
 		}
 
-		bool Prepend(std::vector<Item> a_items)
+		bool Prepend(std::vector<Item> a_items, bool a_allowOverflow = false)
 		{
 			std::unique_lock lock(m_mutex);
-			if (m_closed || a_items.size() + m_items.size() > m_capacity) return false;
+			if (m_closed || (!a_allowOverflow && a_items.size() + m_items.size() > m_capacity)) return false;
 			m_items.insert(m_items.begin(),
 				std::make_move_iterator(a_items.begin()),
 				std::make_move_iterator(a_items.end()));

@@ -35,7 +35,9 @@ namespace OSFUI
 				PWSTR value = nullptr;
 				if (FAILED(::SHGetKnownFolderPath(
 						FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &value))) {
-					return ResolveBrowserStorageRoot(std::filesystem::temp_directory_path() / "OSFUI");
+					std::error_code ec;
+					const auto temp = std::filesystem::temp_directory_path(ec);
+					return ResolveBrowserStorageRoot((ec ? std::filesystem::path(L".") : temp) / "OSFUI");
 				}
 				std::filesystem::path out(value);
 				::CoTaskMemFree(value);
@@ -144,6 +146,9 @@ namespace OSFUI
 			constexpr std::streamoff kMaxBytes = 8192;
 			stream.seekg(0, std::ios::end);
 			const std::streamoff size = stream.tellg();
+			if (size <= 0) {
+				return {};
+			}
 			stream.seekg(size > kMaxBytes ? size - kMaxBytes : 0, std::ios::beg);
 			std::string chunk(static_cast<std::size_t>((std::min)(size, kMaxBytes)), '\0');
 			stream.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
