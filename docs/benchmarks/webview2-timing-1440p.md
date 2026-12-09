@@ -78,9 +78,14 @@ $settings = @{
 python tools/profiling/check_budgets.py --desktop "$runDir/summary.json" --every-run --report "$runDir/budgets.json"
 ```
 
-For diagnosis, repeat with matching trace-capable host and consumer binaries. Both traces use the regular workload. `-TraceTiming` records page draws, capture callbacks, pipe receipts, readbacks and acknowledgements. `-TraceBridge` records each probe’s host and page timestamps. The diagnostic fixture also reports page-side `postMessage` return times and Long Tasks when available. Add `-SynchronousProcessSamples` to the same command in a separate directory to compare inline and worker sampling.
+For diagnosis, rebuild `osfui-webview2-host` with `--profile_trace=y` (bridge and WGC tracing are compiled out of default builds) and run with matching trace-capable host and consumer binaries. Both traces use the regular workload. `-TraceTiming` records page draws, capture callbacks, pipe receipts, readbacks and acknowledgements. `-TraceBridge` records each probe’s host and page timestamps. The diagnostic fixture also reports page-side `postMessage` return times and Long Tasks when available. Add `-SynchronousProcessSamples` to the same command in a separate directory to compare inline and worker sampling.
 
 ```powershell
+xmake f -y -m releasedbg -a x64 -o build --profile_trace=y
+if ($LASTEXITCODE) { throw 'Traced WebView2 host configuration failed.' }
+xmake build osfui-webview2-host
+if ($LASTEXITCODE) { throw 'Traced WebView2 host build failed.' }
+
 $settings.Repetitions = 1
 & tools/profiling/Compare-Backends.ps1 @settings -TraceTiming -TraceBridge -OutDir build/timing-diagnosis
 $run = 'build/timing-diagnosis/webview2-1440p-r1'

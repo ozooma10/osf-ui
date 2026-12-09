@@ -10,7 +10,7 @@ building one, end to end.
 | [OSFUI.h](../sdk/OSFUI.h) | The C++ API for SFSE plugins |
 | [manifest.schema.json](schema/manifest.schema.json) | `manifest.json` fields (point your editor's `$schema` at it) |
 
-OSF UI does not handle settings, hotkeys, or the mod menu. Those belong to [OSF Settings](https://github.com/ozooma10/osf-settings-slim), which players install alongside OSF UI. See [Settings and hotkeys](#settings-and-hotkeys).
+OSF UI does not handle settings, hotkeys, or the mod menu. Those belong to [OSF Settings](https://github.com/ozooma10/osf-settings), which players install alongside OSF UI. See [Settings and hotkeys](#settings-and-hotkeys).
 
 ## Pick a shape
 
@@ -424,8 +424,8 @@ OSF UI does not pass OSF Settings values to pages. To use a setting in your page
 
 1. Declare the setting or hotkey in an OSF Settings schema, shipped at
    `Data/SFSE/Plugins/OSF/Settings/schemas/<mod>.json`. See the OSF Settings
-   [SETTINGS](https://github.com/ozooma10/osf-settings-slim/blob/main/docs/SETTINGS.md)
-   and [KEYBINDINGS](https://github.com/ozooma10/osf-settings-slim/blob/main/docs/KEYBINDINGS.md)
+   [SETTINGS](https://github.com/ozooma10/osf-settings/blob/main/docs/SETTINGS.md)
+   and [KEYBINDINGS](https://github.com/ozooma10/osf-settings/blob/main/docs/KEYBINDINGS.md)
    docs.
 2. Read the value in your backend.
 3. Publish the value to the page with `SetState`.
