@@ -12,6 +12,7 @@ Run with python -I. Usage:
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -51,7 +52,8 @@ OWNED = [  # (pattern, severity, why)
     (re.compile(r'(?:^|/)sfse/plugins/osf/ui/views/shared/'), 'warn', 'overrides OSF UI\'s shared page helpers'),
     (re.compile(r'(?:^|/)sfse/plugins/osfui/views/shared/'), 'warn', 'overrides the 1.x shared helper (the host serves its own copy)'),
 ]
-JS_MEMBER = re.compile(r'(?<![\w$.])(?:window\.)?osfui\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*))?')
+JS_MEMBER = re.compile(r'''(?<![\w$./'"`])'''
+                       r'(?:window\.)?osfui\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*))?')
 ABI_IMPORTS = ['OSFUI_RequestAPI', 'OSFUI_RequestBridge', 'OSFUI_RequestSurfaces', 'OSFSettings_RequestAPI']
 
 
@@ -130,7 +132,11 @@ def check_papyrus(inv, contract, out):
             used.append(call.function)
             native = contract.natives.get(name)
             if not native:
-                finding(out, 'fail', 'papyrus-native', f'{call.caller} calls OSFUI.{call.function}, which OSF UI no longer declares',
+                # A script that also asks OSF UI for its version may only make the call on 1.x.
+                gated = any(c.script.lower() == 'osfui' and c.function.lower() == 'getversion' for c in script.calls)
+                finding(out, 'warn' if gated else 'fail', 'papyrus-native',
+                        f'{call.caller} calls OSFUI.{call.function}, which OSF UI no longer declares'
+                        + (' (the script checks OSFUI.GetVersion(), so the call may be 1.x-only)' if gated else ''),
                         f'papyrus-native:{name}')
                 continue
             params = native[1]
@@ -191,6 +197,18 @@ def check_callback(script, scripts, call, name, out):
                 f'papyrus-callback:{owner.name}:{fn}')
 
 
+FILE_SUFFIXES = {'js', 'mjs', 'css', 'json', 'html', 'dll', 'pex', 'psc'}
+
+
+def in_view(path, mod):
+    for folder in path.parents:
+        if (folder / 'manifest.json').is_file():
+            return True
+        if folder == mod or folder.name.lower() == 'views':
+            return False
+    return False
+
+
 def check_web(inv, mod, contract, out):
     used = {}
     bundled = [p for p in inv['web'] if p.name.lower() == 'osfui.js' and '/shared/' not in p.as_posix().lower()]
@@ -201,8 +219,12 @@ def check_web(inv, mod, contract, out):
         if path.suffix.lower() in ('.html', '.htm'):
             text = re.sub(r'''(?:src|href)\s*=\s*("[^"]*"|'[^']*')''', '', text, flags=re.I)  # asset URLs, not members
         legacy = '/sfse/plugins/osfui/views/' in path.as_posix().lower()
+        if not in_view(path, mod):
+            continue  # not under a manifest, so OSF UI never loads it
         for match in JS_MEMBER.finditer(text):
             first, second = match.groups()
+            if first.lower() in FILE_SUFFIXES:
+                continue  # a file name (osfui.js), not a member
             member = 'osfui.' + first
             surface = contract.surface['legacy' if legacy else 'modern']
             # A child is checked only under a namespace object (osfui.data.on), not under a function.
@@ -364,7 +386,12 @@ def stage(mods, target, shared_from):
             owners[low] = mod.name
             destination = target / rel
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, destination)
+            if destination.exists():
+                destination.unlink()
+            try:
+                os.link(path, destination)  # large archives (Starcade) exhaust copy2 resources
+            except OSError:
+                shutil.copy2(path, destination)
     for shared in ('SFSE/Plugins/OSF/UI/views/shared', 'SFSE/Plugins/OSFUI/views/shared'):
         if (Path(shared_from) / shared).is_dir():
             shutil.copytree(Path(shared_from) / shared, target / shared, dirs_exist_ok=True)
