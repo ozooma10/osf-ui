@@ -1,0 +1,1 @@
+{ "id": "harness.legacy", "groups": [ { "label": "General", "settings": [ { "key": "openKey", "type": "key", "default": "F8" } ] } ] }

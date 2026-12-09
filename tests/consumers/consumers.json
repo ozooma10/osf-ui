@@ -1,0 +1,26 @@
+{
+ "about": "Nexus mods that depend on OSF UI (starfield/mods/17711). The union of the mod page's 'Mods using this mod' list and the GraphQL modsRequiringThisMod list; neither alone is complete. Refresh with refresh_consumers.py. patchFor: a translation or add-on staged after its base mod.",
+ "refreshed": "2026-12-09",
+ "mods": [
+  {"nexusId": 17392, "name": "AISS - AI Settled Systems", "author": "X2357", "version": "5.39", "updated": "2026-12-05", "note": "Optional for Conversation Log", "listedBy": ["graphql"]},
+  {"nexusId": 17457, "name": "OSF Animation - Native Scene Framework", "author": "ozooma10", "version": "1.4.0", "updated": "2026-07-30", "note": "At least v1.1", "listedBy": ["page", "graphql"]},
+  {"nexusId": 17513, "name": "SomaticCameraSF", "author": "Mielu91m", "version": "2.16", "updated": "2026-11-29", "note": "Required", "listedBy": ["page", "graphql"]},
+  {"nexusId": 17729, "name": "X-2357's Starcade OS", "author": "X2357", "version": "9", "updated": "2026-11-19", "note": "Mandatory", "listedBy": ["page", "graphql"]},
+  {"nexusId": 18069, "name": "OSF Autonomous NPC Spicy Interactions", "author": "botan", "version": "1.2", "updated": "2026-10-09", "note": "Required animation engine", "listedBy": ["graphql"]},
+  {"nexusId": 18102, "name": "DevilzDad's ESM Shop Mod Explorer", "author": "DevilzDad", "version": "0.9.1", "updated": "2026-10-29", "note": "for OSF Version only", "listedBy": ["page", "graphql"]},
+  {"nexusId": 18251, "name": "X-2357's Settled Systems Stock Exchange", "author": "X2357", "version": "7", "updated": "2026-12-04", "note": "Mandatory", "listedBy": ["page", "graphql"]},
+  {"nexusId": 18359, "name": "Console Command Center", "author": "JerKnuts", "version": "1.4.21", "updated": "2026-12-08", "note": "", "listedBy": ["page", "graphql"]},
+  {"nexusId": 18382, "name": "SSaW - Settled Systems at War", "author": "X2357", "version": "1.3.0", "updated": "2026-12-04", "note": "Mandatory for War Room add-on", "listedBy": ["page", "graphql"]},
+  {"nexusId": 18434, "name": "Completionist - Starfield Quest Tracker", "author": "rixbrnn", "version": "1.0.5", "updated": "2026-10-20", "note": "", "listedBy": ["page"]},
+  {"nexusId": 18499, "name": "Saf Companion - Dance Mod", "author": "Mielu91m", "version": "2", "updated": "2026-10-28", "note": "", "listedBy": ["page", "graphql"]},
+  {"nexusId": 18648, "name": "Settled Systems Radio", "author": "TheArcaneGearsmith", "version": "1.3", "updated": "2026-12-05", "note": "", "listedBy": ["page", "graphql"]},
+  {"nexusId": 18846, "name": "Hyperterminal UI", "author": "", "version": "", "updated": "", "note": "MANDATORY; not publicly visible on Nexus (hidden or removed)", "listedBy": ["graphql"], "unavailable": true},
+  {"nexusId": 18858, "name": "Liftoff - A Configurable Startup Progress Overlay", "author": "drvictorvs", "version": "1.1", "updated": "2026-11-28", "note": "", "listedBy": ["page"]},
+  {"nexusId": 18890, "name": "SSaW - Settled Systems at War SCH", "author": "dark110086", "version": "1", "updated": "2026-11-22", "note": "Simplified Chinese translation", "listedBy": ["page", "graphql"], "patchFor": 18382},
+  {"nexusId": 18891, "name": "X-2357's Settled Systems Stock Exchange CHS", "author": "dark110086", "version": "1", "updated": "2026-12-04", "note": "Simplified Chinese translation", "listedBy": ["page", "graphql"], "patchFor": 18251},
+  {"nexusId": 18893, "name": "SSaW - Settled Systems at War German (Deutsch) and Stock Exchange", "author": "dark110086", "version": "1", "updated": "2026-12-04", "note": "German translation", "listedBy": ["page", "graphql"], "patchFor": 18382},
+  {"nexusId": 18904, "name": "More Informative Console", "author": "drvictorvs", "version": "1.5.1", "updated": "2026-12-08", "note": "", "listedBy": ["page"]},
+  {"nexusId": 18976, "name": "Callsign", "author": "tankl33t", "version": "1.1.0", "updated": "2026-12-04", "note": "For rank up notifications", "listedBy": ["page", "graphql"]},
+  {"nexusId": 19055, "name": "Fleet and Logistics", "author": "SamChen62", "version": "0.1.0", "updated": "2026-12-06", "note": "", "listedBy": ["page"]}
+ ]
+}

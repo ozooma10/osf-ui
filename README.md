@@ -45,6 +45,9 @@ scenarios against both editions; `xmake test <target>/<scenario>` runs one. The 
 listed in one table near the end of `xmake.lua`. Web-side tests run with
 `node --test tests/native/*.cjs extensions/world-screens/tests/*.mjs`.
 
+Before a release, run the [dependent mod harness](tests/consumers/README.md) against the current
+Nexus mods that require OSF UI.
+
 Run `pwsh tools/profiling/Test-Performance.ps1` to check the native hot paths, World Screens
 bindings and view cache against the [performance budgets](tools/profiling/README.md).
 Add `-Desktop` to measure both built browser hosts with a real GPU consumer.

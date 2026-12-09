@@ -279,6 +279,9 @@ for _, suite in ipairs({
     {"cef_navigation"},
     {"cef_paint_damage"},
     {"compat_v1", join({"src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/Compat/V1/LegacyViews.cpp"}, manifest), {rundir = true}},
+    -- Installed consumer mods; skips unless tests/consumers/Test-Consumers.ps1 sets OSFUI_CONSUMER_DATA.
+    {"consumer_mods", join({"src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/Compat/V1/LegacyViews.cpp",
+        "tools/browser_shared/BrowserPipe.cpp"}, manifest), {rundir = true, syslinks = {"advapi32"}}},
     {"dev_view_files", {"src/Views/Dev/DevViewFiles.cpp", "src/Views/Dev/DevViewReloadWorker.cpp", "src/Views/ViewCache.cpp"}},
     {"gamepad_navigation"},
     {"gamepad_session", {"src/Input/GamepadSession.cpp", "src/Input/ViewInputGrants.cpp"}},
