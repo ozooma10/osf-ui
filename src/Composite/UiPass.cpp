@@ -8,6 +8,7 @@
 
 #include "RE/C/CreationRenderer.h"
 #include "RE/IDs_VTABLE.h"
+#include "REL/FHookStore.h"
 #include "REL/THook.h"
 
 #include <atomic>
@@ -23,7 +24,12 @@ namespace OSFUI::UiPass
 
 		using ExecuteHook = REL::THookVFT<void*(void*, void*, void*, void*)>;
 
-		std::optional<ExecuteHook> g_endHook;
+		std::optional<ExecuteHook>& EndHookSlot()
+		{
+			(void)REL::FHookStore::GetSingleton();
+			static std::optional<ExecuteHook> hook;
+			return hook;
+		}
 
 		std::atomic_bool g_directTargetRejectedLogged{ false };
 
@@ -76,7 +82,7 @@ namespace OSFUI::UiPass
 
 		void* EndThunk(void* a_this, void* a_ctx, void* a_io, void* a_r9)
 		{
-			void* result = (*g_endHook)(a_this, a_ctx, a_io, a_r9);
+			void* result = (*EndHookSlot())(a_this, a_ctx, a_io, a_r9);
 			RecordOverlayAfterEnd(a_ctx);
 			return result;
 		}
@@ -84,7 +90,12 @@ namespace OSFUI::UiPass
 
 	bool Install()
 	{
-		g_endHook.emplace("UiPass::ScaleformEnd", RE::VTABLE::CreationRendererPrivate____ScaleformEndRenderPass[0], kExecuteSlot, &EndThunk);
-		return g_endHook->Enable();
+		auto& hook = EndHookSlot();
+		hook.emplace("UiPass::ScaleformEnd", RE::VTABLE::CreationRendererPrivate____ScaleformEndRenderPass[0], kExecuteSlot, &EndThunk);
+		if (!hook->Enable()) {
+			hook.reset();
+			return false;
+		}
+		return true;
 	}
 }

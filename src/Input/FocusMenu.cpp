@@ -62,7 +62,12 @@ namespace OSFUI
 
 	RE::Scaleform::Ptr<RE::IMenu> FocusMenu::Creator()
 	{
-		return RE::Scaleform::make_shared<FocusMenu>();
+		// Engine kShow (UI::ProcessMessages, Starfield.exe 1.16.244 +2540D28..+2540D40) adopts
+		// the returned raw IMenu* without AddRef and immediately releases the temporary Ptr<IMenu>.
+		// Native menu factories (e.g. +15E1FCA, +1666FE1) return refCount == 2 (ctor 1 + Ptr AddRef 1),
+		// balancing to refCount == 1 in UI::menuMap. Do NOT use Scaleform::make_shared here: returning
+		// refCount == 1 frees FocusMenu immediately upon Creator() return and UAFs BSScaleformMovieLoadTask.
+		return RE::Scaleform::Ptr<RE::IMenu>{ new FocusMenu() };
 	}
 
 	bool FocusMenu::Register()
@@ -76,7 +81,12 @@ namespace OSFUI
 			return false;
 		}
 		if (!ui->IsMenuRegistered(MenuName())) {
-			ui->RegisterMenu(MENU_NAME.data(), &FocusMenu::Creator);
+			// Starfield 1.16.244 UI::RegisterMenu (ID 130463) spills into the 5th stack arg slot
+			// [rsp+0x28] (CommonLibSF fix 8616670). Pass the 5th dummy slot explicitly until
+			// OSF UI's vendored commonlibsf submodule is updated past 2ff72a5.
+			using RegisterMenu_t = void (*)(RE::UI*, const char*, bool, RE::UI::UIMenuEntry::Create_t*, std::uint64_t);
+			static REL::Relocation<RegisterMenu_t> registerMenu{ RE::ID::UI::RegisterMenu };
+			registerMenu(ui, MENU_NAME.data(), true, &FocusMenu::Creator, 0);
 		}
 		if (!ui->IsMenuRegistered(MenuName())) {
 			REX::ERROR("FocusMenu: RegisterMenu('{}') did not take; focus menu inert", MENU_NAME);

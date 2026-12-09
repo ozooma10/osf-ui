@@ -182,11 +182,21 @@
 				if (!view) return;
 				log.Info(std::format("destroying view '{}'", view->id));
 				egressWarned.erase(view->id);
-				DestroyOneView(*view);
 				const bool wasInputTarget = view == inputTarget;
-				std::erase_if(views, [view](const std::unique_ptr<View>& a_view) {
-					return a_view.get() == view;
-				});
+				if (wasInputTarget) inputTarget = nullptr;
+				// Unlink before STA COM teardown so pending OnController callbacks miss
+				// FindViewGeneration and close the orphaned controller instead of re-attaching it.
+				std::unique_ptr<View> dying;
+				for (auto it = views.begin(); it != views.end(); ++it) {
+					if (it->get() == view) {
+						dying = std::move(*it);
+						views.erase(it);
+						break;
+					}
+				}
+				if (dying) {
+					DestroyOneView(*dying);
+				}
 				RefreshCaptureVisibility();
 				if (wasInputTarget) inputTarget = views.empty() ? nullptr : views.front().get();
 				ReconcileCdpFocus();

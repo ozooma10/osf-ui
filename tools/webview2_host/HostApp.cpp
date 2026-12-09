@@ -390,6 +390,7 @@ namespace osfui::webview2
 
 			void CloseWebResources()
 			{
+				quit.store(true, std::memory_order_release);
 				focusGranted = false;
 				captureClosing = true;
 				if (framePool) {
@@ -422,11 +423,14 @@ namespace osfui::webview2
 				captureItem = nullptr;
 				captureOpening = {};
 				ring.Release();
-				for (auto& view : views) {
-					DestroyOneView(*view);
-				}
+				// Extract views before STA COM teardown so re-entrant WebView2 completion
+				// callbacks miss FindViewGeneration and hit the orphan-close path.
+				auto dyingViews = std::move(views);
 				views.clear();
 				inputTarget = nullptr;
+				for (auto& view : dyingViews) {
+					DestroyOneView(*view);
+				}
 				environment.Reset();
 				captureStarted = false;
 			}
@@ -520,6 +524,9 @@ namespace osfui::webview2
 					FailHost("host-loop", E_FAIL, e.what());
 				}
 
+				// Mark shutdown before teardown so STA COM pumping inside CloseWebResources
+				// cannot re-enter setup callbacks or resurrect WGC capture.
+				quit.store(true, std::memory_order_release);
 				if (transport.WriterFailure() == PipeWriter::Failure::Overflow) {
 					log.Info("outbound pipe queue exceeded its message/byte limit - shutting down");
 				} else if (transport.WriterFailure() == PipeWriter::Failure::Write) {
