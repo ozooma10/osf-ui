@@ -17,13 +17,14 @@ CHANGELOG
 - Hardened host, input, hook, and view-cache lifecycles: prevented WebView2 focus-loss and COM teardown re-entrancy crashes, fixed CEF self-close and handle-lifetime guards, retried transient view-cache file locks, and fixed FocusMenu ABI/refcount, hook teardown order, relative-pointer, and surface retirement races.
 - Prevented blank/empty first frames on CEF and during Settings launcher handoffs, preserved initial menu opens through Developer mode view refresh, and fixed missed repeated hotkeys after closing an overlay.
 - Improved browser recovery and CEF view isolation, bounded message queues, graceful shutdown, GPU selection, and local media seeking.
+- Restored the 1.x Papyrus settings getters (OSFUI.GetBool, GetInt, GetFloat, GetString), which now read from OSF Settings, so older scripts that still call them get their saved values again.
 - Product version 2.1.0 retains native API 2.0, browser protocol 2, and the documented 1.6 compatibility interfaces.
 
 WEBVIEW2 FILE TITLE
 OSF UI 2.1 - WebView2 (Recommended Default)
 
 WEBVIEW2 ARCHIVE
-Use the archive ending in -webview2.zip. Current release candidate archive: dist/2.1.0-014b4fa4/OSF-UI-v2.1.0-webview2.zip (SHA-256: 94012ABF552C31BC26664E99B2E3C455955DDFF6A01BB7BEBD28DD38CAD6381A).
+Use the archive ending in -webview2.zip. Current release candidate archive: dist/2.1.0-cab79f05/OSF-UI-v2.1.0-webview2.zip (SHA-256: 69C566AF89EB74BAADDE7161EE49D7FE2ED619618D782E88FED5C59DE8DBBA68).
 
 WEBVIEW2 FILE DESCRIPTION
 Recommended default: smaller download and lower measured CPU/memory overhead. Requires WebView2 Evergreen, SFSE, Address Library, and OSF Settings. Renderer selected by the installed edition. Install one edition only; both provide the same mod APIs.
@@ -32,7 +33,7 @@ CEF FILE TITLE
 OSF UI 2.1 - CEF (Bundled-Runtime Alternative)
 
 CEF ARCHIVE
-Use the archive ending in -cef.zip. Current release candidate archive: dist/2.1.0-014b4fa4/OSF-UI-v2.1.0-cef.zip (SHA-256: D85760FEC544C4CFB2CBA1E470C326A32938A88AFE406E853C848DE693FC7DCD).
+Use the archive ending in -cef.zip. Current release candidate archive: dist/2.1.0-cab79f05/OSF-UI-v2.1.0-cef.zip (SHA-256: E7AAB7AD58B33694F7F53FE825B15686611EEFCF9EA76F4340CC1EB378C2F76B).
 
 CEF FILE DESCRIPTION
 Bundled-runtime alternative with Chromium included; no WebView2 required. Larger download and higher measured CPU/memory overhead. Requires SFSE, Address Library, and OSF Settings. Renderer selected by the installed edition. Install one edition only.
