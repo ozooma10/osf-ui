@@ -34,13 +34,66 @@ namespace
     struct Settings : SettingsTest::Settings
     {
         std::uint32_t key{0x76}; // Original openExchange = F7, Settings owns the live value.
+        // Ids match by exact spelling, as in the real service.
+        struct Fixture { std::string_view mod, key; SettingType type; bool flag{}; std::int64_t whole{}; double number{}; std::string_view text{}; };
+        std::vector<Fixture> fixtures{
+            {"x2357.ssse", "openExchange", SettingType::Key},
+            {"x2357.ssaw", "traces", SettingType::Bool, true},
+            {"x2357.ssaw", "HeartbeatSeconds", SettingType::Int, false, 45},
+            {"x2357.ssaw", "huge", SettingType::Int, false, 5'000'000'000},
+            {"x2357.ssaw", "scale", SettingType::Float, false, 0, 1.5},
+            {"x2357.ssaw", "defaultView", SettingType::Enum, false, 0, 0, "3d"},
+            {"x2357.ssaw", "label", SettingType::String, false, 0, 0, "War Room"},
+        };
+        Status Find(const char* mod, const char* name, SettingType type, const Fixture*& out) const noexcept
+        {
+            bool known{};
+            for (const auto& fixture : fixtures) {
+                if (fixture.mod != mod) continue;
+                known = true;
+                if (fixture.key != name) continue;
+                out = &fixture;
+                return fixture.type == type ? Status::Ok : Status::TypeMismatch;
+            }
+            return known ? Status::UnknownSetting : Status::UnknownMod;
+        }
+        Status Text(const char* mod, const char* name, SettingType type, char* out, std::uint32_t capacity, std::uint32_t* required) const noexcept
+        {
+            const Fixture* fixture{};
+            if (const auto status = Find(mod, name, type, fixture); status != Status::Ok) return status;
+            *required = static_cast<std::uint32_t>(fixture->text.size() + 1);
+            if (!out || capacity < *required) return Status::BufferTooSmall;
+            fixture->text.copy(out, fixture->text.size()); out[fixture->text.size()] = 0;
+            return Status::Ok;
+        }
+        Status GetBool(const char* mod, const char* name, bool* out) noexcept override
+        { const Fixture* f{}; const auto status = Find(mod, name, SettingType::Bool, f); if (status == Status::Ok) *out = f->flag; return status; }
+        Status GetInt(const char* mod, const char* name, std::int64_t* out) noexcept override
+        { const Fixture* f{}; const auto status = Find(mod, name, SettingType::Int, f); if (status == Status::Ok) *out = f->whole; return status; }
+        Status GetFloat(const char* mod, const char* name, double* out) noexcept override
+        { const Fixture* f{}; const auto status = Find(mod, name, SettingType::Float, f); if (status == Status::Ok) *out = f->number; return status; }
+        Status GetKey(const char* mod, const char* name, std::uint32_t* out) noexcept override
+        { const Fixture* f{}; const auto status = Find(mod, name, SettingType::Key, f); if (status == Status::Ok) *out = key; return status; }
+        Status GetEnum(const char* mod, const char* name, char* out, std::uint32_t capacity, std::uint32_t* required) noexcept override
+        { return Text(mod, name, SettingType::Enum, out, capacity, required); }
+        Status GetString(const char* mod, const char* name, char* out, std::uint32_t capacity, std::uint32_t* required) noexcept override
+        { return Text(mod, name, SettingType::String, out, capacity, required); }
         Status ReadRegistry(const char*, RegistryFn fn, void* context) noexcept override
         {
-            SettingView setting{};
-            setting.key = {"openExchange", 12}; setting.type = SettingType::Key; setting.value.key = key;
-            GroupView group{}; group.settings = &setting; group.settingCount = 1;
-            ModView mod{}; mod.id = {"x2357.ssse", 10}; mod.groups = &group; mod.groupCount = 1;
-            fn({&mod, 1}, context);
+            std::vector<SettingView> listed[2];
+            for (const auto& fixture : fixtures) {
+                SettingView setting{};
+                setting.key = {fixture.key.data(), static_cast<std::uint32_t>(fixture.key.size())}; setting.type = fixture.type;
+                if (fixture.type == SettingType::Key) setting.value.key = key;
+                listed[fixture.mod == "x2357.ssaw"].push_back(setting);
+            }
+            GroupView groups[2]{}; ModView mods[2]{};
+            mods[0].id = {"x2357.ssse", 10}; mods[1].id = {"x2357.ssaw", 10};
+            for (int i = 0; i < 2; ++i) {
+                groups[i].settings = listed[i].data(); groups[i].settingCount = static_cast<std::uint32_t>(listed[i].size());
+                mods[i].groups = &groups[i]; mods[i].groupCount = 1;
+            }
+            fn({mods, 2}, context);
             return Status::Ok;
         }
     } settings;
@@ -361,6 +414,31 @@ int main()
     Legacy::Pump(bridge, {view}, true); consumeState();
     CHECK(pageData[view]["replay"] == Json({42}));
     Legacy::Pump(bridge, {view}, true); CHECK(wire.empty());
+
+    // v1.6 settings getters still called by shipped scripts (SafCompanion, SSaW War Room).
+    const auto getBool = vm->GetNative<bool (*)(IVM&, std::uint32_t, std::monostate, Str, Str, bool)>("GetBool");
+    const auto getInt = vm->GetNative<std::int32_t (*)(IVM&, std::uint32_t, std::monostate, Str, Str, std::int32_t)>("GetInt");
+    const auto getFloat = vm->GetNative<float (*)(IVM&, std::uint32_t, std::monostate, Str, Str, float)>("GetFloat");
+    const auto getString = vm->GetNative<Str (*)(IVM&, std::uint32_t, std::monostate, Str, Str, Str)>("GetString");
+    const auto text = [&](const char* mod, const char* name, const char* fallback) {
+        return std::string(getString(*vm, 0, {}, mod, name, fallback).c_str());
+    };
+    CHECK(getBool(*vm, 0, {}, "x2357.ssaw", "traces", false));
+    CHECK(getBool(*vm, 0, {}, "X2357.SSAW", "TRACES", false)); // the VM string pool picks the casing
+    CHECK(getBool(*vm, 0, {}, "x2357.ssaw", "missing", true) && !getBool(*vm, 0, {}, "x2357.ssaw", "missing", false));
+    CHECK(getBool(*vm, 0, {}, "no.such", "traces", true) && !getBool(*vm, 0, {}, "../bad", "traces", false));
+    CHECK(!getBool(*vm, 0, {}, "x2357.ssaw", "HeartbeatSeconds", false)); // wrong type: default
+    CHECK(getInt(*vm, 0, {}, "x2357.ssaw", "heartbeatseconds", 30) == 45);
+    CHECK(getInt(*vm, 0, {}, "x2357.ssaw", "huge", 0) == std::numeric_limits<std::int32_t>::max());
+    CHECK(getInt(*vm, 0, {}, "x2357.ssaw", "scale", 7) == 7);
+    CHECK(getFloat(*vm, 0, {}, "x2357.ssaw", "scale", 0) == 1.5f);
+    CHECK(getFloat(*vm, 0, {}, "x2357.ssaw", "HeartbeatSeconds", 0) == 45.0f); // v1.6: any number
+    CHECK(getFloat(*vm, 0, {}, "x2357.ssaw", "traces", 2.5f) == 2.5f);
+    CHECK(text("x2357.ssaw", "defaultView", "2d") == "3d");
+    CHECK(text("x2357.ssaw", "LABEL", "") == "War Room");
+    CHECK(text("x2357.ssse", "openExchange", "") == Compat::V1::KeyName(settings.key));
+    CHECK(text("x2357.ssaw", "traces", "fallback") == "fallback");
+    CHECK(text("saf.companion", "keyCamera", "NumPad7") == "NumPad7"); // SAFControlMenu.GetCameraKeyName
 
     std::fprintf(stderr, "legacy_papyrus_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures;

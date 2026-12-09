@@ -291,7 +291,7 @@ for _, suite in ipairs({
     {"legacy_papyrus", join({"src/Compat/V1/PapyrusAdapter.cpp", "src/API/PapyrusApi.cpp"}, legacy, bridge), {rundir = true}},
     {"local_view_uri"},
     {"papyrus_call"},
-    {"papyrus_form", join({"src/Compat/V1/PapyrusAdapter.cpp", "src/API/PapyrusApi.cpp", "src/Bridge/RetainedStateStore.cpp"}, bridge)},
+    {"papyrus_form", join({"src/Compat/V1/PapyrusAdapter.cpp", "src/Compat/V1/KeyNames.cpp", "src/API/PapyrusApi.cpp", "src/Bridge/RetainedStateStore.cpp"}, bridge)},
     {"raw_input_packet"},
     {"settings_client", join({"src/Dependency/OSFSettingsClient.cpp"}, bridge), {rundir = true}},
     {"settings_view_example", join({"examples/settings-view/src/SettingsViewConsumer.cpp"}, bridge)},

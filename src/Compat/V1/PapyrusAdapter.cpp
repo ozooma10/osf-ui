@@ -2,6 +2,7 @@
 
 #include "API/PapyrusNames.h"
 #include "Bridge/MessageBridge.h"
+#include "Compat/V1/SettingsCodec.h"
 #include "Core/Ids.h"
 #include "Core/StringUtil.h"
 #include "RE/B/BSScriptUtil.h"
@@ -301,6 +302,74 @@ namespace OSFUI::Compat::V1::Papyrus
         { return Register(Kind::Hotkey, Resolve(vm, receiver), fn, mod, key); }
         std::int32_t RegisterForHotkeyStatic(IVM& vm, std::uint32_t, std::monostate, Str script, Str fn, Str mod, Str key)
         { return Register(Kind::Hotkey, Resolve(vm, script), fn, mod, key); }
+        // v1.6 settings getters, now read from OSF Settings. Papyrus cannot control string casing,
+        // so an unknown id is retried with the spelling the registry holds.
+        template <class Read>
+        bool ReadSetting(const Str& mod, const Str& key, Read read)
+        {
+            std::string id = mod.c_str(), name = key.c_str();
+            if (!Ids::IsValidModId(ToLowerAscii(id)) || !Text(name, 128)) return false;
+            std::lock_guard lock(S().lock);
+            if (!S().settings && !S().settings.Init()) return false;
+            auto status = read(id.c_str(), name.c_str());
+            if (status != Settings::Status::UnknownMod && status != Settings::Status::UnknownSetting) return status == Settings::Status::Ok;
+            struct Spelling { std::string& id; std::string& name; bool found{}; } spelling{id, name};
+            const auto listed = S().settings.ReadRegistry(nullptr, [](const Settings::RegistryView& registry, void* context) noexcept {
+                try {
+                    auto& wanted = *static_cast<Spelling*>(context);
+                    for (std::uint32_t m = 0; m < registry.modCount; ++m) {
+                        const auto& entry = registry.mods[m];
+                        if (!entry.id.data || !Ids::EqualsCaseInsensitiveAscii(wanted.id, {entry.id.data, entry.id.size})) continue;
+                        for (std::uint32_t g = 0; g < entry.groupCount; ++g)
+                            for (std::uint32_t k = 0; k < entry.groups[g].settingCount; ++k) {
+                                const auto& setting = entry.groups[g].settings[k];
+                                if (!setting.key.data || !Ids::EqualsCaseInsensitiveAscii(wanted.name, {setting.key.data, setting.key.size})) continue;
+                                wanted.id.assign(entry.id.data, entry.id.size);
+                                wanted.name.assign(setting.key.data, setting.key.size);
+                                wanted.found = true;
+                                return;
+                            }
+                    }
+                } catch (...) {}
+            }, &spelling);
+            return listed == Settings::Status::Ok && spelling.found && read(id.c_str(), name.c_str()) == Settings::Status::Ok;
+        }
+        bool GetBool(IVM&, std::uint32_t, std::monostate, Str mod, Str key, bool fallback)
+        {
+            bool value{};
+            return ReadSetting(mod, key, [&](const char* m, const char* k) { return S().settings.GetBool(m, k, &value); }) ? value : fallback;
+        }
+        std::int32_t GetInt(IVM&, std::uint32_t, std::monostate, Str mod, Str key, std::int32_t fallback)
+        {
+            std::int64_t value{};
+            if (!ReadSetting(mod, key, [&](const char* m, const char* k) { return S().settings.GetInt(m, k, &value); })) return fallback;
+            return static_cast<std::int32_t>(std::clamp<std::int64_t>(value, INT32_MIN, INT32_MAX));
+        }
+        float GetFloat(IVM&, std::uint32_t, std::monostate, Str mod, Str key, float fallback)
+        {
+            double value{};
+            // v1.6 answered GetFloat for any number, including int settings.
+            return ReadSetting(mod, key, [&](const char* m, const char* k) {
+                auto status = S().settings.GetFloat(m, k, &value);
+                std::int64_t whole{};
+                if (status == Settings::Status::TypeMismatch && (status = S().settings.GetInt(m, k, &whole)) == Settings::Status::Ok)
+                    value = static_cast<double>(whole);
+                return status;
+            }) ? static_cast<float>(value) : fallback;
+        }
+        Str GetString(IVM&, std::uint32_t, std::monostate, Str mod, Str key, Str fallback)
+        {
+            std::string value;
+            // Strings, enums (the stored option) and keys (the key name, e.g. "F10").
+            return ReadSetting(mod, key, [&](const char* m, const char* k) {
+                auto status = S().settings.GetString(m, k, value);
+                if (status == Settings::Status::TypeMismatch) status = S().settings.GetEnum(m, k, value);
+                std::uint32_t code{};
+                if (status == Settings::Status::TypeMismatch && (status = S().settings.GetKey(m, k, &code)) == Settings::Status::Ok)
+                    value = KeyName(code);
+                return status;
+            }) ? Str(value.c_str()) : fallback;
+        }
 
         // v1.6 coercion, including scalar-action fallback and empty strings for complex values.
         std::optional<std::vector<std::string>> Args(const Json& payload, bool action)
@@ -398,6 +467,7 @@ namespace OSFUI::Compat::V1::Papyrus
         BIND(RegisterForViewActions); BIND(RegisterForViewActionsStatic);
         BIND(RegisterForViewActionsArgs); BIND(RegisterForViewActionsArgsStatic);
         BIND(RegisterForHotkey); BIND(RegisterForHotkeyStatic);
+        BIND(GetBool); BIND(GetInt); BIND(GetFloat); BIND(GetString);
         BIND(RejectViewRequest); BIND(Unregister);
 #undef BIND
     }

@@ -184,6 +184,12 @@ bool Function CloseMenu(string asViewId = "osfui/settings") Global Native
 ; Hotkeys use the existing OSF Settings key setting, with gameplay/capture gates.
 int Function RegisterForHotkey(ScriptObject akReceiver, string asFn, string asModId, string asKey = "") Global Native
 int Function RegisterForHotkeyStatic(string asScript, string asFn, string asModId, string asKey = "") Global Native
+; v1 settings getters, read from OSF Settings; the default is returned for an unknown or mistyped setting.
+; New scripts use OSFSettings.psc. GetString also covers enum (stored option) and key (key name, e.g. "F10") settings.
+bool Function GetBool(string asModId, string asKey, bool abDefault = false) Global Native
+int Function GetInt(string asModId, string asKey, int aiDefault = 0) Global Native
+float Function GetFloat(string asModId, string asKey, float afDefault = 0.0) Global Native
+string Function GetString(string asModId, string asKey, string asDefault = "") Global Native
 Function SetViewBool(string asModId, string asKey, bool abValue) Global Native
 Function SetViewInt(string asModId, string asKey, int aiValue) Global Native
 Function SetViewFloat(string asModId, string asKey, float afValue) Global Native
