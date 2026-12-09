@@ -34,6 +34,18 @@ option("profile_trace")
     add_defines("OSFUI_PROFILE_TRACE=1")
 option_end()
 
+option("test_asan")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build desktop unit tests and CommonLibSF with MSVC AddressSanitizer (disables mod deploy)")
+option_end()
+
+if has_config("test_asan") then
+    set_policy("build.sanitizer.address", true)
+    add_cxxflags("/bigobj")
+    add_ldflags("/INCREMENTAL:NO", { force = true })
+end
+
 target("osfui-cef-host")
     set_kind("phony")
     set_default(false)
@@ -137,6 +149,9 @@ rule_end()
 target("OSF UI")
     -- Keep the binary basename independent of the MO2 folder name.
     set_basename("OSFUI")
+    if has_config("test_asan") then
+        set_values("commonlib.plugin.install", false)
+    end
     add_defines("OSFUI_BROWSER_CEF=" .. (get_config("browser_backend") == "cef" and "1" or "0"))
     add_defines("OSFUI_WORLD_VIEWS=" .. (get_config("world_views") and "1" or "0"))
     add_rules("commonlibsf.plugin", {
@@ -168,6 +183,7 @@ target("OSF UI")
     end)
     -- Redeploy data even when the DLL itself did not change.
     after_build(function(target)
+        if has_config("test_asan") then return end
         import("runtime_payload", { rootdir = path.join(os.projectdir(), "tools", "xmake") })
         runtime_payload.deploy(target)
     end)
@@ -194,6 +210,9 @@ target("OSF UI")
 target("OSF UI - World Screens")
     set_default(false)
     set_basename("OSFUIWorldScreens")
+    if has_config("test_asan") then
+        set_values("commonlib.plugin.install", false)
+    end
     set_version("0.1.0")
     add_rules("commonlibsf.plugin", {name="OSF UI - World Screens", author="ozooma10", description="Optional material-backed world displays for OSF UI"})
     add_files("extensions/world-screens/src/**.cpp", "src/Composite/EngineD3D12.cpp", "src/Core/Json.cpp", "src/Core/Log.cpp")
@@ -203,6 +222,7 @@ target("OSF UI - World Screens")
     set_pcxxheader("src/pch.h")
     -- Papyrus + data: on every install, and on builds only when a deploy path is set.
     after_build(function(target)
+        if has_config("test_asan") then return end
         import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")}).stage(target, false)
     end)
     after_install(function(target)
@@ -290,10 +310,29 @@ for _, suite in ipairs({
     {"wv2_document_navigation"},
     {"wv2_messages", {"src/Core/Json.cpp"}},
     {"wv2_pipe", {"tools/browser_shared/BrowserPipe.cpp", "src/Core/Json.cpp"}, {syslinks = {"advapi32"}}},
+    {"wv2_lifecycle", {"tools/browser_shared/BrowserPipe.cpp", "src/Core/Json.cpp"}, {syslinks = {"advapi32"}}},
 }) do
     local variant = suite[3] and suite[3].variant
     native_test("osfui-" .. suite[1]:gsub("_", "-") .. (variant and ("-" .. variant) or "") .. "-tests",
         join({"tests/native/" .. suite[1] .. "_tests.cpp"}, suite[2] or {}), suite[3])
+end
+
+-- Real CommonLibSF ABI & atexit teardown regression tests (desktop only, stubbed REL::IDDB).
+target("osfui-wv2-lifecycle-tests")
+    add_deps("osfui-webview2-host")
+target_end()
+
+for _, suite in ipairs({"focus_menu_abi", "hook_teardown"}) do
+    target("osfui-" .. suite:gsub("_", "-") .. "-tests")
+        set_kind("binary")
+        set_default(false)
+        add_deps("commonlibsf")
+        add_packages("nlohmann_json")
+        add_includedirs("src", "sdk", "tools/browser_shared")
+        add_files("tests/native/" .. suite .. "_tests.cpp")
+        add_forceincludes("SFSE/Impl/PCH.h")
+        add_tests("default")
+    target_end()
 end
 
 -- The runtime lifecycle suite runs once per scenario, against both compiled editions.
