@@ -17,7 +17,7 @@ owns the legacy adapter.
 
 ## OSF UI 2.1 release pairing
 
-Both browser editions require **OSF Settings 1.2.0 or a compatible newer release**.
+Both browser editions require **OSF Settings 1.3.0 or a compatible newer release**.
 The October 22 candidate record pins the production 1.2.0 archive built from
 `a8e3226c`. Its five SDK headers match these copies after line-ending normalization.
 [October 22 candidate record](../../packaging/release-2.1.md)

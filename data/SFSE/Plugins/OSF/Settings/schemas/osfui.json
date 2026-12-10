@@ -4,8 +4,9 @@
   "description": "Starfield Web Interface Framework",
   "version": "2.1.0",
   "nexusModId": 17711,
+  "expectedSettingsVersion": "1.3.0",
   "dependencies": {
-    "osfsettings": "1.2.0"
+    "osfsettings": "1.3.0"
   },
   "groups": {
     "Developer": [
