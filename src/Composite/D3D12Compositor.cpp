@@ -18,7 +18,6 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
-#include <limits>
 #include <mutex>
 #include <span>
 #include <vector>
@@ -458,12 +457,7 @@ namespace OSFUI
 			int openSlot = -1;
 			const bool isSharedMemory = pending.IsSharedMemory();
 			if (ok && isSharedMemory) {
-				const std::uint64_t minRowBytes = static_cast<std::uint64_t>(pending.width) * 4u;
-				const std::uint64_t minSlotBytes = static_cast<std::uint64_t>(pending.rowPitch) * pending.height;
-				ok = pending.width > 0 && pending.height > 0 && pending.width <= 16384 && pending.height <= 16384 &&
-					pending.rowPitch >= minRowBytes && pending.slotBytes >= minSlotBytes && pending.slotBytes > 0 &&
-					pending.slotBytes <= (std::numeric_limits<std::uint64_t>::max)() / pending.slotCount &&
-					pending.slotBytes * pending.slotCount <= (std::numeric_limits<std::size_t>::max)();
+				ok = pending.HasValidSharedMemoryLayout();
 				if (!ok) openHr = E_INVALIDARG;
 				if (ok) {
 					openObject = "shared-memory view";
@@ -496,6 +490,17 @@ namespace OSFUI
 
 					UINT64 uploadBytes = 0;
 					dev->GetCopyableFootprints(&texDesc, 0, 1, 0, &sharedRing.uploadFootprint, nullptr, nullptr, &uploadBytes);
+					const std::uint64_t minRowBytes = static_cast<std::uint64_t>(pending.width) * 4u;
+					const std::uint64_t requiredRowSpan =
+						static_cast<std::uint64_t>(pending.height - 1u) * sharedRing.uploadFootprint.Footprint.RowPitch + minRowBytes;
+					if (uploadBytes == 0 || uploadBytes == UINT64_MAX ||
+						sharedRing.uploadFootprint.Footprint.RowPitch < minRowBytes ||
+						sharedRing.uploadFootprint.Offset > uploadBytes ||
+						uploadBytes - sharedRing.uploadFootprint.Offset < requiredRowSpan) {
+						openObject = "upload footprint";
+						openHr = E_FAIL;
+						ok = false;
+					}
 					D3D12_HEAP_PROPERTIES uploadHeap{};
 					uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
 					uploadHeap.CreationNodeMask = uploadHeap.VisibleNodeMask = 1;
@@ -587,7 +592,9 @@ namespace OSFUI
 			const auto srcPitch = sharedRing.rowPitch;
 			const auto copyRowBytes = static_cast<std::size_t>(sharedRing.width) * 4u;
 			if (srcPitch == dstPitch) {
-				std::memcpy(dst, src, static_cast<std::size_t>(srcPitch) * sharedRing.height);
+				// GetCopyableFootprints omits trailing alignment padding after the final row.
+				const auto totalCopyBytes = static_cast<std::size_t>(sharedRing.height - 1u) * dstPitch + copyRowBytes;
+				std::memcpy(dst, src, totalCopyBytes);
 			} else {
 				for (std::uint32_t y = 0; y < sharedRing.height; ++y) {
 					std::memcpy(dst + static_cast<std::size_t>(y) * dstPitch,
@@ -657,7 +664,7 @@ namespace OSFUI
 			std::scoped_lock ring(sharedRing.drawMutex);
 			if (fullscreen) return RecordFullscreen(a_list, a_buffer, desc);
 			if (!sharedRing.IsReady()) return false;
-			const auto produced = sharedRing.produceFence ? sharedRing.produceFence->GetCompletedValue() : (UINT64_MAX - 1);
+			const auto produced = sharedRing.produceFence ? sharedRing.produceFence->GetCompletedValue() : SharedRingDesc::kSharedMemoryProduced;
 			if (produced == UINT64_MAX) return false;
 			const auto rtvFormat = UiTargetFormat::ResolveRtv(desc.Format);
 			auto* pso = draw.EnsurePipeline(engine.device, rtvFormat);
@@ -843,7 +850,7 @@ namespace OSFUI
 		std::scoped_lock lock(m_impl->sharedRing.drawMutex);
 		const auto& ring = m_impl->sharedRing;
 		if (!ring.IsReady()) return false;
-		const auto produced = ring.produceFence ? ring.produceFence->GetCompletedValue() : (UINT64_MAX - 1);
+		const auto produced = ring.produceFence ? ring.produceFence->GetCompletedValue() : SharedRingDesc::kSharedMemoryProduced;
 		return m_impl->frames->PreparationReady(ring.activeGeneration, produced, a_width, a_height);
 	}
 }

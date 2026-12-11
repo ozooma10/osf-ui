@@ -223,7 +223,9 @@ namespace osfui::browser
 				static_cast<std::size_t>(a_slot) * static_cast<std::size_t>(m_slotBytes);
 			const auto* src = static_cast<const std::byte*>(mapped.pData);
 			if (mapped.RowPitch == m_rowPitch) {
-				std::memcpy(dst, src, static_cast<std::size_t>(m_rowPitch) * m_height);
+				// Staging textures only guarantee valid bytes through the last row's pixels, not trailing row padding.
+				const auto totalCopyBytes = static_cast<std::size_t>(m_height - 1u) * m_rowPitch + copyRowBytes;
+				std::memcpy(dst, src, totalCopyBytes);
 			} else {
 				for (std::uint32_t y = 0; y < m_height; ++y) {
 					std::memcpy(dst + static_cast<std::size_t>(y) * m_rowPitch,

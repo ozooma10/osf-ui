@@ -7,7 +7,6 @@
 #include "Render/SharedFrameConsumer.h"
 
 #include <atomic>
-#include <limits>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -533,15 +532,12 @@ namespace OSFUI
 					::CloseHandle(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(a_value)));
 				}
 			};
-			bool malformed = a_msg.width == 0 || a_msg.height == 0 || a_msg.width > 16384 || a_msg.height > 16384;
+			bool malformed = a_msg.width == 0 || a_msg.height == 0 ||
+				a_msg.width > SharedRingDesc::kMaxDimension || a_msg.height > SharedRingDesc::kMaxDimension;
 			if (!malformed && a_msg.sharedMemory != 0) {
-				const std::uint64_t minRowBytes = static_cast<std::uint64_t>(a_msg.width) * 4u;
-				const std::uint64_t minSlotBytes = static_cast<std::uint64_t>(a_msg.rowPitch) * a_msg.height;
 				malformed = !slots.empty() || a_msg.produceFence != 0 ||
-					a_msg.slotCount == 0 || a_msg.slotCount > SharedRingDesc::kMaxSlots ||
-					a_msg.rowPitch < minRowBytes || a_msg.slotBytes < minSlotBytes || a_msg.slotBytes == 0 ||
-					a_msg.slotBytes > (std::numeric_limits<std::uint64_t>::max)() / a_msg.slotCount ||
-					a_msg.slotBytes * a_msg.slotCount > (std::numeric_limits<std::size_t>::max)();
+					!SharedRingDesc::HasValidSharedMemoryLayout(
+						a_msg.width, a_msg.height, a_msg.slotCount, a_msg.rowPitch, a_msg.slotBytes);
 			} else if (!malformed) {
 				malformed = slots.empty() || slots.size() > SharedRingDesc::kMaxSlots ||
 					a_msg.produceFence == 0;

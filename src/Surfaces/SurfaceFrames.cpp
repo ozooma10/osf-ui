@@ -3,7 +3,6 @@
 #include "Composite/D3D12Prologue.h"
 #include <cstddef>
 #include <cstring>
-#include <limits>
 #include <wrl/client.h>
 
 namespace OSFUI
@@ -61,7 +60,9 @@ namespace OSFUI
             const auto dstPitch = uploadFootprint.Footprint.RowPitch;
             const auto copyRowBytes = static_cast<std::size_t>(ringWidth) * 4u;
             if (ringRowPitch == dstPitch) {
-                std::memcpy(dst, src, static_cast<std::size_t>(ringRowPitch) * ringHeight);
+                // GetCopyableFootprints omits trailing alignment padding after the final row.
+                const auto totalCopyBytes = static_cast<std::size_t>(ringHeight - 1u) * dstPitch + copyRowBytes;
+                std::memcpy(dst, src, totalCopyBytes);
             } else {
                 for (std::uint32_t y = 0; y < ringHeight; ++y) {
                     std::memcpy(dst + static_cast<std::size_t>(y) * dstPitch,
@@ -134,12 +135,7 @@ namespace OSFUI
                 status.ready = false;
                 bool ok = announced->slotCount && announced->slotCount <= ring.size();
                 if (ok && announced->IsSharedMemory()) {
-                    const std::uint64_t minRowBytes = static_cast<std::uint64_t>(announced->width) * 4u;
-                    const std::uint64_t minSlotBytes = static_cast<std::uint64_t>(announced->rowPitch) * announced->height;
-                    ok = announced->width > 0 && announced->height > 0 && announced->width <= 16384 && announced->height <= 16384 &&
-                        announced->rowPitch >= minRowBytes && announced->slotBytes >= minSlotBytes && announced->slotBytes > 0 &&
-                        announced->slotBytes <= (std::numeric_limits<std::uint64_t>::max)() / announced->slotCount &&
-                        announced->slotBytes * announced->slotCount <= (std::numeric_limits<std::size_t>::max)();
+                    ok = announced->HasValidSharedMemoryLayout();
                     if (ok) {
                         const auto totalBytes = static_cast<SIZE_T>(announced->slotBytes * announced->slotCount);
                         void* view = ::MapViewOfFile(announced->sharedMemory, FILE_MAP_READ, 0, 0, totalBytes);
@@ -168,6 +164,13 @@ namespace OSFUI
                         texDesc.SampleDesc.Count = 1;
                         UINT64 uploadBytes = 0;
                         device->GetCopyableFootprints(&texDesc, 0, 1, 0, &uploadFootprint, nullptr, nullptr, &uploadBytes);
+                        const std::uint64_t minRowBytes = static_cast<std::uint64_t>(announced->width) * 4u;
+                        const std::uint64_t requiredRowSpan =
+                            static_cast<std::uint64_t>(announced->height - 1u) * uploadFootprint.Footprint.RowPitch + minRowBytes;
+                        ok = uploadBytes != 0 && uploadBytes != UINT64_MAX &&
+                            uploadFootprint.Footprint.RowPitch >= minRowBytes &&
+                            uploadFootprint.Offset <= uploadBytes &&
+                            uploadBytes - uploadFootprint.Offset >= requiredRowSpan;
                         D3D12_HEAP_PROPERTIES uploadHeap{};
                         uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
                         uploadHeap.CreationNodeMask = uploadHeap.VisibleNodeMask = 1;
@@ -240,7 +243,7 @@ namespace OSFUI
             if (current && current->ringGeneration == lastGeneration && current->frameIndex == lastFrame &&
                 destination == output && destinationTag == tag && queue.Get() == onQueue) return status;
             if (status.failed || !output || !tag || !Setup(onQueue) || !Adopt()) return status;
-            const auto produced = producer ? producer->GetCompletedValue() : (UINT64_MAX - 1);
+            const auto produced = producer ? producer->GetCompletedValue() : SharedRingDesc::kSharedMemoryProduced;
             if (produced == UINT64_MAX) { status.ready = false; return status; } // dead host may recover
             auto latest = frames->Latest();
             if (!latest || latest->ringGeneration != generation || latest->frameIndex > produced) return status;
@@ -320,7 +323,7 @@ namespace OSFUI
         if (!list || !onDevice || impl.status.failed || (impl.device && impl.device.Get() != onDevice)) return std::nullopt;
         if (!impl.device) impl.device = onDevice;
         if (!impl.Adopt()) return std::nullopt;
-        const auto produced = impl.producer ? impl.producer->GetCompletedValue() : (UINT64_MAX - 1);
+        const auto produced = impl.producer ? impl.producer->GetCompletedValue() : SharedRingDesc::kSharedMemoryProduced;
         if (produced == UINT64_MAX) return std::nullopt;
         const auto frame = impl.frames->Record(reinterpret_cast<std::uintptr_t>(list), impl.generation, produced);
         if (!frame || frame->sharedSlot >= impl.ring.size() || !impl.ring[frame->sharedSlot]) return std::nullopt;
