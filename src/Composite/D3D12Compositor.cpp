@@ -15,7 +15,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstring>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <span>
 #include <vector>
@@ -191,15 +194,40 @@ namespace OSFUI
 		{
 			std::mutex drawMutex;
 			ID3D12Resource* slots[SharedRingDesc::kMaxSlots]{};
+			ID3D12Resource* uploads[SharedRingDesc::kMaxSlots]{};
+			void* uploadMapped[SharedRingDesc::kMaxSlots]{};
+			std::uint64_t uploadedSerial[SharedRingDesc::kMaxSlots]{};
+			D3D12_PLACED_SUBRESOURCE_FOOTPRINT uploadFootprint{};
+			const std::byte* sharedMemoryView{ nullptr };
+			std::uint32_t width{ 0 };
+			std::uint32_t height{ 0 };
+			std::uint32_t rowPitch{ 0 };
+			std::uint64_t slotBytes{ 0 };
 			ID3D12Fence* produceFence{ nullptr };
 			std::uint32_t slotCount{ 0 };
 			std::uint64_t activeGeneration{ 0 };
 
+			[[nodiscard]] bool IsSharedMemory() const noexcept { return sharedMemoryView != nullptr; }
+			[[nodiscard]] bool IsReady() const noexcept { return slotCount > 0 && (produceFence != nullptr || sharedMemoryView != nullptr); }
+
 			void Release()
 			{
-				for (auto*& slot : slots) {
-					SafeRelease(slot);
+				for (std::size_t i = 0; i < SharedRingDesc::kMaxSlots; ++i) {
+					if (uploads[i] && uploadMapped[i]) {
+						uploads[i]->Unmap(0, nullptr);
+						uploadMapped[i] = nullptr;
+					}
+					SafeRelease(uploads[i]);
+					SafeRelease(slots[i]);
+					uploadedSerial[i] = 0;
 				}
+				if (sharedMemoryView) {
+					::UnmapViewOfFile(sharedMemoryView);
+					sharedMemoryView = nullptr;
+				}
+				uploadFootprint = {};
+				width = height = rowPitch = 0;
+				slotBytes = 0;
 				SafeRelease(produceFence);
 				slotCount = 0;
 				activeGeneration = 0;
@@ -428,29 +456,109 @@ namespace OSFUI
 			HRESULT openHr = ok ? S_OK : E_INVALIDARG;
 			const char* openObject = "ring metadata";
 			int openSlot = -1;
-			for (std::size_t i = 0; ok && i < pending.slotCount; ++i) {
-				openObject = "texture";
-				openSlot = static_cast<int>(i);
-				if (!pending.slotHandles[i]) {
-					openHr = E_HANDLE;
-					ok = false;
-				} else {
-					openHr = dev->OpenSharedHandle(pending.slotHandles[i], __uuidof(ID3D12Resource), reinterpret_cast<void**>(&sharedRing.slots[i]));
+			const bool isSharedMemory = pending.IsSharedMemory();
+			if (ok && isSharedMemory) {
+				const std::uint64_t minRowBytes = static_cast<std::uint64_t>(pending.width) * 4u;
+				const std::uint64_t minSlotBytes = static_cast<std::uint64_t>(pending.rowPitch) * pending.height;
+				ok = pending.width > 0 && pending.height > 0 && pending.width <= 16384 && pending.height <= 16384 &&
+					pending.rowPitch >= minRowBytes && pending.slotBytes >= minSlotBytes && pending.slotBytes > 0 &&
+					pending.slotBytes <= (std::numeric_limits<std::uint64_t>::max)() / pending.slotCount &&
+					pending.slotBytes * pending.slotCount <= (std::numeric_limits<std::size_t>::max)();
+				if (!ok) openHr = E_INVALIDARG;
+				if (ok) {
+					openObject = "shared-memory view";
+					const auto totalBytes = static_cast<SIZE_T>(pending.slotBytes * pending.slotCount);
+					void* view = ::MapViewOfFile(pending.sharedMemory, FILE_MAP_READ, 0, 0, totalBytes);
+					if (!view) {
+						openHr = HRESULT_FROM_WIN32(::GetLastError());
+						ok = false;
+					} else {
+						sharedRing.sharedMemoryView = static_cast<const std::byte*>(view);
+						sharedRing.width = pending.width;
+						sharedRing.height = pending.height;
+						sharedRing.rowPitch = pending.rowPitch;
+						sharedRing.slotBytes = pending.slotBytes;
+					}
+				}
+				SharedFrameConsumer::CloseHandles(pending);
+				if (ok) {
+					D3D12_HEAP_PROPERTIES defaultHeap{};
+					defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+					defaultHeap.CreationNodeMask = defaultHeap.VisibleNodeMask = 1;
+					D3D12_RESOURCE_DESC texDesc{};
+					texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+					texDesc.Width = pending.width;
+					texDesc.Height = pending.height;
+					texDesc.DepthOrArraySize = 1;
+					texDesc.MipLevels = 1;
+					texDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+					texDesc.SampleDesc.Count = 1;
+
+					UINT64 uploadBytes = 0;
+					dev->GetCopyableFootprints(&texDesc, 0, 1, 0, &sharedRing.uploadFootprint, nullptr, nullptr, &uploadBytes);
+					D3D12_HEAP_PROPERTIES uploadHeap{};
+					uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+					uploadHeap.CreationNodeMask = uploadHeap.VisibleNodeMask = 1;
+					D3D12_RESOURCE_DESC bufDesc{};
+					bufDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+					bufDesc.Width = uploadBytes;
+					bufDesc.Height = 1;
+					bufDesc.DepthOrArraySize = 1;
+					bufDesc.MipLevels = 1;
+					bufDesc.SampleDesc.Count = 1;
+					bufDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+					const D3D12_RANGE noReads{ 0, 0 };
+
+					for (std::size_t i = 0; ok && i < pending.slotCount; ++i) {
+						openSlot = static_cast<int>(i);
+						openObject = "local texture";
+						openHr = dev->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &texDesc,
+							D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+							__uuidof(ID3D12Resource), reinterpret_cast<void**>(&sharedRing.slots[i]));
+						ok = SUCCEEDED(openHr);
+						if (!ok) break;
+						openObject = "upload buffer";
+						openHr = dev->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &bufDesc,
+							D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+							__uuidof(ID3D12Resource), reinterpret_cast<void**>(&sharedRing.uploads[i]));
+						ok = SUCCEEDED(openHr);
+						if (!ok) break;
+						openObject = "upload buffer map";
+						openHr = sharedRing.uploads[i]->Map(0, &noReads, &sharedRing.uploadMapped[i]);
+						ok = SUCCEEDED(openHr) && sharedRing.uploadMapped[i] != nullptr;
+					}
+				}
+				if (!ok) {
+					REX::ERROR("D3D12Compositor: shared-memory ring setup failed for {} (slot {}, hr=0x{:08X})",
+						openObject, openSlot, static_cast<std::uint32_t>(openHr));
+					sharedRing.Release();
+					return;
+				}
+			} else {
+				for (std::size_t i = 0; ok && i < pending.slotCount; ++i) {
+					openObject = "texture";
+					openSlot = static_cast<int>(i);
+					if (!pending.slotHandles[i]) {
+						openHr = E_HANDLE;
+						ok = false;
+					} else {
+						openHr = dev->OpenSharedHandle(pending.slotHandles[i], __uuidof(ID3D12Resource), reinterpret_cast<void**>(&sharedRing.slots[i]));
+						ok = SUCCEEDED(openHr);
+					}
+				}
+				if (ok) {
+					openObject = "produce fence";
+					openSlot = -1;
+					openHr = pending.produceFence ? dev->OpenSharedHandle(pending.produceFence, __uuidof(ID3D12Fence), reinterpret_cast<void**>(&sharedRing.produceFence)) : E_HANDLE;
 					ok = SUCCEEDED(openHr);
 				}
-			}
-			if (ok) {
-				openObject = "produce fence";
-				openSlot = -1;
-				openHr = pending.produceFence ? dev->OpenSharedHandle(pending.produceFence, __uuidof(ID3D12Fence), reinterpret_cast<void**>(&sharedRing.produceFence)) : E_HANDLE;
-				ok = SUCCEEDED(openHr);
-			}
-			SharedFrameConsumer::CloseHandles(pending);
-			if (!ok) {
-				const auto gameLuid = dev->GetAdapterLuid();
-				REX::ERROR("D3D12Compositor: OpenSharedHandle failed for {} (slot {}, hr=0x{:08X}); game adapter LUID 0x{:08X}:0x{:08X}, browser-host adapter LUID 0x{:08X}:0x{:08X}", openObject, openSlot, static_cast<std::uint32_t>(openHr), static_cast<std::uint32_t>(gameLuid.HighPart), gameLuid.LowPart, pending.adapterLuidHigh, pending.adapterLuidLow);
-				sharedRing.Release();
-				return;
+				SharedFrameConsumer::CloseHandles(pending);
+				if (!ok) {
+					const auto gameLuid = dev->GetAdapterLuid();
+					REX::ERROR("D3D12Compositor: OpenSharedHandle failed for {} (slot {}, hr=0x{:08X}); game adapter LUID 0x{:08X}:0x{:08X}, browser-host adapter LUID 0x{:08X}:0x{:08X}", openObject, openSlot, static_cast<std::uint32_t>(openHr), static_cast<std::uint32_t>(gameLuid.HighPart), gameLuid.LowPart, pending.adapterLuidHigh, pending.adapterLuidLow);
+					sharedRing.Release();
+					return;
+				}
 			}
 			sharedRing.slotCount = pending.slotCount;
 			for (std::uint32_t i = 0; i < sharedRing.slotCount; ++i) {
@@ -465,7 +573,46 @@ namespace OSFUI
 				dev->CreateShaderResourceView(sharedRing.slots[i], &srv, handle);
 			}
 			sharedRing.activeGeneration = pending.generation;
-			REX::INFO("D3D12Compositor: shared ring adopted ({}x{}, {} slots, generation {})", pending.width, pending.height, sharedRing.slotCount, pending.generation);
+			REX::INFO("D3D12Compositor: {} ring adopted ({}x{}, {} slots, generation {})",
+				isSharedMemory ? "shared-memory" : "shared", pending.width, pending.height, sharedRing.slotCount, pending.generation);
+		}
+
+		// sharedRing.drawMutex held. Copies newly published shared-memory pixels into this slot's local texture.
+		void UploadSharedMemorySlot(ID3D12GraphicsCommandList* a_list, std::uint32_t a_slot, std::uint64_t a_serial)
+		{
+			const auto* src = sharedRing.sharedMemoryView +
+				static_cast<std::size_t>(a_slot) * static_cast<std::size_t>(sharedRing.slotBytes);
+			auto* dst = static_cast<std::byte*>(sharedRing.uploadMapped[a_slot]) + sharedRing.uploadFootprint.Offset;
+			const auto dstPitch = sharedRing.uploadFootprint.Footprint.RowPitch;
+			const auto srcPitch = sharedRing.rowPitch;
+			const auto copyRowBytes = static_cast<std::size_t>(sharedRing.width) * 4u;
+			if (srcPitch == dstPitch) {
+				std::memcpy(dst, src, static_cast<std::size_t>(srcPitch) * sharedRing.height);
+			} else {
+				for (std::uint32_t y = 0; y < sharedRing.height; ++y) {
+					std::memcpy(dst + static_cast<std::size_t>(y) * dstPitch,
+						src + static_cast<std::size_t>(y) * srcPitch, copyRowBytes);
+				}
+			}
+			D3D12_RESOURCE_BARRIER barrier{};
+			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			barrier.Transition = {
+				sharedRing.slots[a_slot], D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+				D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST
+			};
+			a_list->ResourceBarrier(1, &barrier);
+			D3D12_TEXTURE_COPY_LOCATION copyDst{};
+			copyDst.pResource = sharedRing.slots[a_slot];
+			copyDst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+			copyDst.SubresourceIndex = 0;
+			D3D12_TEXTURE_COPY_LOCATION copySrc{};
+			copySrc.pResource = sharedRing.uploads[a_slot];
+			copySrc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+			copySrc.PlacedFootprint = sharedRing.uploadFootprint;
+			a_list->CopyTextureRegion(&copyDst, 0, 0, 0, &copySrc, nullptr);
+			std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+			a_list->ResourceBarrier(1, &barrier);
+			sharedRing.uploadedSerial[a_slot] = a_serial;
 		}
 
 		// Tick thread.
@@ -509,8 +656,8 @@ namespace OSFUI
 
 			std::scoped_lock ring(sharedRing.drawMutex);
 			if (fullscreen) return RecordFullscreen(a_list, a_buffer, desc);
-			if (!sharedRing.produceFence) return false;
-			const auto produced = sharedRing.produceFence->GetCompletedValue();
+			if (!sharedRing.IsReady()) return false;
+			const auto produced = sharedRing.produceFence ? sharedRing.produceFence->GetCompletedValue() : (UINT64_MAX - 1);
 			if (produced == UINT64_MAX) return false;
 			const auto rtvFormat = UiTargetFormat::ResolveRtv(desc.Format);
 			auto* pso = draw.EnsurePipeline(engine.device, rtvFormat);
@@ -519,6 +666,9 @@ namespace OSFUI
 			if (!frame) return false;
 			const auto ringSlot = frame->sharedSlot;
 			const auto serial = frame->frameIndex;
+			if (sharedRing.IsSharedMemory() && sharedRing.uploadedSerial[ringSlot] != serial) {
+				UploadSharedMemorySlot(a_list, ringSlot, serial);
+			}
 
 			const D3D12_CPU_DESCRIPTOR_HANDLE rtv = draw.rtvHeap->GetCPUDescriptorHandleForHeapStart();
 			D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
@@ -692,8 +842,8 @@ namespace OSFUI
 		if (!m_impl->setupOk) return false;
 		std::scoped_lock lock(m_impl->sharedRing.drawMutex);
 		const auto& ring = m_impl->sharedRing;
-		if (!ring.produceFence) return false;
-		const auto produced = ring.produceFence->GetCompletedValue();
+		if (!ring.IsReady()) return false;
+		const auto produced = ring.produceFence ? ring.produceFence->GetCompletedValue() : (UINT64_MAX - 1);
 		return m_impl->frames->PreparationReady(ring.activeGeneration, produced, a_width, a_height);
 	}
 }

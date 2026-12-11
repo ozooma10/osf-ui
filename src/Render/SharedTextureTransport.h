@@ -21,10 +21,15 @@ namespace OSFUI
 		void*         slotHandles[kMaxSlots]{};
 		std::uint32_t slotCount{ 0 };
 		void*         produceFence{ nullptr };
+		void*         sharedMemory{ nullptr };
+		std::uint32_t rowPitch{ 0 };
+		std::uint64_t slotBytes{ 0 };
 		std::uint32_t width{ 0 };
 		std::uint32_t height{ 0 };
 		std::uint32_t adapterLuidLow{ 0 };
 		std::uint32_t adapterLuidHigh{ 0 };
 		std::uint64_t generation{ 0 };
+
+		[[nodiscard]] bool IsSharedMemory() const noexcept { return sharedMemory != nullptr; }
 	};
 }

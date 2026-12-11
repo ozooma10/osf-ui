@@ -72,6 +72,15 @@ namespace osfui::win32
 		return ok && elevation.TokenIsElevated != 0;
 	}
 
+	[[nodiscard]] inline bool IsRunningUnderWine() noexcept
+	{
+		static const bool wine = [] {
+			const HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+			return ntdll && ::GetProcAddress(ntdll, "wine_get_version") != nullptr;
+		}();
+		return wine;
+	}
+
 	template <class T>
 	inline void SafeRelease(T*& a_ptr)
 	{

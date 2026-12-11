@@ -7,6 +7,7 @@
 #include "Render/SharedFrameConsumer.h"
 
 #include <atomic>
+#include <limits>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -532,24 +533,44 @@ namespace OSFUI
 					::CloseHandle(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(a_value)));
 				}
 			};
-			bool malformed = slots.empty() || slots.size() > SharedRingDesc::kMaxSlots ||
-				a_msg.produceFence == 0;
-			for (std::size_t i = 0; !malformed && i < slots.size(); ++i) {
-				malformed = slots[i] == 0;
+			bool malformed = a_msg.width == 0 || a_msg.height == 0 || a_msg.width > 16384 || a_msg.height > 16384;
+			if (!malformed && a_msg.sharedMemory != 0) {
+				const std::uint64_t minRowBytes = static_cast<std::uint64_t>(a_msg.width) * 4u;
+				const std::uint64_t minSlotBytes = static_cast<std::uint64_t>(a_msg.rowPitch) * a_msg.height;
+				malformed = !slots.empty() || a_msg.produceFence != 0 ||
+					a_msg.slotCount == 0 || a_msg.slotCount > SharedRingDesc::kMaxSlots ||
+					a_msg.rowPitch < minRowBytes || a_msg.slotBytes < minSlotBytes || a_msg.slotBytes == 0 ||
+					a_msg.slotBytes > (std::numeric_limits<std::uint64_t>::max)() / a_msg.slotCount ||
+					a_msg.slotBytes * a_msg.slotCount > (std::numeric_limits<std::size_t>::max)();
+			} else if (!malformed) {
+				malformed = slots.empty() || slots.size() > SharedRingDesc::kMaxSlots ||
+					a_msg.produceFence == 0;
+				for (std::size_t i = 0; !malformed && i < slots.size(); ++i) {
+					malformed = slots[i] == 0;
+				}
 			}
 			if (malformed) {
 				for (const auto handle : slots) closeHandleValue(handle);
 				closeHandleValue(a_msg.produceFence);
+				closeHandleValue(a_msg.sharedMemory);
 				SignalDead("browser host announced an invalid shared texture ring");
 				return;
 			}
-			for (std::size_t i = 0; i < slots.size(); ++i) {
-				desc.slotHandles[i] = reinterpret_cast<void*>(
-					static_cast<std::uintptr_t>(slots[i]));
-				++desc.slotCount;
+			if (a_msg.sharedMemory != 0) {
+				desc.sharedMemory = reinterpret_cast<void*>(
+					static_cast<std::uintptr_t>(a_msg.sharedMemory));
+				desc.slotCount = a_msg.slotCount;
+				desc.rowPitch = a_msg.rowPitch;
+				desc.slotBytes = a_msg.slotBytes;
+			} else {
+				for (std::size_t i = 0; i < slots.size(); ++i) {
+					desc.slotHandles[i] = reinterpret_cast<void*>(
+						static_cast<std::uintptr_t>(slots[i]));
+					++desc.slotCount;
+				}
+				desc.produceFence = reinterpret_cast<void*>(
+					static_cast<std::uintptr_t>(a_msg.produceFence));
 			}
-			desc.produceFence = reinterpret_cast<void*>(
-				static_cast<std::uintptr_t>(a_msg.produceFence));
 			desc.width = a_msg.width;
 			desc.height = a_msg.height;
 			desc.adapterLuidLow = a_msg.adapterLuidLow;

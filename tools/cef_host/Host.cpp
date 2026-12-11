@@ -1061,10 +1061,13 @@ namespace osfui::cefhost
         std::filesystem::create_directories(profile, ec);
         if (ec) { host.Fatal("cef-profile", HRESULT_FROM_WIN32(ec.value()), "Cannot create CEF profile"); return 7; }
         try {
+            const auto transport = win32::IsRunningUnderWine()
+                ? browser::TextureRing::Transport::SharedMemory
+                : browser::TextureRing::Transport::SharedGpu;
             host.graphics.Initialize({ host.init.adapterLuidLow, static_cast<LONG>(host.init.adapterLuidHigh) }, host.game,
                 [&host](std::string wire, std::unique_ptr<browser::PipeWriter::HandleBatch> handles) {
                     return host.SendWire(std::move(wire), std::move(handles));
-                });
+                }, transport);
         } catch (const GraphicsError& error) { host.GraphicsFailure(error); return 8; }
         CefSettings settings;
         settings.windowless_rendering_enabled = true;
@@ -1083,7 +1086,9 @@ namespace osfui::cefhost
         try { host.frameTimer.Start([&host] { host.Post([&host] { host.FrameReady(); }); }); }
         catch (const std::exception& error) { host.Fatal("cef-timer", E_FAIL, error.what()); }
         host.Log("CEF " CEF_VERSION "; accelerated off-screen rendering; sandbox enabled; shared host protocol " +
-            std::to_string(browser::kBrowserHostProtocolVersion) + "; event-driven messages; coalesced 60 Hz output");
+            std::to_string(browser::kBrowserHostProtocolVersion) +
+            (host.graphics.UsesSharedMemory() ? "; shared-memory frame ring (Wine)" : "") +
+            "; event-driven messages; coalesced 60 Hz output");
         CefRunMessageLoop();
         host.tasksAlive->store(false);
         host.frameTimer.Stop();

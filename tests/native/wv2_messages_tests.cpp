@@ -160,6 +160,25 @@ int main()
 		const auto got = RoundTrip(sent);
 		Check(got.slots == sent.slots, "slot handle array survives in order");
 		Check(got.produceFence == sent.produceFence, "produce fence handle survives");
+		Check(got.sharedMemory == 0 && got.slotCount == 0 && got.rowPitch == 0 && got.slotBytes == 0,
+			"GPU-shared textures default shared-memory fields to zero");
+	}
+	{
+		const msg::Textures sent{
+			.width = 3440,
+			.height = 1440,
+			.adapterLuidLow = 3,
+			.adapterLuidHigh = 4,
+			.sharedMemory = 0x1234'5678'9ABCull,
+			.slotCount = 4,
+			.rowPitch = 13824,
+			.slotBytes = 19906560ull,
+		};
+		const auto got = RoundTrip(sent);
+		Check(got.slots.empty() && got.produceFence == 0, "shared-memory ring omits GPU handles");
+		Check(got.sharedMemory == sent.sharedMemory && got.slotCount == sent.slotCount &&
+			got.rowPitch == sent.rowPitch && got.slotBytes == sent.slotBytes,
+			"shared-memory ring metadata survives host IPC");
 	}
 	{
 		// Serialized payloads must pass through unchanged.

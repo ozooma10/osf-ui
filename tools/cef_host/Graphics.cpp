@@ -22,7 +22,7 @@ namespace osfui::cefhost
     {
         if (copyEvent_) CloseHandle(copyEvent_);
     }
-    void Graphics::Initialize(LUID adapter, HANDLE game, Send send)
+    void Graphics::Initialize(LUID adapter, HANDLE game, Send send, browser::TextureRing::Transport transport)
     {
         ComPtr<IDXGIFactory4> factory;
         Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "CreateDXGIFactory1");
@@ -35,7 +35,7 @@ namespace osfui::cefhost
         Check(device_.As(&device1_), "Query ID3D11Device1");
         Check(device_.As(&device5_), "Query ID3D11Device5");
         Check(context_.As(&context4_), "Query ID3D11DeviceContext4");
-        ring_.Attach(device5_, context4_, game, adapter, std::move(send));
+        ring_.Attach(device5_, context4_, game, adapter, std::move(send), transport);
         Check(device5_->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&copyFence_)), "Create copy fence");
         copyEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!copyEvent_) throw GraphicsError(HRESULT_FROM_WIN32(GetLastError()), "Create copy completion event");

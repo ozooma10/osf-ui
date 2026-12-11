@@ -16,6 +16,9 @@ namespace OSFUI
 		if (a_ring.produceFence) {
 			::CloseHandle(std::exchange(a_ring.produceFence, nullptr));
 		}
+		if (a_ring.sharedMemory) {
+			::CloseHandle(std::exchange(a_ring.sharedMemory, nullptr));
+		}
 	}
 
 	SharedFrameConsumer::~SharedFrameConsumer()

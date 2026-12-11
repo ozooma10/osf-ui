@@ -40,7 +40,9 @@ namespace osfui::cefhost
         using Send = browser::TextureRing::Send;
         Graphics() = default;
         ~Graphics();
-        void Initialize(LUID adapter, HANDLE game, Send send);
+        void Initialize(LUID adapter, HANDLE game, Send send,
+            browser::TextureRing::Transport transport = browser::TextureRing::Transport::SharedGpu);
+        bool UsesSharedMemory() const noexcept { return ring_.TransportMode() == browser::TextureRing::Transport::SharedMemory; }
         void CopyPaint(HANDLE borrowed, PaintRect visible, PaintRect copy, Surface& destination);
         bool Publish(std::span<const Layer> layers, UINT width, UINT height, std::uint64_t epoch, bool complete);
         void Acknowledge(UINT slot, std::uint64_t serial);

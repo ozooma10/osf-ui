@@ -375,6 +375,11 @@ namespace osfui::browser::msg
 		std::uint64_t              produceFence{ 0 };
 		std::uint32_t              adapterLuidLow{ 0 };
 		std::uint32_t              adapterLuidHigh{ 0 };
+		// Wine/Proton fallback transport: one duplicated file-mapping handle holding slotCount BGRA frames.
+		std::uint64_t              sharedMemory{ 0 };
+		std::uint32_t              slotCount{ 0 };
+		std::uint32_t              rowPitch{ 0 };
+		std::uint64_t              slotBytes{ 0 };
 
 		static constexpr auto kFields = std::tuple{
 			F("width", &Textures::width),
@@ -383,6 +388,10 @@ namespace osfui::browser::msg
 			F("produceFence", &Textures::produceFence),
 			F("adapterLuidLow", &Textures::adapterLuidLow),
 			F("adapterLuidHigh", &Textures::adapterLuidHigh),
+			F("sharedMemory", &Textures::sharedMemory),
+			F("slotCount", &Textures::slotCount),
+			F("rowPitch", &Textures::rowPitch),
+			F("slotBytes", &Textures::slotBytes),
 		};
 	};
 
