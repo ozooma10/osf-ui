@@ -20,10 +20,9 @@ namespace OSFUI
         std::array<void*, SharedRingDesc::kMaxSlots> uploadMapped{};
         std::array<std::uint64_t, SharedRingDesc::kMaxSlots> uploadPopulatedSerial{};
         std::array<std::uint64_t, SharedRingDesc::kMaxSlots> uploadedSerial{};
-        std::array<D3D12_RESOURCE_STATES, SharedRingDesc::kMaxSlots> ringState{};
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT uploadFootprint{};
         const std::byte* sharedMemoryView{ nullptr };
-        std::uint32_t ringWidth{}, ringHeight{}, ringRowPitch{};
+        std::uint32_t ringSlotCount{}, ringWidth{}, ringHeight{}, ringRowPitch{};
         std::uint64_t ringSlotBytes{};
         std::uint64_t generation{}, nextFence{}, lastFrame{}, lastGeneration{};
 
@@ -40,16 +39,37 @@ namespace OSFUI
                 ring[i].Reset();
                 uploadPopulatedSerial[i] = 0;
                 uploadedSerial[i] = 0;
-                ringState[i] = D3D12_RESOURCE_STATE_COMMON;
             }
             if (sharedMemoryView) {
                 ::UnmapViewOfFile(sharedMemoryView);
                 sharedMemoryView = nullptr;
             }
             uploadFootprint = {};
-            ringWidth = ringHeight = ringRowPitch = 0;
+            ringSlotCount = ringWidth = ringHeight = ringRowPitch = 0;
             ringSlotBytes = 0;
             producer.Reset();
+        }
+        bool EnsureDrawTextures()
+        {
+            D3D12_HEAP_PROPERTIES defaultHeap{};
+            defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            defaultHeap.CreationNodeMask = defaultHeap.VisibleNodeMask = 1;
+            D3D12_RESOURCE_DESC texDesc{};
+            texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            texDesc.Width = ringWidth;
+            texDesc.Height = ringHeight;
+            texDesc.DepthOrArraySize = 1;
+            texDesc.MipLevels = 1;
+            texDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            texDesc.SampleDesc.Count = 1;
+            for (std::uint32_t i = 0; i < ringSlotCount; ++i) {
+                if (ring[i]) continue;
+                if (FAILED(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &texDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&ring[i])))) {
+                    return false;
+                }
+            }
+            return ringSlotCount > 0;
         }
         void CopyPixelsToUpload(std::uint32_t slot, std::uint64_t serial)
         {
@@ -143,6 +163,7 @@ namespace OSFUI
                             ok = false;
                         } else {
                             sharedMemoryView = static_cast<const std::byte*>(view);
+                            ringSlotCount = announced->slotCount;
                             ringWidth = announced->width;
                             ringHeight = announced->height;
                             ringRowPitch = announced->rowPitch;
@@ -151,9 +172,6 @@ namespace OSFUI
                     }
                     SharedFrameConsumer::CloseHandles(*announced);
                     if (ok) {
-                        D3D12_HEAP_PROPERTIES defaultHeap{};
-                        defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
-                        defaultHeap.CreationNodeMask = defaultHeap.VisibleNodeMask = 1;
                         D3D12_RESOURCE_DESC texDesc{};
                         texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
                         texDesc.Width = announced->width;
@@ -183,13 +201,11 @@ namespace OSFUI
                         bufDesc.SampleDesc.Count = 1;
                         bufDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
                         const D3D12_RANGE noReads{ 0, 0 };
+                        // Local DEFAULT textures are only needed for fullscreen RecordDraw(); CopyTo() uploads directly to output.
                         for (std::size_t i = 0; ok && i < announced->slotCount; ++i) {
-                            ok = SUCCEEDED(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &texDesc,
-                                D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&ring[i])));
-                            if (ok) ok = SUCCEEDED(device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &bufDesc,
+                            ok = SUCCEEDED(device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &bufDesc,
                                 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&uploads[i])));
                             if (ok) ok = SUCCEEDED(uploads[i]->Map(0, &noReads, &uploadMapped[i])) && uploadMapped[i] != nullptr;
-                            ringState[i] = D3D12_RESOURCE_STATE_COMMON;
                         }
                     }
                     if (!ok) { ReleaseRing(); Fail("could not set up the browser's shared-memory ring"); return false; }
@@ -218,16 +234,27 @@ namespace OSFUI
                 (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) {
                 return false;
             }
-            if (frame.sharedSlot >= ring.size() || !ring[frame.sharedSlot]) {
-                Fail("frame names a missing ring slot");
-                return false;
-            }
-            const auto sourceDesc = ring[frame.sharedSlot]->GetDesc();
-            if (sourceDesc.Dimension != desc.Dimension || sourceDesc.Width != desc.Width || sourceDesc.Height != desc.Height ||
-                sourceDesc.MipLevels != 1 || sourceDesc.DepthOrArraySize != 1 || sourceDesc.SampleDesc.Count != 1 ||
-                (sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) {
-                Fail("ring texture does not match the destination");
-                return false;
+            if (IsSharedMemory()) {
+                if (frame.sharedSlot >= ringSlotCount || !uploads[frame.sharedSlot] || !uploadMapped[frame.sharedSlot]) {
+                    Fail("frame names a missing ring slot");
+                    return false;
+                }
+                if (ringWidth != desc.Width || ringHeight != desc.Height) {
+                    Fail("ring texture does not match the destination");
+                    return false;
+                }
+            } else {
+                if (frame.sharedSlot >= ring.size() || !ring[frame.sharedSlot]) {
+                    Fail("frame names a missing ring slot");
+                    return false;
+                }
+                const auto sourceDesc = ring[frame.sharedSlot]->GetDesc();
+                if (sourceDesc.Dimension != desc.Dimension || sourceDesc.Width != desc.Width || sourceDesc.Height != desc.Height ||
+                    sourceDesc.MipLevels != 1 || sourceDesc.DepthOrArraySize != 1 || sourceDesc.SampleDesc.Count != 1 ||
+                    (sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) {
+                    Fail("ring texture does not match the destination");
+                    return false;
+                }
             }
             ComPtr<ID3D12Device> outputDevice;
             if (FAILED(output->GetDevice(IID_PPV_ARGS(&outputDevice))) || outputDevice.Get() != device.Get()) {
@@ -325,16 +352,20 @@ namespace OSFUI
         if (!impl.Adopt()) return std::nullopt;
         const auto produced = impl.producer ? impl.producer->GetCompletedValue() : SharedRingDesc::kSharedMemoryProduced;
         if (produced == UINT64_MAX) return std::nullopt;
-        const auto frame = impl.frames->Record(reinterpret_cast<std::uintptr_t>(list), impl.generation, produced);
-        if (!frame || frame->sharedSlot >= impl.ring.size() || !impl.ring[frame->sharedSlot]) return std::nullopt;
+        if (impl.IsSharedMemory() && !impl.EnsureDrawTextures()) return std::nullopt;
+        const auto listId = reinterpret_cast<std::uintptr_t>(list);
+        const auto frame = impl.frames->Record(listId, impl.generation, produced);
+        if (!frame) return std::nullopt;
+        if (frame->sharedSlot >= impl.ring.size() || !impl.ring[frame->sharedSlot]) {
+            impl.frames->DiscardRecorded(listId);
+            return std::nullopt;
+        }
         if (impl.IsSharedMemory()) {
             const auto slot = frame->sharedSlot;
             if (impl.uploadedSerial[slot] != frame->frameIndex) {
                 impl.CopyPixelsToUpload(slot, frame->frameIndex);
-                if (impl.ringState[slot] != D3D12_RESOURCE_STATE_COPY_DEST) {
-                    const auto toCopy = Impl::Transition(impl.ring[slot].Get(), impl.ringState[slot], D3D12_RESOURCE_STATE_COPY_DEST);
-                    list->ResourceBarrier(1, &toCopy);
-                }
+                const auto toCopy = Impl::Transition(impl.ring[slot].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+                list->ResourceBarrier(1, &toCopy);
                 D3D12_TEXTURE_COPY_LOCATION copyDst{};
                 copyDst.pResource = impl.ring[slot].Get();
                 copyDst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -346,12 +377,7 @@ namespace OSFUI
                 list->CopyTextureRegion(&copyDst, 0, 0, 0, &copySrc, nullptr);
                 const auto toSrv = Impl::Transition(impl.ring[slot].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 list->ResourceBarrier(1, &toSrv);
-                impl.ringState[slot] = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
                 impl.uploadedSerial[slot] = frame->frameIndex;
-            } else if (impl.ringState[slot] != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) {
-                const auto toSrv = Impl::Transition(impl.ring[slot].Get(), impl.ringState[slot], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-                list->ResourceBarrier(1, &toSrv);
-                impl.ringState[slot] = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             }
         }
         return DrawFrame{ impl.ring[frame->sharedSlot].Get(), impl.generation, frame->sharedSlot, frame->width, frame->height };
