@@ -169,11 +169,30 @@ namespace
 		CHECK(!surface.Ready() && surface.Idle());
 	}
 
+	void TestSharedMemoryLayoutValidation()
+	{
+		using OSFUI::SharedRingDesc;
+		CHECK(SharedRingDesc::HasValidSharedMemoryLayout(3440, 1440, 4, 13824, 19906560ull));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(0, 16, 4, 256, 4096));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(32, 0, 4, 256, 4096));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(SharedRingDesc::kMaxDimension + 1, 16, 4, (SharedRingDesc::kMaxDimension + 1) * 4u, 1ull << 30));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(32, SharedRingDesc::kMaxDimension + 1, 4, 256, 1ull << 30));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(32, 16, 0, 256, 4096));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(32, 16, static_cast<std::uint32_t>(SharedRingDesc::kMaxSlots + 1), 256, 4096));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(32, 16, 4, 32 * 4 - 1, 4096));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(32, 16, 4, 256, 256 * 16 - 1));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(32, 16, 4, 256, 0));
+		CHECK(!SharedRingDesc::HasValidSharedMemoryLayout(32, 16, 2, 256, ((std::numeric_limits<std::uint64_t>::max)() / 2u) + 1u));
+	}
+
+	template <class ExpectedPixelFn>
 	void ReadbackAndVerify(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12CommandAllocator* allocator,
 		ID3D12GraphicsCommandList* list, ID3D12Fence* fence, UINT64& fenceValue,
-		ID3D12Resource* texture, D3D12_RESOURCE_STATES restingState, std::uint32_t expectedBgra)
+		ID3D12Resource* texture, D3D12_RESOURCE_STATES restingState, ExpectedPixelFn&& expectedPixel)
 	{
 		auto textureDesc = texture->GetDesc();
+		const auto texWidth = static_cast<UINT>(textureDesc.Width);
+		const auto texHeight = textureDesc.Height;
 		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
 		UINT64 bytes{};
 		device->GetCopyableFootprints(&textureDesc, 0, 1, 0, &footprint, nullptr, nullptr, &bytes);
@@ -211,13 +230,38 @@ namespace
 		WaitFor(fence, fenceValue);
 		void* data{};
 		Require(readback->Map(0, nullptr, &data), "map shared-memory readback");
-		for (UINT row = 0; row < height; ++row) {
+		bool allMatch = true;
+		for (UINT row = 0; row < texHeight && allMatch; ++row) {
 			const auto* pixels = reinterpret_cast<const std::uint32_t*>(
 				static_cast<const std::byte*>(data) + footprint.Offset + row * footprint.Footprint.RowPitch);
-			CHECK(std::all_of(pixels, pixels + width, [expectedBgra](auto pixel) { return pixel == expectedBgra; }));
+			for (UINT col = 0; col < texWidth; ++col) {
+				if (pixels[col] != expectedPixel(col, row)) {
+					allMatch = false;
+					break;
+				}
+			}
 		}
+		CHECK(allMatch);
 		const D3D12_RANGE noWrites{};
 		readback->Unmap(0, &noWrites);
+	}
+
+	std::uint32_t PatternPixel(UINT x, UINT y, std::uint32_t frameTag)
+	{
+		return 0xFF000000u | (((y * 13u + frameTag * 37u) & 0xFFu) << 16) |
+			(((x * 7u + frameTag * 19u) & 0xFFu) << 8) |
+			(((x * 3u + y * 5u + frameTag * 11u) & 0xFFu));
+	}
+
+	void UploadPattern(ID3D11DeviceContext* ctx, ID3D11Texture2D* texture, UINT w, UINT h, std::uint32_t frameTag)
+	{
+		std::vector<std::uint32_t> pixels(static_cast<std::size_t>(w) * h);
+		for (UINT y = 0; y < h; ++y) {
+			for (UINT x = 0; x < w; ++x) {
+				pixels[static_cast<std::size_t>(y) * w + x] = PatternPixel(x, y, frameTag);
+			}
+		}
+		ctx->UpdateSubresource(texture, 0, nullptr, pixels.data(), w * 4u, 0);
 	}
 
 	void RunSharedMemory()
@@ -253,20 +297,24 @@ namespace
 		Require(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&drained)), "create completion fence (shm)");
 		UINT64 drainedValue = 0;
 
-		D3D12_HEAP_PROPERTIES defaultHeap{};
-		defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
-		defaultHeap.CreationNodeMask = defaultHeap.VisibleNodeMask = 1;
-		D3D12_RESOURCE_DESC texDesc{};
-		texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-		texDesc.Width = width;
-		texDesc.Height = height;
-		texDesc.DepthOrArraySize = 1;
-		texDesc.MipLevels = 1;
-		texDesc.SampleDesc.Count = 1;
-		texDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-		ComPtr<ID3D12Resource> output;
-		Require(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &texDesc, shader, nullptr, IID_PPV_ARGS(&output)),
-			"create shared-memory destination");
+		const auto createOutput = [&](UINT w, UINT h) {
+			D3D12_HEAP_PROPERTIES defaultHeap{};
+			defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+			defaultHeap.CreationNodeMask = defaultHeap.VisibleNodeMask = 1;
+			D3D12_RESOURCE_DESC texDesc{};
+			texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+			texDesc.Width = w;
+			texDesc.Height = h;
+			texDesc.DepthOrArraySize = 1;
+			texDesc.MipLevels = 1;
+			texDesc.SampleDesc.Count = 1;
+			texDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+			ComPtr<ID3D12Resource> out;
+			Require(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &texDesc, shader, nullptr, IID_PPV_ARGS(&out)),
+				"create shared-memory destination");
+			return out;
+		};
+		auto output = createOutput(width, height);
 
 		auto consumer = std::make_shared<OSFUI::SharedFrameConsumer>();
 		OSFUI::SurfaceFrames surface(consumer);
@@ -283,7 +331,8 @@ namespace
 				const auto announced = msg::FromJson<msg::Textures>(*parsed);
 				CHECK(announced.sharedMemory != 0 && announced.slots.empty() && announced.produceFence == 0);
 				CHECK(announced.slotCount == osfui::browser::kRingSlots);
-				CHECK(announced.rowPitch >= width * 4 && announced.slotBytes >= static_cast<std::uint64_t>(announced.rowPitch) * height);
+				CHECK(OSFUI::SharedRingDesc::HasValidSharedMemoryLayout(
+					announced.width, announced.height, announced.slotCount, announced.rowPitch, announced.slotBytes));
 				OSFUI::SharedRingDesc desc{};
 				desc.sharedMemory = reinterpret_cast<void*>(static_cast<std::uintptr_t>(announced.sharedMemory));
 				desc.slotCount = announced.slotCount;
@@ -301,10 +350,38 @@ namespace
 			return true;
 		}, osfui::browser::TextureRing::Transport::SharedMemory);
 
+		const auto ackReleases = [&] {
+			std::uint32_t count = 0;
+			const auto releases = consumer->TakeReleases();
+			for (std::uint32_t s = 0; s < releases.size(); ++s) {
+				if (releases[s]) {
+					CHECK(producerRing.Acknowledge(s, releases[s]));
+					++count;
+				}
+			}
+			return count;
+		};
+		const auto executeDrawAndVerify = [&](UINT expectedW, UINT expectedH, auto&& expectedPixel) {
+			Require(allocator->Reset(), "reset draw allocator");
+			Require(list->Reset(allocator.Get(), nullptr), "reset draw list");
+			const auto drawn = surface.RecordDraw(list.Get(), device.Get());
+			CHECK(drawn.has_value() && drawn->texture != nullptr && drawn->width == expectedW && drawn->height == expectedH);
+			Require(list->Close(), "close draw list");
+			ID3D12CommandList* drawLists[]{ list.Get() };
+			queue->ExecuteCommandLists(1, drawLists);
+			const std::array<std::uintptr_t, 1> drawIds{ reinterpret_cast<std::uintptr_t>(list.Get()) };
+			Require(queue->Signal(drained.Get(), ++drainedValue), "drain draw");
+			consumer->Submitted(drawIds, reinterpret_cast<std::uintptr_t>(queue.Get()), drainedValue);
+			WaitFor(drained.Get(), drainedValue);
+			consumer->Completed(reinterpret_cast<std::uintptr_t>(queue.Get()), drainedValue);
+			ReadbackAndVerify(device.Get(), queue.Get(), allocator.Get(), list.Get(), drained.Get(), drainedValue,
+				drawn->texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, expectedPixel);
+		};
+
 		// Frame 1: clear to distinct RGBA (0x33, 0x66, 0x99, 0xFF) -> BGRA 0xFF336699 (B=0x99, G=0x66, R=0x33, A=0xFF).
 		CHECK(!producerRing.Ensure(width, height).has_value());
 		const auto slot1 = producerRing.Acquire();
-		CHECK(slot1.has_value());
+		CHECK(slot1.has_value() && *slot1 == 0);
 		{
 			ComPtr<ID3D11RenderTargetView> rtv;
 			Require(d3d11->CreateRenderTargetView(producerRing.Texture(*slot1), nullptr, &rtv), "create D3D11 RTV 1");
@@ -313,52 +390,64 @@ namespace
 			CHECK(!producerRing.Publish(*slot1, 1, true).has_value());
 		}
 
-		// CopyTo path (World Screens)
+		// CopyTo path first (World Screens — verifies CopyTo works without allocating local draw textures).
 		const auto copy1 = surface.Copy(output.Get(), 1, queue.Get());
 		CHECK(!copy1.failed && copy1.submitted == 1);
 		Require(queue->Signal(drained.Get(), ++drainedValue), "drain copy1");
 		WaitFor(drained.Get(), drainedValue);
 		CHECK(surface.Idle() && surface.Ready());
 		ReadbackAndVerify(device.Get(), queue.Get(), allocator.Get(), list.Get(), drained.Get(), drainedValue,
-			output.Get(), shader, 0xFF336699u);
+			output.Get(), shader, [](UINT, UINT) { return 0xFF336699u; });
 
-		// RecordDraw path (Fullscreen surface / local D3D12 SRV upload)
-		Require(allocator->Reset(), "reset draw allocator");
-		Require(list->Reset(allocator.Get(), nullptr), "reset draw list");
-		const auto drawn = surface.RecordDraw(list.Get(), device.Get());
-		CHECK(drawn.has_value() && drawn->texture != nullptr && drawn->width == width && drawn->height == height);
-		Require(list->Close(), "close draw list");
-		ID3D12CommandList* drawLists[]{ list.Get() };
-		queue->ExecuteCommandLists(1, drawLists);
-		const std::array<std::uintptr_t, 1> drawIds{ reinterpret_cast<std::uintptr_t>(list.Get()) };
-		Require(queue->Signal(drained.Get(), ++drainedValue), "drain draw1");
-		consumer->Submitted(drawIds, reinterpret_cast<std::uintptr_t>(queue.Get()), drainedValue);
-		WaitFor(drained.Get(), drainedValue);
-		consumer->Completed(reinterpret_cast<std::uintptr_t>(queue.Get()), drainedValue);
-		ReadbackAndVerify(device.Get(), queue.Get(), allocator.Get(), list.Get(), drained.Get(), drainedValue,
-			drawn->texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, 0xFF336699u);
+		// RecordDraw path (Fullscreen surface — lazily allocates local D3D12 SRV textures).
+		executeDrawAndVerify(width, height, [](UINT, UINT) { return 0xFF336699u; });
 
-		// Frame 2: acknowledge released slots and verify a new frame updates pixels cleanly.
-		const auto releases = consumer->TakeReleases();
-		for (std::uint32_t s = 0; s < releases.size(); ++s) {
-			if (releases[s]) CHECK(producerRing.Acknowledge(s, releases[s]));
+		// Wrap past kRingSlots with non-uniform per-(x, y) patterns to verify row-pitch stride,
+		// release acknowledgements, and slot-0 reuse on both Copy() and RecordDraw().
+		std::uint32_t totalAcked = 0;
+		bool reusedSlot0 = false;
+		std::uint64_t expectedSubmitted = 1;
+		for (std::uint32_t frameTag = 2; frameTag <= osfui::browser::kRingSlots + 2; ++frameTag) {
+			totalAcked += ackReleases();
+			const auto slot = producerRing.Acquire();
+			CHECK(slot.has_value());
+			if (*slot == 0) reusedSlot0 = true;
+			UploadPattern(d3d11Ctx.Get(), producerRing.Texture(*slot), width, height, frameTag);
+			CHECK(!producerRing.Publish(*slot, 1, true).has_value());
+			const auto copy = surface.Copy(output.Get(), 1, queue.Get());
+			CHECK(!copy.failed && copy.submitted == ++expectedSubmitted);
+			Require(queue->Signal(drained.Get(), ++drainedValue), "drain copy loop");
+			WaitFor(drained.Get(), drainedValue);
+			CHECK(surface.Idle() && surface.Ready());
+			const auto pattern = [frameTag](UINT x, UINT y) { return PatternPixel(x, y, frameTag); };
+			ReadbackAndVerify(device.Get(), queue.Get(), allocator.Get(), list.Get(), drained.Get(), drainedValue,
+				output.Get(), shader, pattern);
+			if (*slot == 0) {
+				executeDrawAndVerify(width, height, pattern);
+			}
 		}
-		const auto slot2 = producerRing.Acquire();
-		CHECK(slot2.has_value());
-		{
-			ComPtr<ID3D11RenderTargetView> rtv;
-			Require(d3d11->CreateRenderTargetView(producerRing.Texture(*slot2), nullptr, &rtv), "create D3D11 RTV 2");
-			constexpr float color2[]{ 0.0f, 1.0f, 0.0f, 1.0f };
-			d3d11Ctx->ClearRenderTargetView(rtv.Get(), color2);
-			CHECK(!producerRing.Publish(*slot2, 1, true).has_value());
-		}
-		const auto copy2 = surface.Copy(output.Get(), 1, queue.Get());
-		CHECK(!copy2.failed && copy2.submitted == 2);
-		Require(queue->Signal(drained.Get(), ++drainedValue), "drain copy2");
+		CHECK(totalAcked >= osfui::browser::kRingSlots);
+		CHECK(reusedSlot0);
+
+		// Resize to a different non-64-aligned dimension (50x12 -> 200-byte rows inside 256-byte pitch)
+		// and verify adoption, Copy(), and RecordDraw() after ring replacement.
+		constexpr UINT resizedWidth = 50, resizedHeight = 12;
+		auto resizedOutput = createOutput(resizedWidth, resizedHeight);
+		CHECK(!producerRing.Ensure(resizedWidth, resizedHeight).has_value());
+		const auto resizedSlot = producerRing.Acquire();
+		CHECK(resizedSlot.has_value() && *resizedSlot == 0);
+		constexpr std::uint32_t resizeTag = 99;
+		UploadPattern(d3d11Ctx.Get(), producerRing.Texture(*resizedSlot), resizedWidth, resizedHeight, resizeTag);
+		CHECK(!producerRing.Publish(*resizedSlot, 1, true).has_value());
+		const auto copyResized = surface.Copy(resizedOutput.Get(), 2, queue.Get());
+		CHECK(!copyResized.failed && copyResized.submitted == ++expectedSubmitted);
+		Require(queue->Signal(drained.Get(), ++drainedValue), "drain resized copy");
 		WaitFor(drained.Get(), drainedValue);
 		CHECK(surface.Idle() && surface.Ready());
+		const auto resizedPattern = [](UINT x, UINT y) { return PatternPixel(x, y, resizeTag); };
 		ReadbackAndVerify(device.Get(), queue.Get(), allocator.Get(), list.Get(), drained.Get(), drainedValue,
-			output.Get(), shader, 0xFF00FF00u);
+			resizedOutput.Get(), shader, resizedPattern);
+		executeDrawAndVerify(resizedWidth, resizedHeight, resizedPattern);
 
 		producerRing.Detach();
 		consumer->Disconnect();
@@ -369,6 +458,7 @@ namespace
 int main()
 {
 	try {
+		TestSharedMemoryLayoutValidation();
 		Run();
 		RunSharedMemory();
 	} catch (const std::exception& e) {
