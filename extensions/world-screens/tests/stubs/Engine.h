@@ -64,14 +64,9 @@ namespace REL {
     template<class T> class Relocation {
     public:
         explicit Relocation(ID) {}
-        std::uintptr_t address() const { return 0x35ABA0; }
         void operator()(RE::TESObjectREFR** ref) const { BindingTest::Enqueue(ref); }
     };
 }
 namespace REX {
-    struct FModule {
-        static FModule GetExecutingModule() { return {}; }
-        std::uintptr_t GetBaseAddress() const { return 0; }
-    };
     template<class... Args> void INFO(const char*, Args&&...) {}
 }

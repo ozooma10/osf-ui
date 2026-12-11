@@ -1,6 +1,5 @@
 #include "World/ScreenMaterial.h"
 #include "RE/N/NiNode.h"
-#include "REX/FModule.h"
 
 namespace OSFUI::ScreenMaterial
 {
@@ -26,18 +25,6 @@ namespace OSFUI::ScreenMaterial
 		}
 	}
 
-	bool Supported()
-	{
-		static const bool supported = [] {
-			const auto module = REX::FModule::GetExecutingModule();
-			return module.GetFileVersion() == REL::Version(1, 16, 244, 0) &&
-				REL::Relocation<MakeKey>{ REL::ID(137049) }.address() == module.GetBaseAddress() + 0x27D7580 &&
-				REL::Relocation<FindMaterial>{ REL::ID(129165) }.address() == module.GetBaseAddress() + 0x24D47C0 &&
-				REL::Relocation<SetMaterial>{ REL::ID(147289) }.address() == module.GetBaseAddress() + 0x2BDAF10;
-		}();
-		return supported;
-	}
-
 	bool FullUV(RE::NiAVObject* a_root)
 	{
 		unsigned visited{};
@@ -47,21 +34,24 @@ namespace OSFUI::ScreenMaterial
 
 	bool Apply(RE::NiAVObject* a_root, std::string_view a_materialPath)
 	{
-		if (!Supported() || !a_materialPath.starts_with("materials/") || a_materialPath.size() >= 260) return false;
+		if (!a_materialPath.starts_with("materials/") || a_materialPath.size() >= 260) return false;
 		unsigned visited{};
 		auto* geometry = FindScreen(a_root, visited);
 		if (!geometry) return false;
+		static const REL::Relocation<MakeKey> makeKey{ REL::ID(137049) };
+		static const REL::Relocation<FindMaterial> findMaterial{ REL::ID(129165) };
+		static const REL::Relocation<SetMaterial> setMaterial{ REL::ID(147289) };
 		ResourceKey key;
-		REL::Relocation<MakeKey>{ REL::ID(137049) }(&key, std::string(a_materialPath).c_str());
+		makeKey(&key, std::string(a_materialPath).c_str());
 		std::uint32_t material{};
-		REL::Relocation<FindMaterial>{ REL::ID(129165) }(&material, &key);
+		findMaterial(&material, &key);
 		if (!material) {
 			REX::ERROR("ScreenMaterial: missing {}", a_materialPath);
 			return false;
 		}
 		// Same setter as ApplyMaterialVisitor (863c00). No optional parameter
 		// override; its third register passes through unused in 247e5e0.
-		REL::Relocation<SetMaterial>{ REL::ID(147289) }(geometry, material);
+		setMaterial(geometry, material);
 		const bool applied = Current(a_root) == material;
 		REX::INFO("ScreenMaterial: applied {} id {} verified {}", a_materialPath, material, applied);
 		return applied;
@@ -71,7 +61,7 @@ namespace OSFUI::ScreenMaterial
 	{
 		unsigned visited{};
 		auto* geometry = FindScreen(a_root, visited);
-		if (!geometry || !Supported()) return 0;
+		if (!geometry) return 0;
 		std::uintptr_t entry{};
 		std::memcpy(&entry, static_cast<std::byte*>(geometry) + 0x170, sizeof(entry));
 		// 247e5e0 keys the LOD material entry by the MaterialDB ID;
@@ -87,8 +77,9 @@ namespace OSFUI::ScreenMaterial
 	{
 		unsigned visited{};
 		auto* geometry = FindScreen(a_root, visited);
-		if (!geometry || !a_id || !Supported()) return false;
-		REL::Relocation<SetMaterial>{ REL::ID(147289) }(geometry, a_id);
+		if (!geometry || !a_id) return false;
+		static const REL::Relocation<SetMaterial> setMaterial{ REL::ID(147289) };
+		setMaterial(geometry, a_id);
 		return Current(a_root) == a_id;
 	}
 }

@@ -1,7 +1,6 @@
 #include "World/ScreenBindingRuntime.h"
 #include "World/ScreenBindings.h"
 #include "World/ScreenFormId.h"
-#include "World/ScreenMaterial.h"
 #include "Extension.h"
 #include "RE/E/Events.h"
 #include "RE/T/TESDataHandler.h"
@@ -9,11 +8,13 @@
 #include "RE/T/TESObjectACTI.h"
 #include "Core/StringUtil.h"
 #include "Core/Json.h"
+#include <atomic>
 #include <charconv>
+#include <cstring>
 #include <optional>
 #include <string_view>
+#include "REL/ASM.h"
 #include "REL/Trampoline.h"
-#include "REX/FModule.h"
 
 namespace OSFUI::ScreenBindingRuntime
 {
@@ -24,10 +25,9 @@ namespace OSFUI::ScreenBindingRuntime
         std::vector<std::string> viewIds;
         using Setup = void (*)(RE::TESForm*, RE::TESObjectREFR*, RE::NiPointer<RE::NiAVObject>*, std::uintptr_t);
         using LoadModel = void (*)(RE::TESForm*, RE::TESObjectREFR*, RE::NiPointer<RE::NiAVObject>*, RE::NiPointer<RE::NiAVObject>*, bool, float, void*);
-        Setup setup{};
-        LoadModel load{};
+        std::atomic<Setup> setup{};
+        std::atomic<LoadModel> load{};
         thread_local RE::NiAVObject* cached{};
-        template<class T> T Read(std::uintptr_t address) { T value; std::memcpy(&value,reinterpret_cast<void*>(address),sizeof(value)); return value; }
 
         struct LoadedSlot { ScreenFormId::Tier tier; std::uint32_t slot; };
 
@@ -116,7 +116,7 @@ namespace OSFUI::ScreenBindingRuntime
 
         void SetupHook(RE::TESForm* base, RE::TESObjectREFR* ref, RE::NiPointer<RE::NiAVObject>* root, std::uintptr_t context)
         {
-            setup(base,ref,root,context);
+            setup.load(std::memory_order_acquire)(base,ref,root,context);
             if (root && *root) {
                 try { ScreenBindings::OnSetup(ref,root->get(),cached); }
                 catch (const std::exception& e) { REX::ERROR("ScreenBindingRuntime: setup failed: {}",e.what()); }
@@ -127,7 +127,7 @@ namespace OSFUI::ScreenBindingRuntime
         {
             struct Restore { RE::NiAVObject* saved; ~Restore() { cached=saved; } } restore{cached};
             cached=source ? source->get() : nullptr;
-            load(base,ref,source,root,flag,scale,context);
+            load.load(std::memory_order_acquire)(base,ref,source,root,flag,scale,context);
         }
         class SessionSink final : public RE::BSTEventSink<RE::TESFormDeleteEvent>,
             public RE::BSTEventSink<RE::TESFormIDRemapEvent>, public RE::BSTEventSink<RE::SaveLoadEvent>,
@@ -158,42 +158,34 @@ namespace OSFUI::ScreenBindingRuntime
     void Configure(std::vector<std::string> views) { viewIds=std::move(views); }
     void Install()
     {
-        // Never install two owners of the same hook during the original fixture.
-        const auto module=REX::FModule::GetExecutingModule();
-        if (!ScreenMaterial::Supported()) return;
-        const auto image=module.GetBaseAddress();
+        if (installed) return;
         REL::Relocation<std::uintptr_t> table{REL::ID(411455)};
-        const auto expected=REL::Relocation<std::uintptr_t>{REL::ID(61019)}.address();
-        const auto site=REL::Relocation<std::uintptr_t>{REL::ID(61026)}.address()+0xBE;
-        const auto target=REL::Relocation<std::uintptr_t>{REL::ID(61018)}.address();
-        if (table.address()!=image+0x4B839C0 || expected!=image+0xA6F500 ||
-            Read<std::uintptr_t>(table.address()+0x408)!=expected || site!=image+0xA70E6E ||
-            target!=image+0xA6E500 || Read<std::uint8_t>(site)!=0xE8 || site+5+Read<std::int32_t>(site+1)!=target) {
-            REX::ERROR("ScreenBindingRuntime: appearance hook gate failed"); return;
+        const auto expectedSetup = REL::Relocation<std::uintptr_t>{REL::ID(61019)}.address();
+        const auto site = REL::Relocation<std::uintptr_t>{REL::ID(61026)}.address() + 0xBE;
+        const auto expectedLoad = REL::Relocation<std::uintptr_t>{REL::ID(61018)}.address();
+        std::uintptr_t currentSetup{};
+        std::memcpy(&currentSetup, reinterpret_cast<const void*>(table.address() + sizeof(void*) * 0x81), sizeof(currentSetup));
+        if (currentSetup != expectedSetup ||
+            *reinterpret_cast<const std::uint8_t*>(site) != 0xE8 ||
+            REL::ASM::CALL5::TARGET(site) != expectedLoad) {
+            REX::ERROR("ScreenBindingRuntime: unexpected appearance hook target; screen binding disabled");
+            return;
         }
-        setup=reinterpret_cast<Setup>(expected);
-        load=reinterpret_cast<LoadModel>(target);
-        REL::GetTrampoline().write_call<5>(site,&LoadHook);
-        table.write_vfunc(0x81,&SetupHook);
-        installed=true;
+        // Publish originals before patching so concurrent callers never observe null pointers.
+        load.store(reinterpret_cast<LoadModel>(expectedLoad), std::memory_order_release);
+        setup.store(reinterpret_cast<Setup>(expectedSetup), std::memory_order_release);
+        REL::GetTrampoline().write_call<5>(site, &LoadHook);
+        table.write_vfunc(0x81, &SetupHook);
+        installed = true;
     }
     void OnDataLoaded()
     {
         if (!installed) return;
-        const auto image=REX::FModule::GetExecutingModule().GetBaseAddress();
-        if (REL::Relocation<std::uintptr_t>{REL::ID(64137)}.address()!=image+0xB99D20 ||
-            REL::Relocation<std::uintptr_t>{REL::ID(64138)}.address()!=image+0xB99D90 ||
-            REL::Relocation<std::uintptr_t>{REL::ID(82710)}.address()!=image+0x12EDC50) return;
         auto* deleted=RE::TESFormDeleteEvent::GetEventSource();
         auto* remapped=RE::TESFormIDRemapEvent::GetEventSource();
         auto* saved=RE::SaveLoadEvent::GetEventSource();
         auto* loaded=RE::TESLoadGameEvent::GetEventSource();
-        if (reinterpret_cast<std::uintptr_t>(deleted)!=image+0x5977EA0 ||
-            reinterpret_cast<std::uintptr_t>(remapped)!=image+0x5977EC8 ||
-            reinterpret_cast<std::uintptr_t>(saved)!=image+0x61EEA40 || !loaded ||
-            Read<std::uintptr_t>(reinterpret_cast<std::uintptr_t>(deleted))!=image+0x4B981B0 ||
-            Read<std::uintptr_t>(reinterpret_cast<std::uintptr_t>(remapped))!=image+0x4B98180 ||
-            Read<std::uintptr_t>(reinterpret_cast<std::uintptr_t>(saved))!=image+0x4C448D0) return;
+        if (!deleted || !remapped || !saved || !loaded) return;
         auto bases = RegisteredBases();
         if (bases.empty()) return;
         static SessionSink sink;
