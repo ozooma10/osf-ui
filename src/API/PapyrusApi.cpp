@@ -90,8 +90,6 @@ namespace OSFUI::API::Papyrus
 			bool                                                sessionReset{ false };
 			// Set during a world-replacing load; VM dispatch refused until TESLoadGameEvent or load failure.
 			std::atomic_bool                                    suspended{ false };
-			// Raised on the first BindNatives() so only VM #2+ triggers a VM-reset session clear.
-			std::atomic_bool                                    vmBoundOnce{ false };
 		};
 
 		ProcessState& State()
@@ -838,10 +836,8 @@ namespace OSFUI::API::Papyrus
 		// GameVM is reconstructed on game resets (Unity, Creations reload, exit to main menu,
 		// ForceReset); always re-bind even if the allocator reuses the previous VM address,
 		// and clear stale script registrations from the destroyed VM (Unity bypasses LoadGame/MainMenu).
-		if (State().vmBoundOnce.exchange(true, std::memory_order_acq_rel)) {
-			ClearRegistrations("VM reset");
-			SetSuspended(false, "VM reset");
-		}
+		ClearRegistrations("VM reset");
+		SetSuspended(false, "VM reset");
 		BindNativeMethods(&a_vm);
 		Compat::V1::Papyrus::BindNatives(a_vm);
 	}
