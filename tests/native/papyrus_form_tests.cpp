@@ -93,6 +93,7 @@ int main()
 	API::Papyrus::Install();
 	CHECK(vm->natives.empty());
 	API::Papyrus::BindNatives(*vm);
+	CHECK(!API::Papyrus::TakePendingBatch().sessionReset);  // initial boot does not emit a spurious VM reset
 	CHECK(!vm->nativeScripts.empty());
 	for (const auto& [name, scripts] : vm->nativeScripts) {
 		CHECK(scripts == std::vector<std::string>{ "OSFUI" });
@@ -108,6 +109,7 @@ int main()
 	API::Papyrus::Install();
 	CHECK(vm->natives.empty());
 	API::Papyrus::BindNatives(*vm);
+	CHECK(API::Papyrus::TakePendingBatch().sessionReset);  // subsequent VM reconstruction clears session state
 	CHECK(vm->natives.contains("SetState"));
 	CHECK(vm->natives.contains("SetStateForms"));
 	CHECK(vm->natives.contains("ReplyForms"));
