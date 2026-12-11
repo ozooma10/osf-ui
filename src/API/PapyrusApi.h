@@ -18,7 +18,7 @@ namespace OSFUI::API::Papyrus
 	// Block page requests from calling this platform script directly.
 	inline constexpr std::string_view kPlatformScriptName = "OSFUI";
 
-	// Once per process. Normally called from the GameVM ctor hook; Install() is the fallback.
+	// Per GameVM construction. Normally called from the GameVM ctor hook; Install() is the fallback.
 	void BindNatives(RE::BSScript::IVirtualMachine& a_vm);
 
 	// Runtime update; idempotent. Binds natives if unbound and installs the session sinks.

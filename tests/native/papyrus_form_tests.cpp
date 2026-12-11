@@ -98,6 +98,17 @@ int main()
 	CHECK(vm->natives.contains("SetState"));
 	CHECK(vm->natives.contains("SetStateForms"));
 	CHECK(vm->natives.contains("ReplyForms"));
+
+	// Simulate a GameVM reset (including same-address reuse): BindNatives must re-register
+	// unconditionally instead of being blocked by a one-shot flag, while Install() stays a fallback.
+	vm->natives.clear();
+	vm->nativeScripts.clear();
+	API::Papyrus::Install();
+	CHECK(vm->natives.empty());
+	API::Papyrus::BindNatives(*vm);
+	CHECK(vm->natives.contains("SetState"));
+	CHECK(vm->natives.contains("SetStateForms"));
+	CHECK(vm->natives.contains("ReplyForms"));
 	CHECK(vm->natives.contains("EmitEvent"));
 	CHECK(!vm->natives.contains("GetFormById"));
 	CHECK(!vm->natives.contains("GetFormsById"));

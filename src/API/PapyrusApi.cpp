@@ -846,11 +846,11 @@ namespace OSFUI::API::Papyrus
 
 	void BindNatives(PapVM& a_vm)
 	{
-		if (State().nativesBound.exchange(true, std::memory_order_acq_rel)) {
-			return;
-		}
+		// GameVM is reconstructed on game resets (Unity, Creations reload, exit to main menu,
+		// ForceReset); always re-bind even if the allocator reuses the previous VM address.
 		BindNativeMethods(&a_vm);
 		Compat::V1::Papyrus::BindNatives(a_vm);
+		State().nativesBound.store(true, std::memory_order_release);
 	}
 
 	void Install()
