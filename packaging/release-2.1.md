@@ -1,4 +1,34 @@
+# OSF UI 2.1.1 release record — December 11, 2026
+
+Both OSF UI 2.1.1 editions were rebuilt from clean source `d5313583` and published to the GitHub release [`v2.1.1`](https://github.com/ozooma10/osf-ui/releases/tag/v2.1.1) on December 11, replacing the archives first published from `6b7084a7` earlier that day. The `v2.1.1` tag points at `d5313583`. On top of the `v2.1.0` tag (`727b4853`), 2.1.1 adds the Wine/Proton shared-memory frame ring for the CEF host, the last-row shared-memory copy bounds fix, the default-adapter fallback for multi-GPU Proton setups, Papyrus native re-binding and registration cleanup on `GameVM` reconstruction with load suspension kept across it, and browser-host protocol 10. **In-game acceptance has not been recorded for the `d5313583` archives.**
+
+## Current release packages (`d5313583`)
+
+| Package | Bytes | Source commit | ZIP SHA-256 |
+| --- | ---: | --- | --- |
+| `OSF-UI-v2.1.1-webview2.zip` | 1,533,257 | `d5313583` | `4801234787A6C76D0657B8BF4017F7E501993C3AA40A16324FFF12E03DC333A4` |
+| `OSF-UI-v2.1.1-cef.zip` | 185,351,915 | `d5313583` | `375E917F30EECEC03B031B2813A8326A0B0C31068E32B0EDE5A49A92177CBB5D` |
+
+Both archives were built from clean source `d5313583c7da10f295a09160342cfa4af003e14c` via `tools/package.ps1 -Backend both -Tag '' -RequireClean -OutDir dist/2.1.1-d5313583` and contain byte-identical scripts and shared assets (`Scripts/OSFUI.pex` SHA-256 `2bcbd6f4a4aebe97dfddb6d0be9886842ac33d4188432338cc7637897e3fb7e2`). The ZIPs, manifests, and checksums are in `dist/2.1.1-d5313583/`.
+
+Both editions require SFSE, Address Library, and OSF Settings 1.3.1 or a compatible newer release. WebView2 also requires the Microsoft Edge WebView2 Evergreen Runtime; CEF bundles its runtime and is the edition for Linux/Proton and Steam Deck.
+
+## 2.1.1 validation results
+
+| Validation | Revision | Result |
+| --- | --- | --- |
+| Package ownership and compiled binary contracts (`tests/package/test-package.ps1`) | `d5313583` | Passed on both editions, including 59 compiled Papyrus Global Native signatures and modern/legacy export contracts |
+| Package rejection checks (`tests/package/backend_payload_tests.ps1`) | `d5313583` | **10/10** passed |
+| Desktop native tests (`xmake test`) | `d5313583` | **82/82** passed |
+| Web tests (`node --test tests/native/*.cjs extensions/world-screens/tests/*.mjs`) | `d5313583` | **31/31** passed; the 2 AISS/Stock Exchange tests that need externally installed mods were skipped |
+| Packaged UI in-game acceptance | `d5313583` | Not recorded |
+| Dependent Nexus mods (`tests/consumers`) | `d5313583` | Not rerun for 2.1.1 |
+
+The Linux/Proton shared-memory path, physical controllers, IME input, Luma/HDR, and frame generation have no recorded in-game verification for these archives.
+
 # OSF UI 2.1.0 & OSF Settings 1.2.0 release record — December 9, 2026
+
+The remainder of this file is the 2.1.0 record, kept unchanged.
 
 Both OSF UI 2.1.0 editions were rebuilt from clean source `cab79f05`, which adds the restored 1.x Papyrus settings getters (`OSFUI.GetBool`, `GetInt`, `GetFloat`, `GetString`, read from OSF Settings) to `014b4fa4`'s post-`dfa5d50e` lifecycle, pacing, stability, FocusMenu ABI/refcount, hook teardown order, and WebView2 teardown re-entrancy fixes, and passed full desktop, binary-contract, package, and dependent-mod verification. **In-game acceptance passed on the `cab79f05` archives** (all seven WebView2 and CEF cases, December 9) with OSF Settings 1.2.0 (`d8bd3634`) on Starfield 1.16.244.0 (stock graphics). Publish **OSF Settings 1.2.0** before or alongside **OSF UI 2.1.0**.
 
