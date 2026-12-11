@@ -2,7 +2,7 @@
 
 A web view framework for Starfield.
 
-OSF UI **2.1.0** supports 2 different backends, WebView2 and CEF. See [Runtime](#runtime) for edition requirements.
+OSF UI **2.1.1** supports 2 different backends, WebView2 and CEF. See [Runtime](#runtime) for edition requirements.
 
 **Making a mod with OSF UI? Start with the [authoring guide](docs/authoring.md).**
 
