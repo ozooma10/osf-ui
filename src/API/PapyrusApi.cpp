@@ -836,8 +836,9 @@ namespace OSFUI::API::Papyrus
 		// GameVM is reconstructed on game resets (Unity, Creations reload, exit to main menu,
 		// ForceReset); always re-bind even if the allocator reuses the previous VM address,
 		// and clear stale script registrations from the destroyed VM (Unity bypasses LoadGame/MainMenu).
+		// Keep suspended untouched: a world-replacing SaveLoadEvent::kBegin may still be in flight
+		// until TESLoadGameEvent, load failure, or MainMenu completes the transition.
 		ClearRegistrations("VM reset");
-		SetSuspended(false, "VM reset");
 		BindNativeMethods(&a_vm);
 		Compat::V1::Papyrus::BindNatives(a_vm);
 	}

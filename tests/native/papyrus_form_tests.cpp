@@ -338,6 +338,17 @@ int main()
 	API::Papyrus::BindNatives(*vm);
 	CHECK(API::Papyrus::TakePendingBatch().sessionReset);
 	CHECK(!API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
+	CHECK(registerSend(*vm, 0, {}, "FormSink", "T.Forms", "inspect") == 1);
+	CHECK(API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
+
+	// A GameVM reconstruction during a world-replacing SaveLoadEvent::kBegin must not lift suspension early.
+	RE::SaveLoadEvent::GetEventSource()->Notify(RE::SaveLoadEvent{ RE::SaveLoadEvent::OpType::kLoad, RE::SaveLoadEvent::Status::kBegin });
+	API::Papyrus::BindNatives(*vm);
+	CHECK(API::Papyrus::TakePendingBatch().sessionReset);
+	CHECK(API::Papyrus::DispatchStaticFunction("FormSink", "Ping", {}) == API::Papyrus::StaticDispatchResult::kVmUnavailable);
+	RE::TESLoadGameEvent::GetEventSource()->Notify(RE::TESLoadGameEvent{});
+	CHECK(API::Papyrus::TakePendingBatch().sessionReset);
+	CHECK(API::Papyrus::DispatchStaticFunction("FormSink", "Ping", {}) == API::Papyrus::StaticDispatchResult::kQueued);
 
 	std::fprintf(stderr, "papyrus_form_tests: %d checks, %d failures\n", g_checks, g_failures);
 	return g_failures;
