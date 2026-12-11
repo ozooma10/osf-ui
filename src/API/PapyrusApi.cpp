@@ -90,7 +90,6 @@ namespace OSFUI::API::Papyrus
 			bool                                                sessionReset{ false };
 			// Set during a world-replacing load; VM dispatch refused until TESLoadGameEvent or load failure.
 			std::atomic_bool                                    suspended{ false };
-			std::atomic_bool                                    nativesBound{ false };
 		};
 
 		ProcessState& State()
@@ -765,18 +764,6 @@ namespace OSFUI::API::Papyrus
 			REX::INFO("PapyrusApi: natives bound on script '{}'", kPlatformScriptName);
 		}
 
-		bool TryBindNatives()
-		{
-			if (State().nativesBound.load(std::memory_order_acquire)) {
-				return true;
-			}
-			if (auto* gameVM = RE::GameVM::GetSingleton(); gameVM && gameVM->GetVM()) {
-				BindNatives(*gameVM->GetVM());
-				return true;
-			}
-			return false;
-		}
-
 		// Entries hold no VM references, so clearing them is safe after a game load.
 		void ClearRegistrations(std::string_view a_reason)
 		{
@@ -850,15 +837,10 @@ namespace OSFUI::API::Papyrus
 		// ForceReset); always re-bind even if the allocator reuses the previous VM address.
 		BindNativeMethods(&a_vm);
 		Compat::V1::Papyrus::BindNatives(a_vm);
-		State().nativesBound.store(true, std::memory_order_release);
 	}
 
 	void Install()
 	{
-		// Fallback if the bind hook missed: the VM exists by data load, but scripts may already have run.
-		if (!TryBindNatives()) {
-			REX::ERROR("PapyrusApi: GameVM unavailable at install; OSFUI natives not bound");
-		}
 		static bool s_sinkInstalled = false;
 		if (!s_sinkInstalled) {
 			if (auto* src = RE::TESLoadGameEvent::GetEventSource()) {

@@ -141,6 +141,7 @@ int main()
     };
     auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
     API::Papyrus::Install();
+    API::Papyrus::BindNatives(*vm);
     // any_cast verifies the exact compiled native signatures, including void vs bool.
     const auto setFloats = vm->GetNative<void (*)(IVM&, std::uint32_t, std::monostate, Str, Str, std::vector<float>)>("SetViewFloats");
     const auto setInts = vm->GetNative<void (*)(IVM&, std::uint32_t, std::monostate, Str, Str, std::vector<std::int32_t>)>("SetViewInts");

@@ -121,12 +121,12 @@ namespace OSFUI::Plugin
 		// abort OnLoad with UiPass left installed.
 		try {
 			if (!API::Papyrus::InstallBindHook()) {
-				REX::WARN("{}: Papyrus bind hook unavailable; natives bind on the first UI tick after data load instead", kPluginName);
+				REX::ERROR("{}: Papyrus bind hook unavailable; OSFUI Papyrus natives will not be bound", kPluginName);
 			}
 		} catch (const std::exception& e) {
-			REX::WARN("{}: Papyrus bind hook threw ({}); natives bind on the first UI tick after data load instead", kPluginName, e.what());
+			REX::ERROR("{}: Papyrus bind hook threw ({}); OSFUI Papyrus natives will not be bound", kPluginName, e.what());
 		} catch (...) {
-			REX::WARN("{}: Papyrus bind hook threw unknown exception; natives bind on the first UI tick after data load instead", kPluginName);
+			REX::ERROR("{}: Papyrus bind hook threw unknown exception; OSFUI Papyrus natives will not be bound", kPluginName);
 		}
 		try {
 			if (const auto* messaging = SFSE::GetMessagingInterface()) {

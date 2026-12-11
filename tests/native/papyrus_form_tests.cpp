@@ -91,6 +91,8 @@ int main()
 
 	auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 	API::Papyrus::Install();
+	CHECK(vm->natives.empty());
+	API::Papyrus::BindNatives(*vm);
 	CHECK(!vm->nativeScripts.empty());
 	for (const auto& [name, scripts] : vm->nativeScripts) {
 		CHECK(scripts == std::vector<std::string>{ "OSFUI" });
@@ -100,7 +102,7 @@ int main()
 	CHECK(vm->natives.contains("ReplyForms"));
 
 	// Simulate a GameVM reset (including same-address reuse): BindNatives must re-register
-	// unconditionally instead of being blocked by a one-shot flag, while Install() stays a fallback.
+	// unconditionally while Install() only manages session sinks.
 	vm->natives.clear();
 	vm->nativeScripts.clear();
 	API::Papyrus::Install();
