@@ -10,7 +10,6 @@ namespace OSFUI::WorldAssets {
 }
 namespace OSFUI::ScreenMaterial {
     bool materialAvailable = true;
-    bool Supported() { return true; }
     bool FullUV(RE::NiAVObject* root) { return root->fullUV; }
     std::uint32_t Current(RE::NiAVObject* root) { return root->material; }
     bool ApplyID(RE::NiAVObject* root, std::uint32_t id) { ++BindingTest::applied; root->material=id; return true; }

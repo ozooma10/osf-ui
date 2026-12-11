@@ -25,9 +25,10 @@ engine-facing output textures, supported material replacement, reference binding
 their game-session lifetime. Content mods own plugins, meshes, generated materials,
 web pages, placement, activation rules, and gameplay state.
 
-The current engine hooks are gated to **Starfield 1.16.244.0** and the verified address
-and call-site checks in the source. This is not a generic replacement for every vanilla
-display. Supported targets are registered ACTI bases using DisplayScreen5, or authored
+The engine hooks resolve through Address Library and verify their expected call sites and
+vtable slot before patching, disabling the extension if a game update shifts them (some
+internal struct offsets remain layout-dependent). This is not a generic replacement for
+every vanilla display. Supported targets are registered ACTI bases using DisplayScreen5, or authored
 full-UV screen geometry under `osfui/screens/`. A reference must have a proven private
 geometry instance and original material before binding succeeds. Catalogs resolve full,
 medium and small (light) plugins; `formId` is always the author-time local ID and the

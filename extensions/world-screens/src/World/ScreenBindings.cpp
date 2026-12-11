@@ -81,7 +81,7 @@ namespace OSFUI::ScreenBindings
             if (binding.token && view != viewIndices.end()) ++counts[view->second];
         }
         ++demandRevision;
-        enabled = ScreenMaterial::Supported();
+        enabled = true;
         bases = {a_bases.begin(), a_bases.end()};
     }
 
@@ -262,8 +262,9 @@ namespace OSFUI::ScreenBindings
             if (replacingSession) return;
             for (auto& [ref,binding]:bindings) if (binding.refresh) refs.push_back(ref);
         }
+        if (refs.empty()) return;
         using Enqueue=void (*)(RE::TESObjectREFR**);
-        REL::Relocation<Enqueue> enqueue{REL::ID(38129)};
+        static const REL::Relocation<Enqueue> enqueue{REL::ID(38129)};
         for (const auto id:refs) {
             auto* ref=RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
             // Absence during cell unload is not deletion. Keep the selection.

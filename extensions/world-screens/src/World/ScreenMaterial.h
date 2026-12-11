@@ -7,7 +7,6 @@ namespace RE { class NiAVObject; }
 
 namespace OSFUI::ScreenMaterial
 {
-	bool Supported();
 	bool FullUV(RE::NiAVObject* a_root);
 	// Only inside the engine material-setup callback. Geometry owns the loaded
 	// resource; callers retain no MaterialDB entries or scene pointers.
