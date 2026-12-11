@@ -2,7 +2,6 @@
 #include "World/ScreenMaterial.h"
 #include "World/WorldAssets.h"
 #include "RE/N/NiNode.h"
-#include "REX/FModule.h"
 #include <atomic>
 #include <unordered_map>
 #include <unordered_set>
@@ -265,7 +264,6 @@ namespace OSFUI::ScreenBindings
         }
         using Enqueue=void (*)(RE::TESObjectREFR**);
         REL::Relocation<Enqueue> enqueue{REL::ID(38129)};
-        if (enqueue.address()!=REX::FModule::GetExecutingModule().GetBaseAddress()+0x35ABA0) return;
         for (const auto id:refs) {
             auto* ref=RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
             // Absence during cell unload is not deletion. Keep the selection.

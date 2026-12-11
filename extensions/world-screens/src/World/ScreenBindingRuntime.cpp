@@ -13,7 +13,6 @@
 #include <optional>
 #include <string_view>
 #include "REL/Trampoline.h"
-#include "REX/FModule.h"
 
 namespace OSFUI::ScreenBindingRuntime
 {
@@ -27,7 +26,6 @@ namespace OSFUI::ScreenBindingRuntime
         Setup setup{};
         LoadModel load{};
         thread_local RE::NiAVObject* cached{};
-        template<class T> T Read(std::uintptr_t address) { T value; std::memcpy(&value,reinterpret_cast<void*>(address),sizeof(value)); return value; }
 
         struct LoadedSlot { ScreenFormId::Tier tier; std::uint32_t slot; };
 
@@ -159,41 +157,21 @@ namespace OSFUI::ScreenBindingRuntime
     void Install()
     {
         // Never install two owners of the same hook during the original fixture.
-        const auto module=REX::FModule::GetExecutingModule();
         if (!ScreenMaterial::Supported()) return;
-        const auto image=module.GetBaseAddress();
         REL::Relocation<std::uintptr_t> table{REL::ID(411455)};
-        const auto expected=REL::Relocation<std::uintptr_t>{REL::ID(61019)}.address();
         const auto site=REL::Relocation<std::uintptr_t>{REL::ID(61026)}.address()+0xBE;
-        const auto target=REL::Relocation<std::uintptr_t>{REL::ID(61018)}.address();
-        if (table.address()!=image+0x4B839C0 || expected!=image+0xA6F500 ||
-            Read<std::uintptr_t>(table.address()+0x408)!=expected || site!=image+0xA70E6E ||
-            target!=image+0xA6E500 || Read<std::uint8_t>(site)!=0xE8 || site+5+Read<std::int32_t>(site+1)!=target) {
-            REX::ERROR("ScreenBindingRuntime: appearance hook gate failed"); return;
-        }
-        setup=reinterpret_cast<Setup>(expected);
-        load=reinterpret_cast<LoadModel>(target);
-        REL::GetTrampoline().write_call<5>(site,&LoadHook);
-        table.write_vfunc(0x81,&SetupHook);
+        load=reinterpret_cast<LoadModel>(REL::GetTrampoline().write_call<5>(site,&LoadHook));
+        setup=reinterpret_cast<Setup>(table.write_vfunc(0x81,&SetupHook));
         installed=true;
     }
     void OnDataLoaded()
     {
         if (!installed) return;
-        const auto image=REX::FModule::GetExecutingModule().GetBaseAddress();
-        if (REL::Relocation<std::uintptr_t>{REL::ID(64137)}.address()!=image+0xB99D20 ||
-            REL::Relocation<std::uintptr_t>{REL::ID(64138)}.address()!=image+0xB99D90 ||
-            REL::Relocation<std::uintptr_t>{REL::ID(82710)}.address()!=image+0x12EDC50) return;
         auto* deleted=RE::TESFormDeleteEvent::GetEventSource();
         auto* remapped=RE::TESFormIDRemapEvent::GetEventSource();
         auto* saved=RE::SaveLoadEvent::GetEventSource();
         auto* loaded=RE::TESLoadGameEvent::GetEventSource();
-        if (reinterpret_cast<std::uintptr_t>(deleted)!=image+0x5977EA0 ||
-            reinterpret_cast<std::uintptr_t>(remapped)!=image+0x5977EC8 ||
-            reinterpret_cast<std::uintptr_t>(saved)!=image+0x61EEA40 || !loaded ||
-            Read<std::uintptr_t>(reinterpret_cast<std::uintptr_t>(deleted))!=image+0x4B981B0 ||
-            Read<std::uintptr_t>(reinterpret_cast<std::uintptr_t>(remapped))!=image+0x4B98180 ||
-            Read<std::uintptr_t>(reinterpret_cast<std::uintptr_t>(saved))!=image+0x4C448D0) return;
+        if (!deleted || !remapped || !saved || !loaded) return;
         auto bases = RegisteredBases();
         if (bases.empty()) return;
         static SessionSink sink;

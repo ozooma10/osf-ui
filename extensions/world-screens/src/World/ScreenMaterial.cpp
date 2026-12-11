@@ -1,6 +1,5 @@
 #include "World/ScreenMaterial.h"
 #include "RE/N/NiNode.h"
-#include "REX/FModule.h"
 
 namespace OSFUI::ScreenMaterial
 {
@@ -29,11 +28,9 @@ namespace OSFUI::ScreenMaterial
 	bool Supported()
 	{
 		static const bool supported = [] {
-			const auto module = REX::FModule::GetExecutingModule();
-			return module.GetFileVersion() == REL::Version(1, 16, 244, 0) &&
-				REL::Relocation<MakeKey>{ REL::ID(137049) }.address() == module.GetBaseAddress() + 0x27D7580 &&
-				REL::Relocation<FindMaterial>{ REL::ID(129165) }.address() == module.GetBaseAddress() + 0x24D47C0 &&
-				REL::Relocation<SetMaterial>{ REL::ID(147289) }.address() == module.GetBaseAddress() + 0x2BDAF10;
+			return REL::Relocation<MakeKey>{ REL::ID(137049) }.address() != 0 &&
+				REL::Relocation<FindMaterial>{ REL::ID(129165) }.address() != 0 &&
+				REL::Relocation<SetMaterial>{ REL::ID(147289) }.address() != 0;
 		}();
 		return supported;
 	}
