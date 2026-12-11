@@ -834,7 +834,10 @@ namespace OSFUI::API::Papyrus
 	void BindNatives(PapVM& a_vm)
 	{
 		// GameVM is reconstructed on game resets (Unity, Creations reload, exit to main menu,
-		// ForceReset); always re-bind even if the allocator reuses the previous VM address.
+		// ForceReset); always re-bind even if the allocator reuses the previous VM address,
+		// and clear stale script registrations from the destroyed VM (Unity bypasses LoadGame/MainMenu).
+		ClearRegistrations("VM reset");
+		SetSuspended(false, "VM reset");
 		BindNativeMethods(&a_vm);
 		Compat::V1::Papyrus::BindNatives(a_vm);
 	}

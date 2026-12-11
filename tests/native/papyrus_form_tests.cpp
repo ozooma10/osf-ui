@@ -332,6 +332,13 @@ int main()
 	CHECK(API::Papyrus::TakePendingBatch().sessionReset);
 	CHECK(!API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
 
+	// A GameVM reconstruction without TESLoadGameEvent or MainMenu (e.g. Unity/NG+) also clears the session.
+	CHECK(registerSend(*vm, 0, {}, "FormSink", "T.Forms", "inspect") == 1);
+	CHECK(API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
+	API::Papyrus::BindNatives(*vm);
+	CHECK(API::Papyrus::TakePendingBatch().sessionReset);
+	CHECK(!API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
+
 	std::fprintf(stderr, "papyrus_form_tests: %d checks, %d failures\n", g_checks, g_failures);
 	return g_failures;
 }
