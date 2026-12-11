@@ -1079,8 +1079,10 @@ namespace osfui::cefhost
         if (!language.empty()) CefString(&settings.locale) = language;
         app->host = &host;
         // ANGLE expects signed high-part, unsigned low-part, in decimal.
-        app->adapterLuid = std::to_string(static_cast<std::int32_t>(host.init.adapterLuidHigh)) + "," +
-            std::to_string(host.init.adapterLuidLow);
+        // Pass the adapter Graphics actually selected so ANGLE's shared textures match CopyPaint().
+        const auto actualLuid = host.graphics.AdapterLuid();
+        app->adapterLuid = std::to_string(static_cast<std::int32_t>(actualLuid.HighPart)) + "," +
+            std::to_string(actualLuid.LowPart);
         if (!CefInitialize(args, settings, app, sandbox)) return CefGetExitCode();
         host.initialized = true;
         try { host.frameTimer.Start([&host] { host.Post([&host] { host.FrameReady(); }); }); }

@@ -27,15 +27,28 @@ namespace osfui::cefhost
         ComPtr<IDXGIFactory4> factory;
         Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "CreateDXGIFactory1");
         ComPtr<IDXGIAdapter> dxgiAdapter;
-        Check(factory->EnumAdapterByLuid(adapter, IID_PPV_ARGS(&dxgiAdapter)), "Find Starfield graphics adapter");
+        const HRESULT findHr = factory->EnumAdapterByLuid(adapter, IID_PPV_ARGS(&dxgiAdapter));
+        // Shared-memory rings do not import GPU handles into Starfield's D3D12 device, so a
+        // DXVK/vkd3d-proton LUID mismatch on multi-GPU Proton setups can safely fall back.
+        if (FAILED(findHr) && transport != browser::TextureRing::Transport::SharedMemory) {
+            Check(findHr, "Find Starfield graphics adapter");
+        }
         constexpr D3D_FEATURE_LEVEL levels[]{ D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
-        Check(D3D11CreateDevice(dxgiAdapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+        Check(D3D11CreateDevice(dxgiAdapter.Get(),
+            dxgiAdapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2, D3D11_SDK_VERSION,
             &device_, nullptr, &context_), "Create CEF composition device");
+        ComPtr<IDXGIDevice> dxgiDevice;
+        Check(device_.As(&dxgiDevice), "Query IDXGIDevice");
+        ComPtr<IDXGIAdapter> actualAdapter;
+        Check(dxgiDevice->GetAdapter(&actualAdapter), "Get CEF composition adapter");
+        DXGI_ADAPTER_DESC actualDesc{};
+        Check(actualAdapter->GetDesc(&actualDesc), "Describe CEF composition adapter");
+        adapterLuid_ = actualDesc.AdapterLuid;
         Check(device_.As(&device1_), "Query ID3D11Device1");
         Check(device_.As(&device5_), "Query ID3D11Device5");
         Check(context_.As(&context4_), "Query ID3D11DeviceContext4");
-        ring_.Attach(device5_, context4_, game, adapter, std::move(send), transport);
+        ring_.Attach(device5_, context4_, game, adapterLuid_, std::move(send), transport);
         Check(device5_->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&copyFence_)), "Create copy fence");
         copyEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!copyEvent_) throw GraphicsError(HRESULT_FROM_WIN32(GetLastError()), "Create copy completion event");

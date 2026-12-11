@@ -43,6 +43,7 @@ namespace osfui::cefhost
         void Initialize(LUID adapter, HANDLE game, Send send,
             browser::TextureRing::Transport transport = browser::TextureRing::Transport::SharedGpu);
         bool UsesSharedMemory() const noexcept { return ring_.TransportMode() == browser::TextureRing::Transport::SharedMemory; }
+        LUID AdapterLuid() const noexcept { return adapterLuid_; }
         void CopyPaint(HANDLE borrowed, PaintRect visible, PaintRect copy, Surface& destination);
         bool Publish(std::span<const Layer> layers, UINT width, UINT height, std::uint64_t epoch, bool complete);
         void Acknowledge(UINT slot, std::uint64_t serial);
@@ -64,5 +65,6 @@ namespace osfui::cefhost
         ComPtr<ID3D11RasterizerState> raster_;
         HANDLE copyEvent_{};
         std::uint64_t copySerial_{};
+        LUID adapterLuid_{};
     };
 }
