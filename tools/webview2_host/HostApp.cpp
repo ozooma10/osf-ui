@@ -48,7 +48,7 @@
 #include <wrl.h>
 #include <wrl/client.h>
 #include <d3d11_4.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
@@ -238,12 +238,19 @@ namespace osfui::webview2
 				PendingMessages queuedPostWeb;
 				std::uint8_t mouseButtons{ 0 }; // Bit i = pipe button i.
 				CdpInputState cdp;
+				enum class SuspendState : std::uint8_t { Active, Suspending, Suspended };
+				SuspendState suspendState{ SuspendState::Active };
+				bool resumeAfterSuspend{ false };
+				std::uint64_t suspendAt{ 0 };
+				std::uint64_t suspendToken{ 0 };
+				COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL memoryLevel{ COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
 			};
 			std::vector<std::unique_ptr<View>> views;  // creation order (= z tie-break)
 			CdpInputQueue::Clock::time_point nextCdpCheck{ CdpInputQueue::Clock::time_point::max() };
 			std::uint64_t nextViewGeneration{ 1 };
 			View* inputTarget{ nullptr };  // mouse/focus/synthetic-key target
 			bool  captureStarted{ false };
+			std::uint64_t idleCaptureStopAt{ 0 };
 			bool          focusGranted{ false };
 			bool          pointerInputEnabled{ true };
 			int           capturedMouseX{ 0 }, capturedMouseY{ 0 };
@@ -319,6 +326,9 @@ namespace osfui::webview2
 			static constexpr std::string_view kRevealSentinelPrefix = "__osfuiRevealReady:";
 			static constexpr std::uint64_t kRevealTimeoutMs = 300;
 			static constexpr std::uint64_t kColdOpenSettleMs = 100;
+			static constexpr std::int32_t kCapturePoolBuffers = 2;
+			static constexpr std::uint64_t kIdleCaptureStopMs = 3000;
+			static constexpr std::uint64_t kHiddenSuspendDelayMs = 3000;
 
 			void FailHost(std::string_view a_stage, HRESULT a_hr, std::string_view a_description, std::string_view a_view = {})
 			{
@@ -394,34 +404,7 @@ namespace osfui::webview2
 				quit.store(true, std::memory_order_release);
 				focusGranted = false;
 				captureClosing = true;
-				if (framePool) {
-					try { framePool.FrameArrived(frameToken); }
-					catch (const winrt::hresult_error& e) {
-						log.Warn(std::format("capture frame callback removal failed (hr=0x{:08X})",
-							static_cast<std::uint32_t>(e.code().value)));
-					}
-				}
-				if (captureSession) {
-					try { captureSession.Close(); }
-					catch (const winrt::hresult_error& e) {
-						log.Warn(std::format("capture-session close failed (hr=0x{:08X})",
-							static_cast<std::uint32_t>(e.code().value)));
-					}
-					captureSession = nullptr;
-				}
-				captureCadenceHz = 0;
-				if (const auto error = captureTiming.Disable()) {
-					log.Warn(std::format("WGC timing policy restore failed ({})", error));
-				}
-				if (framePool) {
-					try { framePool.Close(); }
-					catch (const winrt::hresult_error& e) {
-						log.Warn(std::format("capture-pool close failed (hr=0x{:08X})",
-							static_cast<std::uint32_t>(e.code().value)));
-					}
-					framePool = nullptr;
-				}
-				captureItem = nullptr;
+				StopCapture(false);
 				captureOpening = {};
 				ring.Release();
 				// Extract views before STA COM teardown so re-entrant WebView2 completion
@@ -433,7 +416,6 @@ namespace osfui::webview2
 					DestroyOneView(*view);
 				}
 				environment.Reset();
-				captureStarted = false;
 			}
 
 			bool SendHeartbeatIfDue()
@@ -474,8 +456,18 @@ namespace osfui::webview2
 							if (!SendHeartbeatIfDue()) break;
 							DWORD waitMs = AnyRevealPending() ? 50 : 1000;
 							const auto now = ::GetTickCount64();
+							const auto clampDeadline = [&](std::uint64_t deadline) {
+								if (!deadline) return;
+								waitMs = (deadline <= now)
+									? 0u
+									: static_cast<DWORD>((std::min)(std::uint64_t{ waitMs }, deadline - now));
+							};
 							if (captureOpening.settleUntil > now) {
 								waitMs = static_cast<DWORD>((std::min)(std::uint64_t{ waitMs }, captureOpening.settleUntil - now));
+							}
+							clampDeadline(idleCaptureStopAt);
+							for (const auto& view : views) {
+								clampDeadline(view->suspendAt);
 							}
 							if (const auto due = publicationCadence.WakeAt(); pendingCaptureEpoch && due) {
 								const auto left = std::chrono::ceil<std::chrono::milliseconds>(*due - PublicationCadence::Clock::now()).count();
@@ -501,6 +493,7 @@ namespace osfui::webview2
 							DrainGameMessages();
 							if (quit.load()) break;
 							TickReveals();
+							TickIdleMemoryPolicies();
 							MSG message{};
 							// Limit callback processing so native commands can still revoke focus.
 							for (std::size_t dispatched = 0; dispatched < 64 &&

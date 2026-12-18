@@ -71,6 +71,7 @@
 					return;
 				}
 				if (!view) view = &CreateView(a_msg.id, a_msg.legacy, a_msg.prisma);
+				WakeView(*view, "navigate");
 				view->logicalHeight = a_msg.prisma ? a_msg.logicalHeight : (std::max)(1u, a_msg.logicalHeight);
 				ApplyScale(*view);
 				view->pendingNavigate = uri;
@@ -161,6 +162,7 @@
 			void HandlePostWeb(const json& a_msg)
 			{
 				if (auto* view = ResolveView(a_msg)) {
+					WakeView(*view, "post-web");
 #ifdef OSFUI_PROFILE_TRACE
 					if (bridgeTrace && view->id == "bench/main" && a_msg.contains("json") && a_msg["json"].is_string())
 						bridgeTrace->Page(BridgeTrace::Dispatch, a_msg["json"].get_ref<const std::string&>(), BridgeTrace::Tick());
@@ -169,6 +171,7 @@
 						log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest",
 							view->id, PendingMessages::maxCount, PendingMessages::maxBytes));
 					DrainQueuedViewWork(*view);
+					if (view->hidden && view->suspendState == View::SuspendState::Active) ScheduleViewSuspend(*view);
 				}
 			}
 
@@ -180,6 +183,7 @@
 					return;
 				}
 				if (view && view->webView) {
+					WakeView(*view, "devtools");
 					const auto hr = view->webView->OpenDevToolsWindow();
 					if (FAILED(hr)) {
 						log.Warn(std::format(

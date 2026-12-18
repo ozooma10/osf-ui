@@ -126,6 +126,14 @@
 				return true;
 			}
 
+			void TrimGraphicsMemory()
+			{
+				ComPtr<IDXGIDevice3> dxgi3;
+				if (device && SUCCEEDED(device.As(&dxgi3)) && dxgi3) {
+					dxgi3->Trim();
+				}
+			}
+
 			// Host STA. Returns false when the ring could not be built.
 			bool EnsureRing(std::uint32_t a_width, std::uint32_t a_height)
 			{
@@ -295,7 +303,7 @@
 				// Discard the old layout's pixels even if the new layout has the same dimensions.
 				if (framePool) {
 					try {
-						framePool.Recreate(captureDevice, winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, winrt::Windows::Graphics::SizeInt32{ static_cast<std::int32_t>(width), static_cast<std::int32_t>(height) });
+						framePool.Recreate(captureDevice, winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized, kCapturePoolBuffers, winrt::Windows::Graphics::SizeInt32{ static_cast<std::int32_t>(width), static_cast<std::int32_t>(height) });
 					} catch (const winrt::hresult_error& a_error) {
 						FailHost("capture-recreate", a_error.code(),
 							std::format("could not drain stale capture frames before presentation epoch {}: {}", a_epoch, ToUtf8(a_error.message())));

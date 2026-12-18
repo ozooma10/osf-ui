@@ -582,6 +582,7 @@ namespace osfui::cefhost
                     view->ReleaseInput();
                     if (view->browser) view->browser->GetHost()->WasHidden(true);
                     view->ClearSurfaces(); view->lastPaint = {}; view->reveal.Reset();
+                    graphics.Trim();
                 }
                 else if (wasHidden) {
                     if (view->browser) view->browser->GetHost()->WasHidden(false);
@@ -603,11 +604,13 @@ namespace osfui::cefhost
                 } else Send(msg::ToJson(msg::BackUnhandled{ .view = view->id, .presentationEpoch = value.presentationEpoch }));
             } else if (type == msg::DestroyView::kType) {
                 view->ReleaseInput(); view->closing = true; view->hidden = true;
+                view->ClearSurfaces();
                 retiring.push_back(view); views.erase(found);
                 if (view->browser) {
                     view->browser->GetHost()->CloseDevTools();
                     view->browser->GetHost()->CloseBrowser(true);
                 }
+                graphics.Trim();
                 MarkDirty();
             } else if (type == msg::OpenDevTools::kType && (init.devMode || view->prisma) && view->browser) {
                 // Explicit developer action; never invoked by page-requested window.open.

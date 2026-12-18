@@ -29,6 +29,7 @@ namespace osfui::browser
             if (retainedAll) return PushResult::Retained;
             return std::exchange(dropped_, true) ? PushResult::Dropped : PushResult::FirstDrop;
         }
+        [[nodiscard]] bool Empty() const noexcept { return messages_.empty(); }
         std::deque<std::string> Take() { bytes_ = 0; dropped_ = false; return std::exchange(messages_, {}); }
     private:
         std::deque<std::string> messages_;

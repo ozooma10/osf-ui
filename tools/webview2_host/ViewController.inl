@@ -38,6 +38,9 @@
 					environmentRequested = false;
 					return false;
 				}
+				(void)environmentOptions->put_EnableTrackingPrevention(FALSE);
+				(void)environmentOptions->put_IsCustomCrashReportingEnabled(TRUE);
+				(void)environmentOptions->put_AreBrowserExtensionsEnabled(FALSE);
 				log.InfoFwd(
 					"WebView2 renderer and native-occlusion throttling disabled for the offscreen capture browser host");
 				if (const auto tag = LanguageTag::FromGameLanguage(language); !tag.empty()) {
@@ -235,6 +238,25 @@
 					settings->put_AreDefaultContextMenusEnabled(FALSE);
 					settings->put_AreDevToolsEnabled(devMode ? TRUE : FALSE);
 					settings->put_IsZoomControlEnabled(FALSE);
+					settings->put_IsStatusBarEnabled(FALSE);
+					settings->put_AreHostObjectsAllowed(FALSE);
+					ComPtr<ICoreWebView2Settings4> settings4;
+					if (SUCCEEDED(settings.As(&settings4)) && settings4) {
+						settings4->put_IsPasswordAutosaveEnabled(FALSE);
+						settings4->put_IsGeneralAutofillEnabled(FALSE);
+					}
+					ComPtr<ICoreWebView2Settings5> settings5;
+					if (SUCCEEDED(settings.As(&settings5)) && settings5) {
+						settings5->put_IsPinchZoomEnabled(FALSE);
+					}
+					ComPtr<ICoreWebView2Settings6> settings6;
+					if (SUCCEEDED(settings.As(&settings6)) && settings6) {
+						settings6->put_IsSwipeNavigationEnabled(FALSE);
+					}
+					ComPtr<ICoreWebView2Settings8> settings8;
+					if (SUCCEEDED(settings.As(&settings8)) && settings8) {
+						settings8->put_IsReputationCheckingRequired(FALSE);
+					}
 				} else {
 					log.Warn(std::format("view '{}': settings unavailable - the browser "
 						"context menu stays enabled", a_view.id));
@@ -243,6 +265,8 @@
 				a_view.controller->put_Bounds(
 					RECT{ 0, 0, static_cast<LONG>(viewportWidth), static_cast<LONG>(viewportHeight) });
 				a_view.controller->put_IsVisible(a_view.hidden ? FALSE : TRUE);
+				SetViewMemoryLevel(a_view,
+					a_view.hidden ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
 				ComPtr<ICoreWebView2Controller2> controller2;
 				if (SUCCEEDED(a_view.controller.As(&controller2))) {
 					controller2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{ 0, 0, 0, 0 });
@@ -323,7 +347,7 @@
 				if (quit.load() || a_view.securityReady || !a_view.webView) return;
 				a_view.securityReady = true;
 				InstallEvents(a_view);
-				if (!captureStarted) {
+				if (!captureStarted && captureVisibility.requested) {
 					if (!StartCapture()) return;
 					captureStarted = true;
 				}
@@ -635,6 +659,7 @@
 									RevealDocumentWhenReady(*view);
 									InitializeCdpInput(*view);
 									DrainQueuedViewWork(*view);
+									if (view->hidden) ScheduleViewSuspend(*view);
 									return S_OK;
 								});
 							}).Get(), &token))) {
@@ -661,6 +686,10 @@
 									view->domSeen = false;
 									view->documentNavigation = {};
 									view->cdp.Suspend();
+									view->suspendState = View::SuspendState::Active;
+									view->resumeAfterSuspend = false;
+									view->suspendAt = 0;
+									++view->suspendToken;
 									Send(msg::ToJson(msg::LoadEvent{
 										.view = view->id,
 										.failed = true,

@@ -44,6 +44,119 @@
 				a_view.revealToken.clear();
 			}
 
+			void SetViewMemoryLevel(View& a_view, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL a_level)
+			{
+				if (!a_view.webView || a_view.memoryLevel == a_level) return;
+				ComPtr<ICoreWebView2_19> webView19;
+				if (SUCCEEDED(a_view.webView.As(&webView19)) && webView19 &&
+					SUCCEEDED(webView19->put_MemoryUsageTargetLevel(a_level))) {
+					a_view.memoryLevel = a_level;
+				}
+			}
+
+			void ScheduleViewSuspend(View& a_view)
+			{
+				if (!a_view.hidden || !a_view.webView || !a_view.securityReady || !a_view.domSeen ||
+					a_view.pendingNavigate || !a_view.queuedPostWeb.Empty() ||
+					a_view.suspendState != View::SuspendState::Active) {
+					return;
+				}
+				a_view.suspendAt = ::GetTickCount64() + kHiddenSuspendDelayMs;
+			}
+
+			void WakeView(View& a_view, std::string_view a_reason)
+			{
+				a_view.suspendAt = 0;
+				++a_view.suspendToken;
+				if (a_view.suspendState == View::SuspendState::Suspending) {
+					a_view.resumeAfterSuspend = true;
+					return;
+				}
+				if (a_view.suspendState != View::SuspendState::Suspended) return;
+				ComPtr<ICoreWebView2_3> webView3;
+				if (a_view.webView && SUCCEEDED(a_view.webView.As(&webView3)) && webView3) {
+					const auto hr = webView3->Resume();
+					if (FAILED(hr)) {
+						log.Warn(std::format("view '{}': Resume failed (0x{:08X})", a_view.id, static_cast<unsigned>(hr)));
+					}
+				}
+				a_view.suspendState = View::SuspendState::Active;
+				a_view.resumeAfterSuspend = false;
+				log.Info(std::format("view '{}': resumed ({})", a_view.id, a_reason));
+			}
+
+			void TrySuspendView(View& a_view)
+			{
+				a_view.suspendAt = 0;
+				if (!a_view.hidden || !a_view.webView || !a_view.securityReady || !a_view.domSeen ||
+					a_view.pendingNavigate || !a_view.queuedPostWeb.Empty() ||
+					a_view.suspendState != View::SuspendState::Active) {
+					return;
+				}
+				ComPtr<ICoreWebView2_3> webView3;
+				if (FAILED(a_view.webView.As(&webView3)) || !webView3) return;
+				a_view.suspendState = View::SuspendState::Suspending;
+				a_view.resumeAfterSuspend = false;
+				const auto token = ++a_view.suspendToken;
+				const auto id = a_view.id;
+				const auto generation = a_view.generation;
+				const auto hr = webView3->TrySuspend(
+					Callback<ICoreWebView2TrySuspendCompletedHandler>(
+						[this, id, generation, token](HRESULT a_hr, BOOL a_isSuccessful) -> HRESULT {
+							return GuardComCallback("try-suspend", id, [&]() -> HRESULT {
+								auto* view = FindViewGeneration(id, generation);
+								if (!view || view->suspendState != View::SuspendState::Suspending) return S_OK;
+								if (view->resumeAfterSuspend || view->suspendToken != token || !view->hidden) {
+									if (SUCCEEDED(a_hr) && a_isSuccessful && view->webView) {
+										ComPtr<ICoreWebView2_3> wv3;
+										if (SUCCEEDED(view->webView.As(&wv3)) && wv3) {
+											(void)wv3->Resume();
+										}
+									}
+									view->suspendState = View::SuspendState::Active;
+									view->resumeAfterSuspend = false;
+									DrainQueuedViewWork(*view);
+									if (!view->hidden) {
+										if (view->controller) view->controller->put_IsVisible(TRUE);
+										ReconcileCdpFocus();
+										RevealDocumentWhenReady(*view);
+									} else {
+										ScheduleViewSuspend(*view);
+									}
+									return S_OK;
+								}
+								if (SUCCEEDED(a_hr) && a_isSuccessful) {
+									view->suspendState = View::SuspendState::Suspended;
+									log.Info(std::format("view '{}': suspended while hidden", view->id));
+									if (!captureVisibility.requested) TrimGraphicsMemory();
+								} else {
+									view->suspendState = View::SuspendState::Active;
+									log.Info(std::format("view '{}': TrySuspend declined (hr=0x{:08X}, ok={})",
+										view->id, static_cast<unsigned>(a_hr), a_isSuccessful == TRUE));
+								}
+								return S_OK;
+							});
+						}).Get());
+				if (FAILED(hr)) {
+					a_view.suspendState = View::SuspendState::Active;
+					a_view.resumeAfterSuspend = false;
+				}
+			}
+
+			void TickIdleMemoryPolicies()
+			{
+				const auto tick = ::GetTickCount64();
+				if (idleCaptureStopAt && tick >= idleCaptureStopAt && !captureVisibility.requested && captureStarted) {
+					StopCapture(true);
+					log.Info("WGC capture paused while all views are hidden");
+				}
+				for (auto& view : views) {
+					if (view->suspendAt && tick >= view->suspendAt) {
+						TrySuspendView(*view);
+					}
+				}
+			}
+
 			void RefreshCaptureVisibility()
 			{
 				CaptureVisibility next;
@@ -54,6 +167,16 @@
 				if (previous.presentedViews != next.presentedViews || previous.complete != next.complete) {
 					pendingCaptureEpoch.reset();
 					publicationCadence.ResetForVisibility(next.presentedViews > 1);
+				}
+				if (next.requested) {
+					idleCaptureStopAt = 0;
+					if (!captureStarted && environment) {
+						if (StartCapture()) captureStarted = true;
+					}
+				} else if (previous.requested) {
+					pendingCapture.Reset();
+					pendingCaptureEpoch.reset();
+					idleCaptureStopAt = captureStarted ? (::GetTickCount64() + kIdleCaptureStopMs) : 0;
 				}
 				if (previous.requested != next.requested) ApplyCaptureCadence();
 			}
@@ -73,6 +196,8 @@
 				CancelReveal(a_view);
 				if (a_view.visual) a_view.visual.IsVisible(false);
 				if (a_view.controller) a_view.controller->put_IsVisible(FALSE);
+				SetViewMemoryLevel(a_view, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+				ScheduleViewSuspend(a_view);
 				log.Info(std::format("view '{}': hide", a_view.id));
 			}
 
@@ -92,16 +217,22 @@
 					}
 					return;
 				}
+				WakeView(a_view, "show");
+				SetViewMemoryLevel(a_view, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
 				a_view.hidden = false;
 				RefreshCaptureVisibility();
-				if (a_view.controller) a_view.controller->put_IsVisible(TRUE);
-				ReconcileCdpFocus();
-				RevealDocumentWhenReady(a_view);
+				if (quit.load()) return;
+				if (a_view.suspendState == View::SuspendState::Active) {
+					if (a_view.controller) a_view.controller->put_IsVisible(TRUE);
+					ReconcileCdpFocus();
+					DrainQueuedViewWork(a_view);
+					RevealDocumentWhenReady(a_view);
+				}
 			}
 
 			void RevealDocumentWhenReady(View& a_view)
 			{
-				if (a_view.hidden || !a_view.domSeen || !a_view.webView || !a_view.visual ||
+				if (a_view.hidden || a_view.suspendState != View::SuspendState::Active || !a_view.domSeen || !a_view.webView || !a_view.visual ||
 					a_view.visual.IsVisible() || a_view.revealPending) return;
 				a_view.revealPending = true;
 				a_view.revealToken = NewRevealToken();
@@ -157,6 +288,10 @@
 			void DestroyOneView(View& a_view)
 			{
 				CancelReveal(a_view);
+				a_view.suspendAt = 0;
+				a_view.resumeAfterSuspend = false;
+				++a_view.suspendToken;
+				a_view.suspendState = View::SuspendState::Active;
 				a_view.documentNavigation = {};
 				if (captureOpening.view == a_view.id) {
 					captureOpening = {};
@@ -217,7 +352,7 @@
 			void DrainQueuedViewWork(View& a_view)
 			{
 				// The controller arrives before the async document script and FinishControllerSetup complete.
-				if (!a_view.webView || !a_view.securityReady) return;
+				if (!a_view.webView || !a_view.securityReady || a_view.suspendState != View::SuspendState::Active) return;
 				if (a_view.pendingNavigate) {
 					a_view.domSeen = false;
 					a_view.documentNavigation.greeted = false;
@@ -321,7 +456,7 @@
 				try {
 					framePool.Recreate(captureDevice,
 						winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
-						3, winrt::Windows::Graphics::SizeInt32{
+						kCapturePoolBuffers, winrt::Windows::Graphics::SizeInt32{
 							static_cast<std::int32_t>(width), static_cast<std::int32_t>(height) });
 				} catch (const winrt::hresult_error& a_error) {
 					FailHost("capture-resize", a_error.code(),

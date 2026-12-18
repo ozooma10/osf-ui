@@ -36,7 +36,7 @@ namespace osfui::browser
 	inline constexpr std::uint32_t kMaxPageMessageBytes = 64u * 1024u;
 	inline constexpr std::uint32_t kMaxPageMessagesPerSecond = 128;
 
-	inline constexpr std::uint32_t kRingSlots = 4;
+	inline constexpr std::uint32_t kRingSlots = 3;
 
 	inline constexpr std::uint32_t kDefaultLogicalHeight = 900;
 

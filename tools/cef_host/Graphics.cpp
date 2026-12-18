@@ -133,6 +133,18 @@ namespace osfui::cefhost
         }
         const auto index = ring_.Acquire();
         if (!index) return false; // normal backpressure; retain owned view surfaces
+        if (layers.size() == 1 && layers[0].surface && layers[0].surface->texture &&
+            layers[0].x == 0.0f && layers[0].y == 0.0f &&
+            layers[0].width == static_cast<float>(width) &&
+            layers[0].height == static_cast<float>(height) &&
+            layers[0].surface->width == width && layers[0].surface->height == height) {
+            context_->CopyResource(ring_.Texture(*index), layers[0].surface->texture.Get());
+            if (const auto error = ring_.Publish(*index, epoch, complete)) {
+                if (error->sendFailed) return false;
+                Check(error);
+            }
+            return true;
+        }
         auto& target = targets_[*index];
         if (!target) Check(device_->CreateRenderTargetView(ring_.Texture(*index), nullptr, &target), "Create ring RTV");
         constexpr float transparent[4]{};
@@ -164,5 +176,12 @@ namespace osfui::cefhost
     void Graphics::Acknowledge(UINT slot, std::uint64_t serial)
     {
         ring_.Acknowledge(slot, serial);
+    }
+    void Graphics::Trim()
+    {
+        ComPtr<IDXGIDevice3> dxgi3;
+        if (device_ && SUCCEEDED(device_.As(&dxgi3)) && dxgi3) {
+            dxgi3->Trim();
+        }
     }
 }

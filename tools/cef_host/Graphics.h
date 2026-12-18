@@ -47,6 +47,7 @@ namespace osfui::cefhost
         void CopyPaint(HANDLE borrowed, PaintRect visible, PaintRect copy, Surface& destination);
         bool Publish(std::span<const Layer> layers, UINT width, UINT height, std::uint64_t epoch, bool complete);
         void Acknowledge(UINT slot, std::uint64_t serial);
+        void Trim();
 
     private:
         void EnsureSurface(Surface& surface, UINT width, UINT height);

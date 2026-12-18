@@ -58,7 +58,7 @@
 					captureItem = GraphicsCaptureItem::CreateFromVisual(rootVisual);
 					// InitializeComposition creates this STA's dispatcher; Run pumps its messages.
 					framePool = Direct3D11CaptureFramePool::Create(
-						captureDevice, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3,
+						captureDevice, DirectXPixelFormat::B8G8R8A8UIntNormalized, kCapturePoolBuffers,
 						SizeInt32{ static_cast<std::int32_t>(width),
 							static_cast<std::int32_t>(height) });
 					frameToken = framePool.FrameArrived(
@@ -78,6 +78,44 @@
 					FailHost("capture-setup", a_error.code(), ToUtf8(a_error.message()));
 					return false;
 				}
+			}
+
+			void StopCapture(bool a_trimGraphics)
+			{
+				captureClosing = true;
+				idleCaptureStopAt = 0;
+				if (framePool) {
+					try { framePool.FrameArrived(frameToken); }
+					catch (const winrt::hresult_error& e) {
+						log.Warn(std::format("capture frame callback removal failed (hr=0x{:08X})",
+							static_cast<std::uint32_t>(e.code().value)));
+					}
+				}
+				if (captureSession) {
+					try { captureSession.Close(); }
+					catch (const winrt::hresult_error& e) {
+						log.Warn(std::format("capture-session close failed (hr=0x{:08X})",
+							static_cast<std::uint32_t>(e.code().value)));
+					}
+					captureSession = nullptr;
+				}
+				captureCadenceHz = 0;
+				if (const auto error = captureTiming.Disable()) {
+					log.Warn(std::format("WGC timing policy restore failed ({})", error));
+				}
+				if (framePool) {
+					try { framePool.Close(); }
+					catch (const winrt::hresult_error& e) {
+						log.Warn(std::format("capture-pool close failed (hr=0x{:08X})",
+							static_cast<std::uint32_t>(e.code().value)));
+					}
+					framePool = nullptr;
+				}
+				captureItem = nullptr;
+				captureStarted = false;
+				pendingCapture.Reset();
+				pendingCaptureEpoch.reset();
+				if (a_trimGraphics) TrimGraphicsMemory();
 			}
 
 			void OnFrameArrived(const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& a_pool)

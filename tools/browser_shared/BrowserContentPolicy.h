@@ -26,12 +26,24 @@ namespace osfui::browser
 	// to its command line; WebView2 receives WebViewBrowserArguments().
 	[[nodiscard]] inline std::vector<ChromiumSwitch> ChromiumSwitches(Backend backend)
 	{
+		// Offscreen capture: never throttle or occlude a document the game shows.
+		// Combine all disabled Chromium features in one switch so callers like
+		// CefCommandLine::AppendSwitchWithValue never overwrite an earlier entry.
+		const std::string_view disableFeatures = backend == Backend::Cef
+			? std::string_view{
+				"CalculateNativeWinOcclusion,ApplyNativeOcclusionToCompositor,"
+				"WindowsScrollingPersonality,PercentBasedScrolling,"
+				"SkiaGraphite,SpareRendererForSitePerProcess,BackForwardCache,"
+				"AudioServiceOutOfProcess,MediaRouter,OptimizationHints,"
+				"Translate,AutofillServerCommunication" }
+			: std::string_view{
+				"CalculateNativeWinOcclusion,ApplyNativeOcclusionToCompositor,"
+				"WindowsScrollingPersonality,PercentBasedScrolling" };
+
 		std::vector<ChromiumSwitch> switches{
-			// Offscreen capture: never throttle or occlude a document the game shows.
 			{ "disable-backgrounding-occluded-windows", {} },
 			{ "disable-renderer-backgrounding", {} },
-			{ "disable-features", "CalculateNativeWinOcclusion,ApplyNativeOcclusionToCompositor,"
-				"WindowsScrollingPersonality,PercentBasedScrolling" },
+			{ "disable-features", disableFeatures },
 			// No transport that bypasses the proxy below.
 			{ "disable-quic", {} },
 			{ "force-webrtc-ip-handling-policy", "disable_non_proxied_udp" },
@@ -40,12 +52,24 @@ namespace osfui::browser
 			{ "proxy-bypass-list", "<-loopback>" },
 			{ "host-resolver-rules", "MAP * ~NOTFOUND" },
 		};
-		// CEF only: stop the bundled Chromium's own background fetches and
-		// component updater. WebView2's runtime is serviced by Edge, which owns
-		// those components; disabling them there is untested, so it is not applied.
+		// CEF only: strip desktop browser subsystems and Dawn/Graphite overhead on
+		// the pinned Chromium 150 runtime. WebView2 uses Evergreen, which is serviced
+		// by Edge and rejects or drifts on unsupported Chromium flags.
 		if (backend == Backend::Cef) switches.insert(switches.end(), {
+			{ "enable-features", "NetworkServiceInProcess" },
+			{ "disable-skia-graphite", {} },
 			{ "disable-background-networking", {} },
 			{ "disable-component-update", {} },
+			{ "disable-extensions", {} },
+			{ "disable-speech-api", {} },
+			{ "disable-notifications", {} },
+			{ "disable-sync", {} },
+			{ "disable-print-preview", {} },
+			{ "disable-domain-reliability", {} },
+			{ "no-pings", {} },
+			{ "disable-breakpad", {} },
+			{ "renderer-process-limit", "1" },
+			{ "disk-cache-size", "1048576" },
 		});
 		return switches;
 	}
