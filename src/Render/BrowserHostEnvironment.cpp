@@ -37,11 +37,11 @@ namespace OSFUI
 						FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &value))) {
 					std::error_code ec;
 					const auto temp = std::filesystem::temp_directory_path(ec);
-					return ResolveBrowserStorageRoot((ec ? std::filesystem::path(L".") : temp) / "OSFUI");
+					return ResolveBrowserStorageRoot((ec ? std::filesystem::path(L".") : temp) / kStorageDirName);
 				}
 				std::filesystem::path out(value);
 				::CoTaskMemFree(value);
-				return ResolveBrowserStorageRoot(out / "OSFUI");
+				return ResolveBrowserStorageRoot(out / kStorageDirName);
 			}();
 			return root;
 		}
@@ -179,11 +179,11 @@ namespace OSFUI
 	void LogBrowserHostLine(int a_level, const std::string& a_text)
 	{
 		if (a_level >= 2) {
-			REX::ERROR("OSF UI browser host: {}", a_text);
+			REX::ERROR("{} browser host: {}", kPluginName, a_text);
 		} else if (a_level == 1) {
-			REX::WARN("OSF UI browser host: {}", a_text);
+			REX::WARN("{} browser host: {}", kPluginName, a_text);
 		} else {
-			REX::INFO("OSF UI browser host: {}", a_text);
+			REX::INFO("{} browser host: {}", kPluginName, a_text);
 		}
 	}
 
@@ -195,11 +195,17 @@ namespace OSFUI
 		m_devMode = a_devMode;
 
 		const auto layout = HostLayout(kCompiledBrowserBackend, a_dataDir);
-		REX::INFO("Browser backend: {}; Starfield retains native focus", osfui::browser::BackendName(kCompiledBrowserBackend));
+		REX::INFO("Browser backend: {}; {} retains native focus", osfui::browser::BackendName(kCompiledBrowserBackend), kGameName);
 		m_viewsRoot = a_dataDir / "views";
+#if defined(OSFUI_GAME_SKYRIM)
+		m_legacyViewsRoot.clear();
+		m_userData = LocalOsfuiDir() / layout.profile;
+		m_browserHostLog = SKSE::log::log_directory().value_or(LocalOsfuiDir()) / layout.log;
+#else
 		m_legacyViewsRoot = a_dataDir.parent_path().parent_path() / "OSFUI" / "views";
 		m_userData = LocalOsfuiDir() / layout.profile;
 		m_browserHostLog = SFSE::log::log_directory().value_or(LocalOsfuiDir()) / layout.log;
+#endif
 		if (!m_instanceName.empty()) {
 			if (m_instanceName.size() > 256 ||
 				m_instanceName.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-~!") != std::string::npos) {

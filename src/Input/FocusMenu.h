@@ -1,10 +1,37 @@
 #pragma once
 
-#include "RE/G/GameMenuBase.h"
-#include "RE/S/ScaleformPtr.h"
+#if defined(OSFUI_GAME_SKYRIM)
+#	include <string_view>
+#	include "RE/I/IMenu.h"
+#else
+#	include "RE/G/GameMenuBase.h"
+#	include "RE/S/ScaleformPtr.h"
+#endif
 
 namespace OSFUI
 {
+#if defined(OSFUI_GAME_SKYRIM)
+	// Movie-less Skyrim IMenu used to keep UI menu context and input focus clean while an overlay menu is open.
+	class FocusMenu final : public RE::IMenu
+	{
+	public:
+		static constexpr std::string_view MENU_NAME = "OSKUI_FocusMenu";
+
+		FocusMenu();
+		~FocusMenu() override = default;
+
+		RE::UI_MESSAGE_RESULTS ProcessMessage(RE::UIMessage& a_message) override;
+		void AdvanceMovie(float a_interval, std::uint32_t a_currentTime) override;
+
+		static bool Register();
+		static void Open();
+		static void Close();
+		[[nodiscard]] static bool IsRegistered();
+		[[nodiscard]] static bool IsOpenInEngine();
+		static void SetGamepadCapture(bool a_capture);
+		static RE::IMenu* Creator();
+	};
+#else
 	// A menu without a movie, used for input contexts and gamepad capture.
 	// Cursor and pause belong to FreeCursor/SimPause. RE::UI constructs it via Creator on kShow.
 	class FocusMenu final : public RE::GameMenuBase
@@ -54,4 +81,5 @@ namespace OSFUI
 
 		static RE::Scaleform::Ptr<RE::IMenu> Creator();
 	};
+#endif
 }

@@ -38,7 +38,12 @@ namespace OSFUI::Ids
 	// Case-insensitive, so casing cannot bypass reserved names.
 	inline bool IsReservedModId(std::string_view a_id)
 	{
+#if defined(OSFUI_GAME_SKYRIM)
+		return EqualsCaseInsensitiveAscii(a_id, kBuiltInModId) ||
+			EqualsCaseInsensitiveAscii(a_id, "oskui");
+#else
 		return EqualsCaseInsensitiveAscii(a_id, kBuiltInModId);
+#endif
 	}
 
 	// Ids double as filenames, qualified-id prefixes and virtual hosts.

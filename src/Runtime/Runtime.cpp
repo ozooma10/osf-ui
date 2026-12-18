@@ -12,8 +12,8 @@
 #include "Render/BrowserHostClient.h"
 #include "Render/SharedFrameConsumer.h"
 #include "BrowserRetryableFailure.h"
-#include "Composite/EngineD3D12.h"
-#include "Composite/D3D12Prologue.h"
+#include "Core/EngineGraphics.h"
+#include "Core/Version.h"
 
 namespace OSFUI
 {
@@ -21,12 +21,7 @@ namespace OSFUI
 	{
 		bool GameGraphicsHealthy()
 		{
-			const auto engine = LocateEngineD3D12();
-			if (!engine) return false;
-			const bool healthy = SUCCEEDED(engine.device->GetDeviceRemovedReason());
-			engine.directQueue->Release();
-			engine.device->Release();
-			return healthy;
+			return IsEngineGraphicsHealthy();
 		}
 	}
 
@@ -95,7 +90,7 @@ namespace OSFUI
 
 	void Runtime::InitializeCompositor()
 	{
-		m_compositor = std::make_unique<D3D12Compositor>(m_renderer->Frames());
+		m_compositor = std::make_unique<OverlayCompositor>(m_renderer->Frames());
 	}
 
 	void Runtime::InitializeBridge()

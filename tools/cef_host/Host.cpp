@@ -1061,7 +1061,7 @@ namespace osfui::cefhost
         std::filesystem::create_directories(profile, ec);
         if (ec) { host.Fatal("cef-profile", HRESULT_FROM_WIN32(ec.value()), "Cannot create CEF profile"); return 7; }
         try {
-            const auto transport = win32::IsRunningUnderWine()
+            const auto transport = (host.init.preferSharedMemory || win32::IsRunningUnderWine())
                 ? browser::TextureRing::Transport::SharedMemory
                 : browser::TextureRing::Transport::SharedGpu;
             host.graphics.Initialize({ host.init.adapterLuidLow, static_cast<LONG>(host.init.adapterLuidHigh) }, host.game,

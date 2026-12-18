@@ -4,7 +4,19 @@
 
 namespace OSFUI
 {
+#if defined(OSFUI_GAME_SKYRIM)
+	inline constexpr const char* kPluginName = "OSK UI";
+	inline constexpr const char* kGameName = "Skyrim";
+	inline constexpr const wchar_t* kStorageDirName = L"OSKUI";
+	inline constexpr const char* kWebView2HostLogName = "OSK UI.webview2-host.log";
+	inline constexpr const char* kCefHostLogName = "OSK UI.cef-host.log";
+#else
 	inline constexpr const char* kPluginName = "OSF UI";
+	inline constexpr const char* kGameName = "Starfield";
+	inline constexpr const wchar_t* kStorageDirName = L"OSFUI";
+	inline constexpr const char* kWebView2HostLogName = "OSF UI.webview2-host.log";
+	inline constexpr const char* kCefHostLogName = "OSF UI.cef-host.log";
+#endif
 	inline constexpr const char* kOsfuiReleaseVersion = "2.1.1";
 	// Numeric release parts used by the Papyrus version surface.
 	inline constexpr std::uint32_t kOsfuiReleaseVersionMajor = 2;

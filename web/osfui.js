@@ -8,6 +8,7 @@
 
 (function () {
   const g = (window.osfui = window.osfui || {});
+  if (!window.oskui) window.oskui = g;
 
   const events = new Map();      // event name -> Set<fn>
   const stateSubs = new Map();   // local key or "<mod>/<key>" -> Set<fn>

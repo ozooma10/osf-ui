@@ -8,6 +8,9 @@
 #	define NOMINMAX
 #endif
 #include <Windows.h>
+#ifdef ShellExecute
+#	undef ShellExecute
+#endif
 
 #include <comdef.h>
 #include <exdisp.h>

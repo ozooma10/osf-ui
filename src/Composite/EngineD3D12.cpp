@@ -1,4 +1,5 @@
 #include "Composite/EngineD3D12.h"
+#include "Core/EngineGraphics.h"
 
 #include "RE/C/CreationRenderer.h"
 
@@ -52,5 +53,37 @@ namespace OSFUI
 		result.device = device;
 		result.directQueue = queue;
 		return result;
+	}
+
+	bool IsEngineGraphicsHealthy()
+	{
+		const auto engine = LocateEngineD3D12();
+		if (!engine) return false;
+		const bool healthy = SUCCEEDED(engine.device->GetDeviceRemovedReason());
+		engine.directQueue->Release();
+		engine.device->Release();
+		return healthy;
+	}
+
+	std::optional<EngineAdapterLuid> QueryEngineAdapterLuid()
+	{
+		const auto engine = LocateEngineD3D12();
+		if (!engine) return std::nullopt;
+		const auto luid = engine.device->GetAdapterLuid();
+		engine.directQueue->Release();
+		engine.device->Release();
+		return EngineAdapterLuid{
+			.low = luid.LowPart,
+			.high = static_cast<std::uint32_t>(luid.HighPart),
+		};
+	}
+
+	bool PrefersSharedMemoryTransport()
+	{
+		return false;
+	}
+
+	void RequestSharedMemoryFallback(std::string_view)
+	{
 	}
 }

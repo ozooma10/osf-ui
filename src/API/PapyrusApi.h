@@ -16,7 +16,11 @@ namespace RE::BSScript
 namespace OSFUI::API::Papyrus
 {
 	// Block page requests from calling this platform script directly.
+#if defined(OSFUI_GAME_SKYRIM)
+	inline constexpr std::string_view kPlatformScriptName = "OSKUI";
+#else
 	inline constexpr std::string_view kPlatformScriptName = "OSFUI";
+#endif
 
 	// Called from the GameVM ctor hook on every GameVM construction.
 	void BindNatives(RE::BSScript::IVirtualMachine& a_vm);

@@ -11,10 +11,11 @@
 #include <unordered_map>
 #include <vector>
 
-#include "Composite/EngineD3D12.h"
+#include "Core/EngineGraphics.h"
 #include "Core/Json.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
+#include "Core/Version.h"
 #include "Input/BrowserKeyboard.h"
 #include "Input/OverlayInputHook.h"
 
@@ -22,7 +23,6 @@
 #define NOGDI
 #define NOMINMAX
 #include <Windows.h>
-#include <d3d12.h>
 #include <nlohmann/json.hpp>
 
 #include "BrowserBoundedQueue.h"
@@ -253,20 +253,17 @@ namespace OSFUI
 				return expected == Lifecycle::Starting || expected == Lifecycle::Running;
 			}
 
-			// Browser capture textures must use Starfield's adapter.
+			// Browser capture textures must use the game's adapter.
 			if (!adapterLuidKnown) {
-				auto engine = LocateEngineD3D12();
-				if (!engine) {
+				const auto luid = QueryEngineAdapterLuid();
+				if (!luid) {
 					lifecycle.store(Lifecycle::Stopped, std::memory_order_release);
 					return false;
 				}
-				const auto luid = engine.device->GetAdapterLuid();
-				engine.directQueue->Release();
-				engine.device->Release();
 				{
 					std::scoped_lock lock(stateMutex);
-					adapterLuidLow = luid.LowPart;
-					adapterLuidHigh = static_cast<std::uint32_t>(luid.HighPart);
+					adapterLuidLow = luid->low;
+					adapterLuidHigh = luid->high;
 					adapterLuidKnown = true;
 				}
 				REX::DEBUG("BrowserHostClient: game adapter LUID 0x{:08X}:0x{:08X}",
@@ -384,8 +381,8 @@ namespace OSFUI
 				SignalDead("browser-host backend does not match the selected edition; reinstall one complete OSF UI edition", "host-handshake");
 				return;
 			}
-			REX::INFO("OSF UI: verified {} browser-host pid {} up (runtime {})",
-				osfui::browser::BackendName(kCompiledBrowserBackend), *peerPid, runtimeVersion);
+			REX::INFO("{}: verified {} browser-host pid {} up (runtime {})",
+				kPluginName, osfui::browser::BackendName(kCompiledBrowserBackend), *peerPid, runtimeVersion);
 			env.StartRuntimeCopiesPruneOnce();
 
 			using OutItem = osfui::browser::BoundedQueue<std::string>::Item;
@@ -407,6 +404,7 @@ namespace OSFUI
 					.language = language,
 					.adapterLuidLow = adapterLuidLow,
 					.adapterLuidHigh = adapterLuidHigh,
+					.preferSharedMemory = PrefersSharedMemoryTransport(),
 				}));
 				addBootstrap(ToJson(msg::Viewport{
 					.width = viewportWidth,

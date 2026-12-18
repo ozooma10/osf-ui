@@ -3,6 +3,7 @@
 #include "Composite/D3D12Compositor.h"
 #include "Composite/D3D12Prologue.h"
 #include "Composite/EngineD3D12.h"
+#include "Core/EngineGraphics.h"
 #include "Core/Log.h"
 #include "Core/Paths.h"
 #include "Compat/V1/LegacyBridge.h"
@@ -183,6 +184,24 @@ namespace OSFUI
         static ID3D12CommandQueue queue;
         return { &device, &queue };
     }
+
+    bool IsEngineGraphicsHealthy()
+    {
+        const auto engine = LocateEngineD3D12();
+        if (!engine) return false;
+        const bool healthy = engine.device->GetDeviceRemovedReason() == 0;
+        engine.directQueue->Release();
+        engine.device->Release();
+        return healthy;
+    }
+
+    std::optional<EngineAdapterLuid> QueryEngineAdapterLuid()
+    {
+        return EngineAdapterLuid{ 0, 0 };
+    }
+
+    bool PrefersSharedMemoryTransport() { return false; }
+    void RequestSharedMemoryFallback(std::string_view) {}
 
     // No file worker or legacy/VM services run in this suite. Their adapters have separate tests.
     DevViewReloadWorker::DevViewReloadWorker(std::filesystem::path, Refresh refresh) { env.refreshMod=std::move(refresh); }

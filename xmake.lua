@@ -1,5 +1,3 @@
-includes("lib/commonlibsf")
-
 set_project("OSF UI")
 set_version("2.1.1")
 set_license("GPL-3.0")
@@ -9,6 +7,19 @@ set_encodings("utf-8")
 
 add_rules("mode.debug", "mode.releasedbg")
 add_rules("plugin.vsxmake.autoupdate")
+
+option("game")
+    set_default("starfield")
+    set_values("starfield", "skyrim")
+    set_showmenu(true)
+    set_description("Target game runtime: starfield (OSF UI) or skyrim (OSK UI)")
+option_end()
+
+if is_config("game", "skyrim") then
+    includes("lib/commonlibsse-ng")
+else
+    includes("lib/commonlibsf")
+end
 
 add_requires("nlohmann_json 3.11.3")
 
@@ -145,6 +156,75 @@ rule("osfui.overlay-shader")
     end)
 rule_end()
 
+if is_config("game", "skyrim") then
+    -- Skyrim SE/AE/GOG port (OSK UI). Stages into dist/osk-ui/<backend>/ only.
+    target("OSK UI")
+        set_basename("OSKUI")
+        set_values("commonlib.plugin.install", false)
+        add_defines("OSFUI_GAME_SKYRIM=1")
+        add_defines("OSFUI_BROWSER_CEF=" .. (get_config("browser_backend") == "cef" and "1" or "0"))
+        add_defines("OSFUI_WORLD_VIEWS=0")
+        add_rules("commonlibsse-ng.plugin", {
+            name = "OSK UI",
+            author = "ozooma10",
+            description = "Web Interface Framework for Skyrim (" .. (get_config("browser_backend") or "webview2") .. ")",
+            email = "ozooma10@users.noreply.github.com"
+        })
+
+        add_packages("nlohmann_json")
+
+        add_syslinks(
+            "d3d11", "dxgi", "shell32", "ole32", "xinput", "user32", "imm32",
+            -- out-of-process host client (pipe ACL + Explorer/TaskScheduler broker)
+            "oleaut32", "uuid", "comsuppw", "taskschd", "advapi32")
+
+        add_files("src/**.cpp")
+        remove_files(
+            "src/main.cpp",
+            "src/Core/Plugin.cpp",
+            "src/Core/Paths.cpp",
+            "src/API/PapyrusApi.cpp",
+            "src/API/PapyrusBindHook.cpp",
+            "src/Compat/V1/**.cpp",
+            "src/Composite/D3D12Compositor.cpp",
+            "src/Composite/EngineD3D12.cpp",
+            "src/Composite/UiPass.cpp",
+            "src/Dependency/OSFSettingsClient.cpp",
+            "src/Input/ControlLayer.cpp",
+            "src/Input/FocusMenu.cpp",
+            "src/Input/FreeCursor.cpp",
+            "src/Input/MenuEventSink.cpp",
+            "src/Input/SimPause.cpp",
+            "src/Surfaces/**.cpp")
+        add_rules("osfui.overlay-shader")
+        add_files("src/Composite/*.hlsl")
+        add_headerfiles("src/**.h", "sdk/**.h")
+        add_includedirs("src", "tools/browser_shared", "sdk")
+        set_pcxxheader("src/pch.h")
+
+        after_config(function(target)
+            import("core.project.config")
+            local backend = config.get("browser_backend") or "webview2"
+            target:set("installdir", path.join(os.projectdir(), "dist", "osk-ui", backend))
+        end)
+        after_build(function(target)
+            if has_config("test_asan") then return end
+            import("skyrim_payload", { rootdir = path.join(os.projectdir(), "tools", "xmake") })
+            skyrim_payload.stage(target, false)
+        end)
+        after_install(function(target)
+            import("skyrim_payload", { rootdir = path.join(os.projectdir(), "tools", "xmake") })
+            skyrim_payload.stage(target, true)
+        end)
+
+        add_deps("osfui-browser-broker")
+        if get_config("browser_backend") == "cef" then
+            add_deps("osfui-cef-host")
+        else
+            add_deps("osfui-webview2-host")
+        end
+    target_end()
+else
 -- target name == repo folder == MO2 mod folder (deploy goes to XSE_SF_MODS_PATH\<target name>)
 target("OSF UI")
     -- Keep the binary basename independent of the MO2 folder name.
@@ -152,6 +232,7 @@ target("OSF UI")
     if has_config("test_asan") then
         set_values("commonlib.plugin.install", false)
     end
+    add_defines("OSFUI_GAME_STARFIELD=1")
     add_defines("OSFUI_BROWSER_CEF=" .. (get_config("browser_backend") == "cef" and "1" or "0"))
     add_defines("OSFUI_WORLD_VIEWS=" .. (get_config("world_views") and "1" or "0"))
     add_rules("commonlibsf.plugin", {
@@ -169,6 +250,7 @@ target("OSF UI")
         "oleaut32", "uuid", "comsuppw", "taskschd", "advapi32")
 
     add_files("src/**.cpp")
+    remove_files("src/Skyrim/**.cpp")
     add_rules("osfui.overlay-shader")
     add_files("src/Composite/*.hlsl")
     add_headerfiles("src/**.h", "sdk/**.h")
@@ -228,6 +310,7 @@ target("OSF UI - World Screens")
     after_install(function(target)
         import("world_screens_payload", {rootdir=path.join(os.projectdir(),"tools","xmake")}).stage(target, true)
     end)
+end
 
 -- Native unit tests: `xmake test` builds and runs every suite (desktop only, no game).
 -- Defaults match the old tests/native runner: stubs/pch.h force-included, asserts on.
@@ -326,17 +409,19 @@ target("osfui-wv2-lifecycle-tests")
     add_deps("osfui-webview2-host")
 target_end()
 
-for _, suite in ipairs({"focus_menu_abi", "hook_teardown"}) do
-    target("osfui-" .. suite:gsub("_", "-") .. "-tests")
-        set_kind("binary")
-        set_default(false)
-        add_deps("commonlibsf")
-        add_packages("nlohmann_json")
-        add_includedirs("src", "sdk", "tools/browser_shared")
-        add_files("tests/native/" .. suite .. "_tests.cpp")
-        add_forceincludes("SFSE/Impl/PCH.h")
-        add_tests("default")
-    target_end()
+if not is_config("game", "skyrim") then
+    for _, suite in ipairs({"focus_menu_abi", "hook_teardown"}) do
+        target("osfui-" .. suite:gsub("_", "-") .. "-tests")
+            set_kind("binary")
+            set_default(false)
+            add_deps("commonlibsf")
+            add_packages("nlohmann_json")
+            add_includedirs("src", "sdk", "tools/browser_shared")
+            add_files("tests/native/" .. suite .. "_tests.cpp")
+            add_forceincludes("SFSE/Impl/PCH.h")
+            add_tests("default")
+        target_end()
+    end
 end
 
 -- The runtime lifecycle suite runs once per scenario, against both compiled editions.
@@ -366,3 +451,29 @@ native_test("osfui-screen-formid-tests", {"extensions/world-screens/tests/screen
 native_test("osfui-surface-catalog-tests", {"extensions/world-screens/tests/surface_catalog_tests.cpp",
     "extensions/world-screens/src/World/SurfaceCatalog.cpp", "extensions/world-screens/src/World/WorldAssets.cpp"}, {
     isolated = true, includes = {"extensions/world-screens/src", "src"}, syslinks = {"bcrypt"}})
+
+-- Skyrim (OSK UI) desktop unit & D3D11 WARP GPU compositor tests (run on both Starfield and Skyrim configs).
+native_test("oskui-transport-config-tests", {
+    "tests/native/skyrim_transport_config_tests.cpp",
+    "src/Core/Json.cpp",
+})
+
+target("oskui-d3d11-overlay-tests")
+    set_kind("binary")
+    set_default(false)
+    add_forceincludes(path.join(os.projectdir(), "tests/native/stubs/test_assertions.h"))
+    add_files(
+        "tests/native/skyrim_d3d11_overlay_tests.cpp",
+        "src/Skyrim/Composite/D3D11OverlayRenderer.cpp",
+        "src/Skyrim/Composite/DxvkVulkanImporter.cpp",
+        "src/Render/SharedFrameConsumer.cpp",
+        "tools/browser_shared/BrowserTextureRing.cpp",
+        "src/Core/Json.cpp")
+    add_rules("osfui.overlay-shader")
+    add_files("src/Composite/*.hlsl")
+    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk", "tools/browser_shared")
+    set_pcxxheader("tests/native/stubs/pch.h")
+    add_packages("nlohmann_json")
+    add_syslinks("d3d11", "dxgi")
+    add_tests("default")
+target_end()

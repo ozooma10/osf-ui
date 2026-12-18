@@ -1,6 +1,7 @@
 #include "Render/BrowserHostRuntime.h"
 #include "Views/ViewCache.h"
 #include "Core/Utf8Path.h"
+#include "Core/Version.h"
 #include <format>
 #define WIN32_LEAN_AND_MEAN
 #define NOGDI
@@ -162,8 +163,8 @@ namespace OSFUI
     BrowserHostLayout HostLayout(osfui::browser::Backend backend, const std::filesystem::path& dataDir)
     {
         if (backend == osfui::browser::Backend::Cef)
-            return { dataDir / "bin" / "cef" / "osfui_cef_host.exe", "CEF", "OSF UI.cef-host.log" };
-        return { dataDir / "bin" / "osfui_webview2_host.exe", "WebView2", "OSF UI.webview2-host.log" };
+            return { dataDir / "bin" / "cef" / "osfui_cef_host.exe", "CEF", kCefHostLogName };
+        return { dataDir / "bin" / "osfui_webview2_host.exe", "WebView2", kWebView2HostLogName };
     }
 
     std::optional<std::filesystem::path> PrepareBrowserBroker(const std::filesystem::path& dataDir,

@@ -1,4 +1,5 @@
-			bool InitializeGraphics(const LUID& a_requestedLuid)
+			bool InitializeGraphics(const LUID& a_requestedLuid,
+				osfui::browser::TextureRing::Transport a_transport = osfui::browser::TextureRing::Transport::SharedGpu)
 			{
 				ComPtr<IDXGIAdapter1> selectedAdapter;
 				ComPtr<IDXGIFactory1> factory;
@@ -79,7 +80,10 @@
 				ring.Attach(device5, context4, gameProcess, graphicsAdapterLuid,
 					[this](std::string a_wire, std::unique_ptr<PipeWriter::HandleBatch> a_handles) {
 						return SendWire(std::move(a_wire), std::move(a_handles));
-					});
+					}, a_transport);
+				if (a_transport == osfui::browser::TextureRing::Transport::SharedMemory) {
+					log.InfoFwd("frame transport: shared-memory ring (requested by game)");
+				}
 				return true;
 			}
 

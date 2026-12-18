@@ -17,7 +17,7 @@
 #include "API/PapyrusApi.h"
 #include "Bridge/MessageBridge.h"
 #include "Bridge/RetainedStateStore.h"
-#include "Composite/D3D12Compositor.h"
+#include "Composite/OverlayCompositor.h"
 #include "Dependency/OSFSettingsClient.h"
 #include "Input/GamepadSession.h"
 #include "Input/InputCaptureController.h"
@@ -161,7 +161,7 @@ namespace OSFUI
 		std::vector<std::string> m_legacyViews;
 		std::shared_ptr<BrowserHostClient> m_renderer;
 		SurfaceService m_surfaces;
-		std::unique_ptr<D3D12Compositor> m_compositor;
+		std::unique_ptr<OverlayCompositor> m_compositor;
 		std::unique_ptr<MessageBridge> m_bridge;
 		OSFSettingsClient m_osfSettings;
 		std::unique_ptr<DevViewReloadWorker> m_devViewReload;

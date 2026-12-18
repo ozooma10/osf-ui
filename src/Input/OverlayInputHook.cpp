@@ -17,6 +17,10 @@
 #include <imm.h>
 #include "Input/RawInputPacket.h"
 #include "BrowserProtocol.h"
+#if defined(OSFUI_GAME_SKYRIM)
+#	include "Skyrim/Composite/EngineD3D11.h"
+#	include <windowsx.h>
+#endif
 
 namespace OSFUI::OverlayInputHook
 {
@@ -35,6 +39,11 @@ namespace OSFUI::OverlayInputHook
 		KeyOwnership g_rawKeyOwnership;
 		bool g_imeComposing{ false };
 		Utf16Input g_textInput;
+#if defined(OSFUI_GAME_SKYRIM)
+		bool g_sawRawMouse{ false };
+		POINT g_lastLegacyClient{};
+		bool g_hasLastLegacyClient{ false };
+#endif
 
 		std::wstring ImeString(HIMC a_context, DWORD a_kind)
 		{
@@ -115,6 +124,64 @@ namespace OSFUI::OverlayInputHook
 		LRESULT CALLBACK WndProc(HWND a_hwnd, UINT a_msg, WPARAM a_wparam, LPARAM a_lparam);
 		bool Subclass(HWND a_hwnd);
 
+#if defined(OSFUI_GAME_SKYRIM)
+		bool RouteLegacyMouse(HWND a_hwnd, UINT a_msg, WPARAM a_wparam, LPARAM a_lparam)
+		{
+			auto& runtime = Runtime::Get();
+			HardwareCursor::Reassert(a_hwnd);
+
+			POINT pt{};
+			RECT client{};
+			if (a_msg == WM_MOUSEWHEEL || a_msg == WM_MOUSEHWHEEL) {
+				pt.x = GET_X_LPARAM(a_lparam);
+				pt.y = GET_Y_LPARAM(a_lparam);
+				::ScreenToClient(a_hwnd, &pt);
+			} else {
+				pt.x = GET_X_LPARAM(a_lparam);
+				pt.y = GET_Y_LPARAM(a_lparam);
+			}
+			if (::GetClientRect(a_hwnd, &client) && client.right > 0 && client.bottom > 0) {
+				if (g_hasLastLegacyClient) {
+					const int dx = pt.x - g_lastLegacyClient.x;
+					const int dy = pt.y - g_lastLegacyClient.y;
+					if (dx != 0 || dy != 0) {
+						runtime.OnGameWindowMouseRelative(dx, dy);
+					}
+				}
+				g_lastLegacyClient = pt;
+				g_hasLastLegacyClient = true;
+				runtime.OnGameWindowMouseAbsolute(pt.x, pt.y, client.right, client.bottom);
+			}
+
+			switch (a_msg) {
+				case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: runtime.OnGameWindowMouseButton(0, true); break;
+				case WM_LBUTTONUP:   runtime.OnGameWindowMouseButton(0, false); break;
+				case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: runtime.OnGameWindowMouseButton(2, true); break;
+				case WM_RBUTTONUP:   runtime.OnGameWindowMouseButton(2, false); break;
+				case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: runtime.OnGameWindowMouseButton(1, true); break;
+				case WM_MBUTTONUP:   runtime.OnGameWindowMouseButton(1, false); break;
+				case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK: {
+					const int btn = GET_XBUTTON_WPARAM(a_wparam) == XBUTTON1 ? 3 : 4;
+					runtime.OnGameWindowMouseButton(btn, true);
+					break;
+				}
+				case WM_XBUTTONUP: {
+					const int btn = GET_XBUTTON_WPARAM(a_wparam) == XBUTTON1 ? 3 : 4;
+					runtime.OnGameWindowMouseButton(btn, false);
+					break;
+				}
+				case WM_MOUSEWHEEL: {
+					const auto delta = GET_WHEEL_DELTA_WPARAM(a_wparam);
+					if (delta != 0) runtime.OnGameWindowMouseWheel(static_cast<int>(delta));
+					break;
+				}
+				default:
+					break;
+			}
+			return true;
+		}
+#endif
+
 		void OnActivation(Runtime& a_runtime, bool a_active)
 		{
 			a_runtime.OnGameWindowActivation(a_active);
@@ -124,6 +191,9 @@ namespace OSFUI::OverlayInputHook
 				g_textInput.Reset();
 				g_imeComposing = false;
 				g_hasLastAbsoluteClient = false;
+#if defined(OSFUI_GAME_SKYRIM)
+				g_hasLastLegacyClient = false;
+#endif
 				HardwareCursor::Deactivate();
 			}
 		}
@@ -303,7 +373,12 @@ namespace OSFUI::OverlayInputHook
 				}
 				if (keyboardCaptured) {
 					// DefWindowProc only releases the raw-input buffer.
-					if (IsCompleteRawMouse(raw, bytes) && foreground) RouteRawMouse(a_hwnd, raw.data.mouse);
+					if (IsCompleteRawMouse(raw, bytes) && foreground) {
+#if defined(OSFUI_GAME_SKYRIM)
+						g_sawRawMouse = true;
+#endif
+						RouteRawMouse(a_hwnd, raw.data.mouse);
+					}
 					return ::DefWindowProcW(a_hwnd, a_msg, a_wparam, a_lparam);
 				}
 				break;
@@ -319,7 +394,11 @@ namespace OSFUI::OverlayInputHook
 			}
 			default:
 				if (IsLegacyMouseMessage(a_msg) && runtime.IsInputCaptured()) {
-					// WM_INPUT already handled these mouse events.
+#if defined(OSFUI_GAME_SKYRIM)
+					if (!g_sawRawMouse && foreground) {
+						RouteLegacyMouse(a_hwnd, a_msg, a_wparam, a_lparam);
+					}
+#endif
 					return 0;
 				}
 				break;
@@ -369,8 +448,12 @@ namespace OSFUI::OverlayInputHook
 
 	HWND GameWindow()
 	{
+#if defined(OSFUI_GAME_SKYRIM)
+		return Skyrim::LocateSkyrimWindow();
+#else
 		const auto* main = RE::Main::GetSingleton();
 		return main && main->window ? reinterpret_cast<HWND>(main->window->hwnd) : nullptr;
+#endif
 	}
 
     bool KeysNeutral()

@@ -459,7 +459,7 @@ namespace OSFUI
 			return;
 		}
 		const nlohmann::json payload{
-			{ "game", "Starfield" },
+			{ "game", kGameName },
 			{ "plugin", kPluginName },
 			{ "version", kOsfuiReleaseVersion },
 			{ "protocolVersion", kBridgeProtocolVersion },

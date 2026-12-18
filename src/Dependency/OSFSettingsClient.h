@@ -3,12 +3,15 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <nlohmann/json.hpp>
 
-#include "vendor/OSFSettings.h"
-#include "vendor/OSFSettings_Diagnostics.h"
-#include "vendor/OSFSettings_Launcher.h"
+#if !defined(OSFUI_GAME_SKYRIM)
+#	include "vendor/OSFSettings.h"
+#	include "vendor/OSFSettings_Diagnostics.h"
+#	include "vendor/OSFSettings_Launcher.h"
+#endif
 
 namespace OSFUI
 {
@@ -30,7 +33,13 @@ namespace OSFUI
 		[[nodiscard]] bool AcquireInputSuppression();
 		bool ReleaseInputSuppression();
 
+#if defined(OSFUI_GAME_SKYRIM)
+		[[nodiscard]] std::string_view TransportOverride() const noexcept { return m_transportOverride; }
+		[[nodiscard]] bool PreferDxvkVulkanInterop() const noexcept { return m_enableDxvkVulkanInterop; }
+#endif
+
 	private:
+#if !defined(OSFUI_GAME_SKYRIM)
 		struct IssueText
 		{
 			OSFSettings::API::Diagnostics::Severity severity{ OSFSettings::API::Diagnostics::Severity::Error };
@@ -46,10 +55,15 @@ namespace OSFUI
 		OSFSettings::API::Client m_settings;
 		OSFSettings::API::Diagnostics::Client m_diagnostics;
 		OSFSettings::API::Launcher::Client m_launcher;
+		OSFSettings::API::HotkeyBlock m_hotkeyBlock{};
+		std::unordered_set<std::string> m_failedOperations;
+#else
+		std::string m_transportOverride{ "auto" };
+		bool m_enableDxvkVulkanInterop{ true };
+		bool m_inputSuppressed{ false };
+#endif
 		bool m_available{};
 		bool m_developerMode{};
 		std::optional<std::string> m_language;
-		OSFSettings::API::HotkeyBlock m_hotkeyBlock{};
-		std::unordered_set<std::string> m_failedOperations;
 	};
 }

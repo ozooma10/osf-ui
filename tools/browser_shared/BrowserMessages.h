@@ -103,6 +103,7 @@ namespace osfui::browser::msg
 		std::string   language;  // game language code ("en", "ptbr"); empty keeps the browser default
 		std::uint32_t adapterLuidLow{ 0 };
 		std::uint32_t adapterLuidHigh{ 0 };
+		bool          preferSharedMemory{ false };
 
 		static constexpr auto kFields = std::tuple{
 			F("topLevelHwnd", &Init::topLevelHwnd),
@@ -115,6 +116,7 @@ namespace osfui::browser::msg
 			F("language", &Init::language),
 			F("adapterLuidLow", &Init::adapterLuidLow),
 			F("adapterLuidHigh", &Init::adapterLuidHigh),
+			F("preferSharedMemory", &Init::preferSharedMemory),
 		};
 	};
 

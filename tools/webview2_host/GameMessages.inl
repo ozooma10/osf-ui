@@ -20,7 +20,10 @@
 					return;
 				}
 				const LUID gameAdapter{ .LowPart = a_msg.adapterLuidLow, .HighPart = static_cast<LONG>(a_msg.adapterLuidHigh) };
-				if (!InitializeGraphics(gameAdapter)) {
+				const auto frameTransport = a_msg.preferSharedMemory
+					? osfui::browser::TextureRing::Transport::SharedMemory
+					: osfui::browser::TextureRing::Transport::SharedGpu;
+				if (!InitializeGraphics(gameAdapter, frameTransport)) {
 					RequestQuit("graphics-init-failed");
 					return;
 				}
