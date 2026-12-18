@@ -260,6 +260,10 @@
 					return;
 				}
 				controller4->put_ShouldDetectMonitorScaleChanges(FALSE);
+				if (a_view.logicalHeight == 0) {
+					controller4->put_RasterizationScale(1.0);
+					return;
+				}
 				const auto logical = (std::max)(1u, a_view.logicalHeight);
 				controller4->put_RasterizationScale(
 					static_cast<double>(viewportHeight) / static_cast<double>(logical));

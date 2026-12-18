@@ -46,22 +46,32 @@
 					return;
 				}
 				auto* view = FindView(a_msg.id);
-				if (view && view->legacy != a_msg.legacy) {
+				if (view && (view->legacy != a_msg.legacy || view->prisma != a_msg.prisma)) {
 					FailHost("navigation-policy", E_ACCESSDENIED, "changed view trust role", a_msg.id);
 					return;
 				}
-				const auto mod = ToWide(OSFUI::Ids::ModOf(a_msg.id));
-				const auto name = ToWide(a_msg.id.substr(a_msg.id.find('/') + 1));
 				std::string entry = a_msg.entry;
 				std::ranges::replace(entry, '\\', '/');
-				const auto uri = L"https://" + std::wstring(kViewHost) + L"/" + mod + L"/" + name + L"/" + ToWide(entry);
-				if (!IsAllowedContentDocument(uri, mod, name)) {
+				while (!entry.empty() && entry.front() == '/') entry.erase(entry.begin());
+
+				std::wstring uri;
+				bool allowed = false;
+				if (a_msg.prisma) {
+					uri = L"https://" + std::wstring(kViewHost) + L"/" + ToWide(entry);
+					allowed = IsHttpsUriForHost(uri, kViewHost);
+				} else {
+					const auto mod = ToWide(OSFUI::Ids::ModOf(a_msg.id));
+					const auto name = ToWide(a_msg.id.substr(a_msg.id.find('/') + 1));
+					uri = L"https://" + std::wstring(kViewHost) + L"/" + mod + L"/" + name + L"/" + ToWide(entry);
+					allowed = IsAllowedContentDocument(uri, mod, name);
+				}
+				if (!allowed) {
 					Send(msg::ToJson(msg::LoadEvent{ .view = a_msg.id, .failed = true,
 						.description = "Navigation blocked by content policy", .code = E_ACCESSDENIED }));
 					return;
 				}
-				if (!view) view = &CreateView(a_msg.id, a_msg.legacy);
-				view->logicalHeight = (std::max)(1u, a_msg.logicalHeight);
+				if (!view) view = &CreateView(a_msg.id, a_msg.legacy, a_msg.prisma);
+				view->logicalHeight = a_msg.prisma ? a_msg.logicalHeight : (std::max)(1u, a_msg.logicalHeight);
 				ApplyScale(*view);
 				view->pendingNavigate = uri;
 				if (view->webView) DrainQueuedViewWork(*view);
@@ -164,11 +174,11 @@
 
 			void HandleOpenDevTools(const json& a_msg)
 			{
-				if (!devMode) {
+				auto* view = ResolveView(a_msg);
+				if (!devMode && !(view && view->prisma)) {
 					log.Warn("openDevTools ignored outside devMode");
 					return;
 				}
-				auto* view = ResolveView(a_msg);
 				if (view && view->webView) {
 					const auto hr = view->webView->OpenDevToolsWindow();
 					if (FAILED(hr)) {

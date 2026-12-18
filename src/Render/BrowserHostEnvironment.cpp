@@ -7,6 +7,9 @@
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
 #include "Core/Version.h"
+#if defined(OSFUI_GAME_SKYRIM)
+#	include "Core/Paths.h"
+#endif
 #include "Render/BrowserBuild.h"
 #include "Render/BrowserHostRuntime.h"
 #include "Views/Dev/DevViewFiles.h"
@@ -198,7 +201,7 @@ namespace OSFUI
 		REX::INFO("Browser backend: {}; {} retains native focus", osfui::browser::BackendName(kCompiledBrowserBackend), kGameName);
 		m_viewsRoot = a_dataDir / "views";
 #if defined(OSFUI_GAME_SKYRIM)
-		m_legacyViewsRoot.clear();
+		m_legacyViewsRoot = Paths::PrismaViewsDir();
 		m_userData = LocalOsfuiDir() / layout.profile;
 		m_browserHostLog = SKSE::log::log_directory().value_or(LocalOsfuiDir()) / layout.log;
 #else

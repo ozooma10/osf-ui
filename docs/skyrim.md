@@ -28,12 +28,21 @@ dist/osk-ui/webview2/
   SKSE/Plugins/OSKUI.dll
   SKSE/Plugins/OSKUI.pdb
   SKSE/Plugins/OSKUI.ini
+  SKSE/Plugins/PrismaUI.dll        (drop-in 1.5.1 shim -> OSKUI.dll)
+  SKSE/Plugins/PrismaUI.pdb
   SKSE/Plugins/OSK/UI/
     bin/osfui_webview2_host.exe
     bin/broker/osfui_browser_broker.exe
     views/shared/{oskui.js,osfui.js,osfui.css,gamepadnav.js}
   Scripts/Source/OSKUI.psc
 ```
+
+## Prisma UI Drop-In Compatibility
+
+`PrismaUI.dll` is a lightweight SKSE shim implementing StarkMP's Prisma UI `1.5.1` (`IVPrismaUI1` / `IVPrismaUI2` + `RequestPluginAPI`) C++ ABI and `window.prismaUi` JS runtime on top of `OSKUI.dll`.
+
+- Existing compiled SKSE mods built for Prisma UI load HTML views from `Data/PrismaUI/views/` and execute out-of-process in Chromium over OSK UI's D3D11/DXVK shared texture ring (no Ultralight DLLs required).
+- Toggle via `[Compat] PrismaCompat=true|false` in `Data/SKSE/Plugins/OSKUI.ini`.
 
 ## Rendering & DXVK / Vulkan Interop
 

@@ -67,6 +67,7 @@ namespace OSFUI
 			std::string id;
 			std::string entry;
 			bool legacy{};
+			bool prisma{};
 			bool        hidden{ true };
 			bool settleColdOpen{ false };
 			int         order{ 0 };
@@ -415,7 +416,7 @@ namespace OSFUI
 				addBootstrap(ToJson(msg::WindowActive{ .active = windowActive }));
 				for (const auto& view : views) {
 					addBootstrap(ToJson(msg::Navigate{ .id = view.id, .entry = view.entry,
-						.logicalHeight = view.logicalHeight, .legacy = view.legacy }));
+						.logicalHeight = view.logicalHeight, .legacy = view.legacy, .prisma = view.prisma }));
 					addBootstrap(ToJson(msg::SetHidden{ .view = view.id,
 						.hidden = view.hidden, .presentationEpoch = presentationEpoch, .settleColdOpen = view.settleColdOpen }));
 					addBootstrap(ToJson(msg::SetOrder{ .view = view.id, .order = view.order }));
@@ -787,7 +788,7 @@ namespace OSFUI
 
 	void BrowserHostClient::CreateOrNavigateView(const ViewManifest& a_manifest)
 	{
-		const auto logicalHeight = (std::max)(1u, a_manifest.height);
+		const auto logicalHeight = a_manifest.prisma ? 0u : (std::max)(1u, a_manifest.height);
 		std::scoped_lock lock(m_impl->stateMutex);
 		auto* view = m_impl->FindView(a_manifest.id);
 		if (!view) {
@@ -798,6 +799,7 @@ namespace OSFUI
 		m_impl->notifications.DiscardView(a_manifest.id);
 		view->entry = a_manifest.entry;
 		view->legacy = a_manifest.legacy;
+		view->prisma = a_manifest.prisma;
 		view->logicalHeight = logicalHeight;
 		// Use the first view for input until Runtime selects a target.
 		if (m_impl->inputTargetId.empty()) {
@@ -805,7 +807,7 @@ namespace OSFUI
 		}
 		// Re-registering an instantiated view navigates it for dev or crash recovery.
 		m_impl->Send(ToJson(msg::Navigate{ .id = a_manifest.id, .entry = a_manifest.entry,
-			.logicalHeight = logicalHeight, .legacy = a_manifest.legacy }));
+			.logicalHeight = logicalHeight, .legacy = a_manifest.legacy, .prisma = a_manifest.prisma }));
 	}
 
 	DevViewFiles::RefreshResult BrowserHostClient::RefreshModFiles(std::string_view a_mod, bool a_initial)

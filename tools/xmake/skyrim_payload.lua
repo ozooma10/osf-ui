@@ -25,6 +25,15 @@ function stage(target, required)
     if os.isfile(target:symbolfile()) then
         os.cp(target:symbolfile(), path.join(pluginsdir, path.filename(target:symbolfile())))
     end
+    local prisma = project.target("PrismaUI")
+    if prisma and os.isfile(prisma:targetfile()) then
+        os.cp(prisma:targetfile(), path.join(pluginsdir, path.filename(prisma:targetfile())))
+        if os.isfile(prisma:symbolfile()) then
+            os.cp(prisma:symbolfile(), path.join(pluginsdir, path.filename(prisma:symbolfile())))
+        end
+    elseif required then
+        raise("OSK UI PrismaUI drop-in shim was not built")
+    end
     os.cp(path.join(projectdir, "data", "Skyrim", "SKSE", "Plugins", "OSKUI.ini"),
         path.join(pluginsdir, "OSKUI.ini"))
 

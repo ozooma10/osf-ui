@@ -14,6 +14,9 @@
 #include "BrowserRetryableFailure.h"
 #include "Core/EngineGraphics.h"
 #include "Core/Version.h"
+#if defined(OSFUI_GAME_SKYRIM)
+#	include "Skyrim/Prisma/PrismaCompatService.h"
+#endif
 
 namespace OSFUI
 {
@@ -146,6 +149,9 @@ namespace OSFUI
 			return;
 		}
 		m_developerMode = m_osfSettings.DeveloperMode();
+#if defined(OSFUI_GAME_SKYRIM)
+		Skyrim::PrismaCompatService::Get().SetEnabled(m_osfSettings.PrismaCompatEnabled());
+#endif
 		Compat::V1::Initialize();
 		Log::SetDebugLogging(m_developerMode);
 		m_osfSettings.RegisterLaunchers(m_views.All());
@@ -170,6 +176,9 @@ namespace OSFUI
 		WireRendererLifecycleCallbacks();
 		InitializeCompositor();
 		m_renderer->SetWebMessageHandler([this](std::string_view a_viewId, std::string_view a_json) {
+#if defined(OSFUI_GAME_SKYRIM)
+			if (Skyrim::PrismaCompatService::Get().HandleWebMessage(a_viewId, a_json)) return;
+#endif
 			if (m_bridge) m_bridge->HandleWebMessage(a_viewId, a_json);
 		});
 		m_renderer->SetBackHandler([](std::string_view a_viewId, std::uint64_t a_epoch) {
@@ -543,6 +552,18 @@ namespace OSFUI
 		// Block OSF hotkeys before publishing browser visibility or input capture.
 		ReconcileInputSuppression();
 		m_inputCapture.PublishCapture(m_presentation.DesiredCapture() || static_cast<bool>(m_surfaces.InputRenderer()));
+#if defined(OSFUI_GAME_SKYRIM)
+		{
+			const auto* activeView = m_presentation.ActiveView();
+			const bool isPrisma = activeView && activeView->prisma;
+			m_activeMenuIsPrisma.store(isPrisma, std::memory_order_release);
+			m_activePrismaScrollPx.store(
+				isPrisma ? Skyrim::PrismaCompatService::Get().ActiveScrollPixelSize(activeView->id) : 100,
+				std::memory_order_relaxed);
+			Skyrim::PrismaCompatService::Get().SyncActiveFocus(
+				isPrisma ? std::optional<std::string_view>(activeView->id) : std::nullopt);
+		}
+#endif
 		if (!m_presentation.TakeChanged()) {
 			ReconcileFrameState();
 			return;
@@ -703,6 +724,9 @@ namespace OSFUI
 			NavigateView(manifest);
 			++reloaded;
 		}
+#if defined(OSFUI_GAME_SKYRIM)
+		Skyrim::PrismaCompatService::Get().RehydrateAll(*m_renderer, m_presentation);
+#endif
 
 		m_presentation.Invalidate(); // the replacement host needs the complete policy
 		REX::INFO("Runtime: replayed {} instantiated view(s) to the replacement browser host; menus stay closed and requested HUDs await load", reloaded);

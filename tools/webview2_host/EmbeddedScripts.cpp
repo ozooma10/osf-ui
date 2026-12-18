@@ -21,6 +21,9 @@ namespace osfui::webview2
 		const unsigned char kLegacyTransport[] = {
 #include "web-transport.js.h"
 		};
+		const unsigned char kPrismaCompat[] = {
+#include "prisma-compat.js.h"
+		};
 		const unsigned char kNetworkGuard[] = {
 #include "network-guard.js.h"
 		};
@@ -66,13 +69,21 @@ namespace osfui::webview2
 		return controls;
 	}
 
-	const std::wstring& GetDocumentScript(const bool a_legacy, const bool a_devMode)
+	const std::wstring& GetDocumentScript(const bool a_legacy, const bool a_devMode, const bool a_prisma)
 	{
 		static const auto frameScripts = Concat({ LoadScript(kNetworkGuard), LoadScript(kMouseInput) });
 		// The shared bridge core is a function expression; bridge-shim.js supplies its call arguments.
 		static const auto bridge = Concat({ GetFormControlsScript(), LoadScript(kBridgeCore), LoadScript(kBridgeShim) });
 		static const auto legacy = LoadScript(kLegacyTransport);
+		static const auto prisma = LoadScript(kPrismaCompat);
 		static const auto performance = LoadScript(kPerformanceOverlay);
+		if (a_prisma) {
+			static const std::array<std::wstring, 2> prismaScripts{
+				Concat({ frameScripts, bridge, prisma }),
+				Concat({ frameScripts, bridge, prisma, performance }),
+			};
+			return prismaScripts[a_devMode ? 1 : 0];
+		}
 		static const std::array<std::wstring, 4> scripts{
 			Concat({ frameScripts, bridge }),
 			Concat({ frameScripts, bridge, legacy }),

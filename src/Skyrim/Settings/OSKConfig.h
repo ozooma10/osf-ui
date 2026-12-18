@@ -13,6 +13,7 @@ namespace OSFUI::Skyrim
 		std::string language;
 		std::string transport{ "auto" };
 		bool dxvkVulkanInterop{ true };
+		bool prismaCompat{ true };
 	};
 
 	namespace detail
@@ -95,6 +96,12 @@ namespace OSFUI::Skyrim
 				} else if (StringUtil::EqualsCaseInsensitiveAscii(key, "DxvkVulkanInterop") ||
 					StringUtil::EqualsCaseInsensitiveAscii(key, "bDxvkVulkanInterop")) {
 					cfg.dxvkVulkanInterop = detail::ParseBoolValue(val, cfg.dxvkVulkanInterop);
+				}
+			}
+			if (section.empty() || section == "compat") {
+				if (StringUtil::EqualsCaseInsensitiveAscii(key, "PrismaCompat") ||
+					StringUtil::EqualsCaseInsensitiveAscii(key, "bPrismaCompat")) {
+					cfg.prismaCompat = detail::ParseBoolValue(val, cfg.prismaCompat);
 				}
 			}
 		}

@@ -149,6 +149,7 @@ namespace OSFUI
 		void OnProtocolFault(std::string_view a_viewId, std::string_view a_code, std::string_view a_message, const nlohmann::json& a_detail, bool a_viewFault);
 
 		void DriveDevTools();
+		void PumpPrismaCompat();
 		void RefreshInstantiatedViews();
 		void PumpDevViewReload();
 		nlohmann::json BuildViewsData() const;
@@ -180,6 +181,8 @@ namespace OSFUI
 		ViewRecoveryTracker m_viewRecovery;
 		std::string m_lastShownView;
 		std::atomic_bool m_visible{ false };  // runtime -> WndProc/frame-event producer
+		std::atomic_bool m_activeMenuIsPrisma{ false };
+		std::atomic_int  m_activePrismaScrollPx{ 100 };
 
 		BrowserHostRecovery m_browserHostRecovery;
 

@@ -119,7 +119,9 @@
 				}
 				std::wstring uri(raw);
 				::CoTaskMemFree(raw);
-				const bool allowed = IsAllowedContentDocument(uri, a_view.modId, a_view.viewName, a_frame);
+				const bool allowed = a_view.prisma
+					? (IsHttpsUriForHost(uri, kViewHost) || (a_frame && IsAllowedBlankFrameUri(uri)))
+					: IsAllowedContentDocument(uri, a_view.modId, a_view.viewName, a_frame);
 				if (allowed) {
 					if (!a_frame) {
 						UINT64 navigationId{};
@@ -162,7 +164,9 @@
 				std::wstring source;
 				if (view.webView && SUCCEEDED(view.webView->get_Source(&raw)) && raw) source = raw;
 				::CoTaskMemFree(raw);
-				const bool allowed = IsAllowedContentDocument(source, view.modId, view.viewName);
+				const bool allowed = view.prisma
+					? IsHttpsUriForHost(source, kViewHost)
+					: IsAllowedContentDocument(source, view.modId, view.viewName);
 				if (!view.documentNavigation.Cancel(navigationId, allowed)) return;
 				if (view.documentNavigation.domReady && !view.domSeen) {
 					view.domSeen = true;
@@ -263,7 +267,7 @@
 					ReportSecurityFailure(a_view, E_NOINTERFACE, "virtual-host mapping API unavailable");
 					return S_OK;
 				}
-				const auto& assetRoot = a_view.legacy ? legacyViewsRoot : viewsRoot;
+				const auto& assetRoot = (a_view.legacy || a_view.prisma) ? legacyViewsRoot : viewsRoot;
 				result = webView3->SetVirtualHostNameToFolderMapping(kViewHost.data(), assetRoot.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
 				if (FAILED(result)) {
 					ReportSecurityFailure(a_view, result, "OSF UI virtual-host mapping failed");
@@ -293,7 +297,7 @@
 			// is the only path to FinishControllerSetup, and any failure is a security failure.
 			HRESULT InstallDocumentScript(View& a_view)
 			{
-				const auto& source = GetDocumentScript(a_view.legacy, devMode);
+				const auto& source = GetDocumentScript(a_view.legacy, devMode, a_view.prisma);
 				if (!a_view.webView) return E_POINTER;
 				if (source.empty()) return HRESULT_FROM_WIN32(ERROR_RESOURCE_DATA_NOT_FOUND);
 				return a_view.webView->AddScriptToExecuteOnDocumentCreated(source.c_str(),
@@ -490,8 +494,10 @@
 								}
 								std::wstring source(sourceRaw);
 								::CoTaskMemFree(sourceRaw);
-								if (!IsTrustedViewDocumentUri(
-										source, kViewHost, view->modId, view->viewName)) {
+								const bool trusted = view->prisma
+									? IsHttpsUriForHost(source, kViewHost)
+									: IsTrustedViewDocumentUri(source, kViewHost, view->modId, view->viewName);
+								if (!trusted) {
 									log.Error(std::format("view '{}': rejected native-bound message from {}", view->id, ToUtf8(source)));
 									ReportSecurityFailure(*view, E_ACCESSDENIED, "web-message source violated the view origin policy");
 									return S_OK;
@@ -674,7 +680,7 @@
 						}).Get(), &token))) {
 					a_view.tokens.processFailed = token;
 				}
-				if (devMode &&
+				if ((devMode || a_view.prisma) &&
 					SUCCEEDED(a_view.webView->GetDevToolsProtocolEventReceiver(
 						L"Runtime.consoleAPICalled", &a_view.consoleReceiver)) &&
 					a_view.consoleReceiver) {

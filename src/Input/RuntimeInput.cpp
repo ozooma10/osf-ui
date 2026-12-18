@@ -3,6 +3,9 @@
 #include "BrowserMessages.h"
 #include "Input/MenuEventSink.h"
 #include "Input/OverlayInputHook.h"
+#if defined(OSFUI_GAME_SKYRIM)
+#	include "Skyrim/Prisma/PrismaCompatService.h"
+#endif
 
 namespace OSFUI
 {
@@ -28,7 +31,7 @@ namespace OSFUI
 			if (a_key.down && !a_key.repeat) m_devToolsRequested.store(true);
 			return true;
 		}
-		if (IsInputCaptured() && a_key.vk == kVkEscape) {
+		if (IsInputCaptured() && a_key.vk == kVkEscape && !m_activeMenuIsPrisma.load(std::memory_order_acquire)) {
 			if (a_key.down && !a_key.repeat) {
                 if (m_surfaces.InputRenderer()) m_surfaces.RequestBack();
                 else EnqueuePresentationRequest(ViewPresentationRequest::Back);
@@ -110,7 +113,9 @@ namespace OSFUI
 		if (m_relativePointer.AccumulateWheel(a_wheelDelta)) return;
 		if (!m_pointerInput.CanSendPointer()) return;
 		const auto cursor = m_pointerInput.CursorPosition();
-		m_renderer->InjectPhysicalMouseWheel(cursor.x, cursor.y, a_wheelDelta);
+		const int scrollPx = m_activePrismaScrollPx.load(std::memory_order_relaxed);
+		const int scaledDelta = scrollPx != 100 ? (a_wheelDelta * scrollPx) / 100 : a_wheelDelta;
+		m_renderer->InjectPhysicalMouseWheel(cursor.x, cursor.y, scaledDelta);
 	}
 
 	void Runtime::ReconcileInputSuppression()
@@ -171,6 +176,9 @@ namespace OSFUI
 			if (m_bridge) {
 				m_bridge->Emit(*active, "ui.gamepad", nlohmann::json{ { "kind", "button" }, { "button", { { "id", edge.idCode }, { "down", edge.down } } } });
 			}
+#if defined(OSFUI_GAME_SKYRIM)
+			Skyrim::PrismaCompatService::Get().DispatchGamepadEdge(*active, edge.idCode, edge.down);
+#endif
 			applyAction(edge.action);
 		}
 

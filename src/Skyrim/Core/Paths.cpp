@@ -32,6 +32,7 @@ namespace OSFUI::Paths
 	namespace
 	{
 		std::filesystem::path g_dataDir;
+		std::filesystem::path g_prismaViewsDir;
 
 		std::filesystem::path ResolveGameDirectory()
 		{
@@ -53,6 +54,7 @@ namespace OSFUI::Paths
 		const auto gameDir = ResolveGameDirectory();
 		const auto pluginsDir = gameDir / "Data" / "SKSE" / "Plugins";
 		g_dataDir = pluginsDir / "OSK" / "UI";
+		g_prismaViewsDir = gameDir / "Data" / "PrismaUI" / "views";
 		Skyrim::g_configIniPath = pluginsDir / "OSKUI.ini";
 	}
 
@@ -64,5 +66,10 @@ namespace OSFUI::Paths
 	std::filesystem::path ViewsDir()
 	{
 		return g_dataDir / "views";
+	}
+
+	std::filesystem::path PrismaViewsDir()
+	{
+		return g_prismaViewsDir;
 	}
 }

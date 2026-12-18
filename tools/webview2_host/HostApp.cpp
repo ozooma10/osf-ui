@@ -223,6 +223,7 @@ namespace osfui::webview2
 				PageMessageGate pageGate;
 				std::uint32_t logicalHeight{ kDefaultLogicalHeight };
 				bool legacy{};
+				bool prisma{};
 				DocumentNavigation documentNavigation;
 				int mouseX{}, mouseY{};
 				bool          revealPending{ false };

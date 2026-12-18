@@ -360,11 +360,12 @@
 				return nullptr;
 			}
 
-			View& CreateView(const std::string& a_id, bool a_legacy)
+			View& CreateView(const std::string& a_id, bool a_legacy, bool a_prisma = false)
 			{
 				auto owned = std::make_unique<View>();
 				owned->id = a_id;
 				owned->legacy = a_legacy;
+				owned->prisma = a_prisma;
 				owned->generation = nextViewGeneration++;
 				const auto slash = a_id.find('/');
 				owned->modId = ToWide(a_id.substr(0, slash));

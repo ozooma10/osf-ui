@@ -44,8 +44,11 @@ namespace osfui::cefhost
     using win32::ToUtf8;
 
     std::string_view ViewName(std::string_view id) { return id.substr(id.find('/') + 1); }
-    bool IsTrustedDocument(const CefString& url, std::string_view id)
+    bool IsTrustedDocument(const CefString& url, std::string_view id, bool prisma = false)
     {
+        if (prisma) {
+            return browser::IsHttpsUriForHost(url.ToWString(), browser::kViewHost);
+        }
         return browser::IsTrustedViewDocumentUri(url.ToWString(), browser::kViewHost,
             ToWide(OSFUI::Ids::ModOf(id)), ToWide(ViewName(id)));
     }
@@ -119,6 +122,7 @@ namespace osfui::cefhost
             if (extra) {
                 document.id = extra->GetString("view").ToString();
                 document.legacy = extra->GetBool("legacy");
+                document.prisma = extra->GetBool("prisma");
                 document.devMode = extra->GetBool("devMode");
                 document.view = true;
             }
@@ -139,14 +143,15 @@ namespace osfui::cefhost
             context->Eval(std::string(kFrameScript), frame->GetURL(), 0, frameResult, frameError);
             if (!frame->IsMain()) return;
             const auto& document = found->second;
-            if (!IsTrustedDocument(frame->GetURL(), document.id)) return;
+            if (!IsTrustedDocument(frame->GetURL(), document.id, document.prisma)) return;
             auto handler = CefRefPtr<Binding>(new Binding);
             const auto attributes = static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE);
             for (const auto* name : { "__osfCefPost", "__osfCefReveal" })
                 context->GetGlobal()->SetValue(name, CefV8Value::CreateFunction(name, handler), attributes);
             CefRefPtr<CefV8Value> result;
             CefRefPtr<CefV8Exception> error;
-            const auto script = std::string(kBridgeScript) + (document.legacy ? std::string(kLegacyScript) : "") +
+            const auto script = std::string(kBridgeScript) +
+                (document.prisma ? std::string(kPrismaScript) : (document.legacy ? std::string(kLegacyScript) : "")) +
                 (document.devMode ? std::string(kPerformanceScript) : "");
             if (!context->Eval(script, frame->GetURL(), 0, result, error)) {
                 auto failure = CefProcessMessage::Create("osfui.bridge-error");
@@ -160,7 +165,7 @@ namespace osfui::cefhost
             if (source != PID_BROWSER || !frame->IsMain() || message->GetName() != "osfui.receive") return false;
             const auto found = documents_.find(browser->GetIdentifier());
             if (found == documents_.end() || !found->second.view) return true;
-            if (!IsTrustedDocument(frame->GetURL(), found->second.id)) return true;
+            if (!IsTrustedDocument(frame->GetURL(), found->second.id, found->second.prisma)) return true;
             auto context = frame->GetV8Context();
             if (!context || !context->Enter()) return true;
             auto receiver = context->GetGlobal()->GetValue("__osfCefReceive");
@@ -171,7 +176,7 @@ namespace osfui::cefhost
         }
     private:
         // view: created by Navigate. Other browsers (DevTools) get no bridge or network script.
-        struct Document { std::string id; bool legacy{}, devMode{}, view{}; unsigned browsers{}; };
+        struct Document { std::string id; bool legacy{}, prisma{}, devMode{}, view{}; unsigned browsers{}; };
         std::map<int, Document> documents_;
         IMPLEMENT_REFCOUNTING(Application);
     };
@@ -187,6 +192,7 @@ namespace osfui::cefhost
         const std::string id;
         const std::filesystem::path root;
         const bool legacy;
+        const bool prisma;
         const UINT logicalHeight;
         CefRefPtr<CefBrowser> browser;
         Surface surface, popup;
@@ -422,18 +428,26 @@ namespace osfui::cefhost
         {
             if (!OSFUI::Ids::IsValidQualifiedViewId(nav.id)) { Fatal("cef-navigation", E_INVALIDARG, "Invalid view ID"); return; }
             const auto found = views.find(nav.id);
-            if (found != views.end() && found->second->legacy != nav.legacy) {
+            if (found != views.end() && (found->second->legacy != nav.legacy || found->second->prisma != nav.prisma)) {
                 Fatal("cef-navigation", E_ACCESSDENIED, "Cannot change this view's trust role"); return;
             }
-            const auto url = "https://osfui.example/" + nav.id + "/" + nav.entry;
-            if (!browser::IsAllowedContentDocument(ToWide(url),
-                    ToWide(OSFUI::Ids::ModOf(nav.id)), ToWide(ViewName(nav.id)))) {
+            std::string entry = nav.entry;
+            std::ranges::replace(entry, '\\', '/');
+            while (!entry.empty() && entry.front() == '/') entry.erase(entry.begin());
+            const auto url = nav.prisma
+                ? ("https://osfui.example/" + entry)
+                : ("https://osfui.example/" + nav.id + "/" + entry);
+            const bool allowed = nav.prisma
+                ? browser::IsHttpsUriForHost(ToWide(url), browser::kViewHost)
+                : browser::IsAllowedContentDocument(ToWide(url),
+                    ToWide(OSFUI::Ids::ModOf(nav.id)), ToWide(ViewName(nav.id)));
+            if (!allowed) {
                 Send(msg::ToJson(msg::LoadEvent{ .view = nav.id, .failed = true,
                     .description = "Navigation blocked by content policy", .code = E_ACCESSDENIED }));
                 return;
             }
             auto view = found != views.end() ? found->second : CefRefPtr<View>(new View(*this, nav,
-                std::filesystem::path(ToWide(nav.legacy ? init.legacyViewsPath : init.viewsPath))));
+                std::filesystem::path(ToWide((nav.legacy || nav.prisma) ? init.legacyViewsPath : init.viewsPath))));
             if (view->browser) {
                 view->ResetDocument(true);
                 if (auto frame = view->browser->GetMainFrame()) frame->LoadURL(url);
@@ -449,6 +463,7 @@ namespace osfui::cefhost
             settings.background_color = CefColorSetARGB(0, 0, 0, 0);
             auto extra = CefDictionaryValue::Create();
             extra->SetString("view", nav.id); extra->SetBool("legacy", nav.legacy);
+            extra->SetBool("prisma", nav.prisma);
             extra->SetBool("devMode", init.devMode);
             if (found == views.end()) views.emplace(nav.id, view);
             auto browser = CefBrowserHost::CreateBrowserSync(window, view, url, settings, extra, nullptr);
@@ -594,7 +609,7 @@ namespace osfui::cefhost
                     view->browser->GetHost()->CloseBrowser(true);
                 }
                 MarkDirty();
-            } else if (type == msg::OpenDevTools::kType && init.devMode && view->browser) {
+            } else if (type == msg::OpenDevTools::kType && (init.devMode || view->prisma) && view->browser) {
                 // Explicit developer action; never invoked by page-requested window.open.
                 CefWindowInfo window; window.SetAsPopup(gameWindow, "OSF UI CEF DevTools");
                 view->browser->GetHost()->ShowDevTools(window, nullptr, CefBrowserSettings{}, CefPoint{});
@@ -647,14 +662,20 @@ namespace osfui::cefhost
     };
 
     View::View(Host& host, const msg::Navigate& nav, std::filesystem::path assets) :
-        owner(host), id(nav.id), root(std::move(assets)), legacy(nav.legacy),
-        logicalHeight((std::max)(1u, nav.logicalHeight)) {}
-    double View::Scale() const { return static_cast<double>(owner.viewportHeight) / logicalHeight; }
+        owner(host), id(nav.id), root(std::move(assets)), legacy(nav.legacy), prisma(nav.prisma),
+        logicalHeight(nav.prisma ? nav.logicalHeight : (std::max)(1u, nav.logicalHeight)) {}
+    double View::Scale() const { return logicalHeight == 0 ? 1.0 : static_cast<double>(owner.viewportHeight) / logicalHeight; }
     bool View::Trusted(const CefString& url) const
-    { return IsTrustedDocument(url, id); }
+    { return IsTrustedDocument(url, id, prisma); }
     bool View::AllowedDocument(const CefString& url, bool child) const
-    { return browser::IsAllowedContentDocument(url.ToWString(),
-        ToWide(OSFUI::Ids::ModOf(id)), ToWide(ViewName(id)), child); }
+    {
+        if (prisma) {
+            return browser::IsHttpsUriForHost(url.ToWString(), browser::kViewHost) ||
+                (child && browser::IsAllowedBlankFrameUri(url.ToWString()));
+        }
+        return browser::IsAllowedContentDocument(url.ToWString(),
+            ToWide(OSFUI::Ids::ModOf(id)), ToWide(ViewName(id)), child);
+    }
     bool View::OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&, const CefString&,
         cef_window_open_disposition_t, bool, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>&,
         CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*)
@@ -1018,7 +1039,7 @@ namespace osfui::cefhost
     }
     bool View::OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t level, const CefString& message, const CefString&, int)
     {
-        if (owner.init.devMode) owner.Send(msg::ToJson(msg::Console{ .view = id,
+        if (owner.init.devMode || prisma) owner.Send(msg::ToJson(msg::Console{ .view = id,
             .json = Json::Dump(json{ { "type", level >= LOGSEVERITY_ERROR ? "error" : level >= LOGSEVERITY_WARNING ? "warning" : "log" },
                 { "args", json::array({ json{ { "type", "string" }, { "value", message.ToString() } } }) } }) }));
         return true;

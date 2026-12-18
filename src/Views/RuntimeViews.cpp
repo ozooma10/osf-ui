@@ -7,6 +7,9 @@
 #include "API/BridgeApi.h"
 #include "Core/Ids.h"
 #include "Core/Log.h"
+#if defined(OSFUI_GAME_SKYRIM)
+#	include "Skyrim/Prisma/PrismaCompatService.h"
+#endif
 
 namespace OSFUI
 {
@@ -57,6 +60,9 @@ namespace OSFUI
 			REX::INFO("Runtime: replacement browser host responded on attempt {}; menus remain closed; requested HUDs resume after loading", attempts);
 		}
 		m_viewLoads.FinishLoad(id, a_failed);
+#if defined(OSFUI_GAME_SKYRIM)
+		Skyrim::PrismaCompatService::Get().OnViewLoad(id, a_failed);
+#endif
 		if (a_failed) FailPendingOpen(a_description, id);
 		if (!a_failed) {
 			if (m_viewRecovery.Clear(id)) {

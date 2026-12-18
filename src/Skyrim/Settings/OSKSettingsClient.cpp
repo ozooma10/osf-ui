@@ -24,6 +24,7 @@ namespace OSFUI
 		m_developerMode = false;
 		m_transportOverride = "auto";
 		m_enableDxvkVulkanInterop = true;
+		m_prismaCompat = true;
 		m_language.reset();
 
 		const auto& iniPath = Skyrim::ConfigIniPath();
@@ -35,14 +36,15 @@ namespace OSFUI
 			m_developerMode = parsed.developerMode;
 			m_transportOverride = parsed.transport;
 			m_enableDxvkVulkanInterop = parsed.dxvkVulkanInterop;
+			m_prismaCompat = parsed.prismaCompat;
 			if (!parsed.language.empty()) {
 				m_language = parsed.language;
 			}
-			REX::INFO("{}: loaded settings from {} (devMode={}, transport={}, dxvkVulkanInterop={}, language='{}')",
+			REX::INFO("{}: loaded settings from {} (devMode={}, transport={}, dxvkVulkanInterop={}, prismaCompat={}, language='{}')",
 				kPluginName, Utf8Path(iniPath), m_developerMode, m_transportOverride,
-				m_enableDxvkVulkanInterop, m_language.value_or(""));
+				m_enableDxvkVulkanInterop, m_prismaCompat, m_language.value_or(""));
 		} else {
-			REX::INFO("{}: no {} found; using defaults (devMode=false, transport=auto, dxvkVulkanInterop=true)",
+			REX::INFO("{}: no {} found; using defaults (devMode=false, transport=auto, dxvkVulkanInterop=true, prismaCompat=true)",
 				kPluginName, Utf8Path(iniPath));
 		}
 

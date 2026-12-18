@@ -19,6 +19,8 @@ namespace OSFUI
 			bool        capturesInput{ true };
 			bool        pausesGame{ false };
 			int         order{ 0 };  // within-band z hint
+			bool        useFocusMenu{ true };
+			bool        prisma{ false };
 		};
 
 		// Adds or replaces by qualified id.
@@ -32,6 +34,9 @@ namespace OSFUI
 		bool Open(std::string_view a_id);
 		bool Close(std::string_view a_id);
 		bool CloseActiveMenu();                       // HUDs untouched
+		bool SetOrder(std::string_view a_id, int a_order);
+		bool FocusPrismaView(std::string_view a_id, bool a_pauseGame, bool a_disableFocusMenu);
+		bool UnfocusPrismaView(std::string_view a_id);
 		bool SetSuspended(bool a_suspended);          // retain HUD intent, close menus
 		bool Suspended() const { return m_suspended; }
 

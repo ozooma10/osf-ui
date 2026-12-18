@@ -8,6 +8,10 @@
 #include "Input/SimPause.h"
 #include "Input/MenuEventSink.h"
 #include "Input/OverlayInputHook.h"
+#if defined(OSFUI_GAME_SKYRIM)
+#	include "BrowserMessages.h"
+#	include "Skyrim/Prisma/PrismaCompatService.h"
+#endif
 
 namespace OSFUI
 {
@@ -75,23 +79,135 @@ namespace OSFUI
 		const bool menuCapture = menu && menu->capturesInput;
 		const bool fullscreen = m_surfaces.FullscreenActive();
 		const bool capture = menuCapture || surface;
+		const bool wantsFocusMenu = (menuCapture && menu->useFocusMenu) || static_cast<bool>(surface) || fullscreen;
 		// While closed and not requesting FocusMenu, only poll menuArray on a 250 ms watchdog cadence.
 		bool focusMenuInEngine = false;
-		if (capture || m_inputCapture.FocusMenuRequested()) {
+		if (wantsFocusMenu || m_inputCapture.FocusMenuRequested()) {
 			focusMenuInEngine = FocusMenu::IsOpenInEngine();
 			m_nextIdleFocusMenuCheck = 0.0;
-			m_inputCapture.ReconcileFocusMenu(capture, focusMenuInEngine, m_nowSeconds);
+			m_inputCapture.ReconcileFocusMenu(wantsFocusMenu, focusMenuInEngine, m_nowSeconds);
 		} else if (m_nowSeconds >= m_nextIdleFocusMenuCheck) {
 			focusMenuInEngine = FocusMenu::IsOpenInEngine();
 			m_nextIdleFocusMenuCheck = m_nowSeconds + 0.25;
 			m_inputCapture.ReconcileFocusMenu(false, focusMenuInEngine, m_nowSeconds);
 		}
-		m_inputCapture.ReconcileBrowserFocus(surface ? surface.get() : m_renderer.get(), m_visible.load() || surface, menu || surface, focusMenuInEngine);
+		const bool focusReady = wantsFocusMenu ? focusMenuInEngine : true;
+		m_inputCapture.ReconcileBrowserFocus(surface ? surface.get() : m_renderer.get(), m_visible.load() || surface, menu || surface, focusReady);
 		m_inputCapture.ReconcileControlLayer(capture, IsInputCaptured());
 		// A fullscreen surface behaves like a pausing menu.
 		SimPause::Apply((menu && menu->pausesGame) || fullscreen);
 		FreeCursor::Apply(menuCapture || fullscreen);
 		if (m_compositor) m_compositor->SetFullscreenSource(m_surfaces.FullscreenFrames());
+	}
+
+	void Runtime::PumpPrismaCompat()
+	{
+#if defined(OSFUI_GAME_SKYRIM)
+		if (!m_renderer || !m_dataLoaded) return;
+		struct Host final : Skyrim::PrismaCompatService::RuntimeHost
+		{
+			Runtime& runtime;
+			bool developerMode{ false };
+			explicit Host(Runtime& a_rt, bool a_dev) : runtime(a_rt), developerMode(a_dev) {}
+
+			void InstantiatePrismaView(const ViewManifest& a_manifest) override
+			{
+				if (!runtime.m_renderer || runtime.m_presentation.IsInstantiated(a_manifest.id)) return;
+				runtime.m_viewLoads.BeginLoad(a_manifest.id);
+				runtime.m_renderer->CreateOrNavigateView(a_manifest);
+				runtime.m_presentation.AddInstantiated({
+					.id = a_manifest.id,
+					.kind = ViewKind::Hud,
+					.capturesInput = false,
+					.pausesGame = false,
+					.order = a_manifest.order,
+					.useFocusMenu = true,
+					.prisma = true,
+				});
+				API::BridgeApi::Get().SetViewInstantiated(a_manifest.id, true);
+			}
+			void SetViewHidden(std::string_view a_viewId, bool a_hidden) override
+			{
+				if (a_hidden) {
+					runtime.m_presentation.Close(a_viewId);
+				} else {
+					runtime.m_presentation.Open(a_viewId);
+				}
+			}
+			void FocusPrismaView(std::string_view a_viewId, bool a_pauseGame, bool a_disableFocusMenu) override
+			{
+				runtime.m_presentation.FocusPrismaView(a_viewId, a_pauseGame, a_disableFocusMenu);
+			}
+			void UnfocusPrismaView(std::string_view a_viewId) override
+			{
+				runtime.m_presentation.UnfocusPrismaView(a_viewId);
+			}
+			void SetViewOrder(std::string_view a_viewId, int a_order) override
+			{
+				runtime.m_presentation.SetOrder(a_viewId, a_order);
+			}
+			void DestroyPrismaView(std::string_view a_viewId) override
+			{
+				if (runtime.m_renderer) {
+					runtime.m_renderer->SetConsoleHandler(a_viewId, nullptr);
+					runtime.m_renderer->DestroyView(a_viewId);
+				}
+				runtime.m_presentation.RemoveInstantiated(a_viewId);
+				API::BridgeApi::Get().SetViewInstantiated(a_viewId, false);
+			}
+			void PostToWeb(std::string_view a_viewId, std::string_view a_json) override
+			{
+				if (runtime.m_renderer) {
+					runtime.m_renderer->SendMessageToWeb(a_viewId, a_json);
+				}
+			}
+			void OpenDevTools(std::string_view a_viewId) override
+			{
+				if (runtime.m_renderer) {
+					runtime.m_renderer->OpenDevTools(a_viewId);
+				}
+			}
+			void RegisterConsoleForwarder(std::string_view a_viewId) override
+			{
+				if (!runtime.m_renderer) return;
+				const std::string id(a_viewId);
+				runtime.m_renderer->SetConsoleHandler(id, [id, dev = developerMode](int a_level, std::string a_message) {
+					Skyrim::PrismaCompatService::Get().HandleConsole(id, a_level, a_message, dev);
+				});
+			}
+			void DeliverVrKey(std::string_view a_viewId, std::uint32_t a_vk, bool a_down) override
+			{
+				if (runtime.m_renderer) {
+					runtime.m_renderer->SetInputTargetView(a_viewId);
+					runtime.m_renderer->InjectKeyEvent(a_vk, a_down);
+				}
+			}
+			void DeliverVrChar(std::string_view a_viewId, std::uint32_t a_codePoint) override
+			{
+				if (runtime.m_renderer && a_codePoint > 0 && a_codePoint <= 0x10FFFFu) {
+					std::string utf8;
+					if (a_codePoint <= 0x7Fu) {
+						utf8.push_back(static_cast<char>(a_codePoint));
+					} else if (a_codePoint <= 0x7FFu) {
+						utf8.push_back(static_cast<char>(0xC0u | (a_codePoint >> 6)));
+						utf8.push_back(static_cast<char>(0x80u | (a_codePoint & 0x3Fu)));
+					} else if (a_codePoint <= 0xFFFFu) {
+						utf8.push_back(static_cast<char>(0xE0u | (a_codePoint >> 12)));
+						utf8.push_back(static_cast<char>(0x80u | ((a_codePoint >> 6) & 0x3Fu)));
+						utf8.push_back(static_cast<char>(0x80u | (a_codePoint & 0x3Fu)));
+					} else {
+						utf8.push_back(static_cast<char>(0xF0u | (a_codePoint >> 18)));
+						utf8.push_back(static_cast<char>(0x80u | ((a_codePoint >> 12) & 0x3Fu)));
+						utf8.push_back(static_cast<char>(0x80u | ((a_codePoint >> 6) & 0x3Fu)));
+						utf8.push_back(static_cast<char>(0x80u | (a_codePoint & 0x3Fu)));
+					}
+					runtime.m_renderer->SetInputTargetView(a_viewId);
+					runtime.m_renderer->InjectText(osfui::browser::msg::TextInput{ .text = std::move(utf8) });
+				}
+			}
+		} host{ *this, m_developerMode };
+		Skyrim::PrismaCompatService::Get().Pump(host);
+#endif
 	}
 
 	void Runtime::CommitPresentation()
@@ -159,6 +275,7 @@ namespace OSFUI
 		DrainViewRegistrations(bridgeBatch.viewRegistrations);
 		ProcessBackendMessages(papyrusBatch);
 		ApplyPresentationRequests(bridgeBatch.presentation);
+		PumpPrismaCompat();
 		// After notifications drain, before deadlines. Recovery only prepares hidden views.
 		if (m_renderer) {
 			DriveBrowserHostRecovery();

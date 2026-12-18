@@ -87,7 +87,8 @@ target("osfui-webview2-host")
     add_files("tools/webview2_host/**.cpp", "tools/browser_shared/BrowserPipe.cpp", "tools/browser_shared/BrowserTextureRing.cpp")
     add_files("tools/webview2_host/scripts/**.js", { rule = "utils.bin2c" })
     add_files("tools/browser_shared/bridge-core.js", "tools/browser_shared/network-guard.js",
-        "tools/browser_shared/performance-overlay.js", "tools/browser_shared/mouse-input.js", { rule = "utils.bin2c" })
+        "tools/browser_shared/performance-overlay.js", "tools/browser_shared/mouse-input.js",
+        "tools/browser_shared/prisma-compat.js", { rule = "utils.bin2c" })
     add_files("src/Compat/V1/web-transport.js", { rule = "utils.bin2c" })
     add_headerfiles("tools/webview2_host/**.h", "tools/browser_shared/**.h")
     add_includedirs("src", "tools/browser_shared")
@@ -157,6 +158,27 @@ rule("osfui.overlay-shader")
 rule_end()
 
 if is_config("game", "skyrim") then
+    -- Drop-in Prisma UI 1.5.1 API shim forwarding to OSKUI.dll.
+    target("PrismaUI")
+        set_basename("PrismaUI")
+        set_version("1.5.1")
+        set_default(false)
+        set_values("commonlib.plugin.install", false)
+        add_rules("commonlibsse-ng.plugin", {
+            name = "PrismaUI",
+            author = "ozooma10 (OSK UI Drop-In)",
+            description = "Prisma UI 1.5.1 drop-in compatibility shim for OSK UI",
+            email = "ozooma10@users.noreply.github.com"
+        })
+        add_files("src/Skyrim/PrismaShim/main.cpp")
+        after_config(function(target)
+            import("core.project.config")
+            local backend = config.get("browser_backend") or "webview2"
+            target:set("installdir", path.join(os.projectdir(), "dist", "osk-ui", backend))
+        end)
+        on_install(function() end)
+    target_end()
+
     -- Skyrim SE/AE/GOG port (OSK UI). Stages into dist/osk-ui/<backend>/ only.
     target("OSK UI")
         set_basename("OSKUI")
@@ -195,6 +217,7 @@ if is_config("game", "skyrim") then
             "src/Input/FreeCursor.cpp",
             "src/Input/MenuEventSink.cpp",
             "src/Input/SimPause.cpp",
+            "src/Skyrim/PrismaShim/**.cpp",
             "src/Surfaces/**.cpp")
         add_rules("osfui.overlay-shader")
         add_files("src/Composite/*.hlsl")
@@ -207,6 +230,7 @@ if is_config("game", "skyrim") then
             local backend = config.get("browser_backend") or "webview2"
             target:set("installdir", path.join(os.projectdir(), "dist", "osk-ui", backend))
         end)
+        on_install(function() end)
         after_build(function(target)
             if has_config("test_asan") then return end
             import("skyrim_payload", { rootdir = path.join(os.projectdir(), "tools", "xmake") })
@@ -217,7 +241,7 @@ if is_config("game", "skyrim") then
             skyrim_payload.stage(target, true)
         end)
 
-        add_deps("osfui-browser-broker")
+        add_deps("osfui-browser-broker", "PrismaUI")
         if get_config("browser_backend") == "cef" then
             add_deps("osfui-cef-host")
         else
@@ -477,3 +501,9 @@ target("oskui-d3d11-overlay-tests")
     add_syslinks("d3d11", "dxgi")
     add_tests("default")
 target_end()
+
+native_test("oskui-prisma-compat-tests", {
+    "tests/native/skyrim_prisma_compat_tests.cpp",
+    "src/Views/ViewPresentationController.cpp",
+    "src/Core/Json.cpp",
+})

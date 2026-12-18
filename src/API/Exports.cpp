@@ -1,5 +1,8 @@
 #include "OSFUI.h"
 #include "API/BridgeApi.h"
+#if defined(OSFUI_GAME_SKYRIM)
+#	include "Skyrim/Prisma/PrismaCompatService.h"
+#endif
 
 namespace
 {
@@ -16,20 +19,34 @@ namespace
 	}
 }
 
-extern "C"
-#ifdef _WIN32
-__declspec(dllexport)
-#endif
+extern "C" {
 #if defined(OSFUI_GAME_SKYRIM)
-void* OSKUI_RequestAPI(
+__declspec(dllexport) void* OSKUI_RequestAPI(
 	std::uint32_t a_version, std::uint32_t* a_outVersion) noexcept
 {
 	return RequestUiApiImpl("OSKUI_RequestAPI", a_version, a_outVersion);
 }
+
+__declspec(dllexport) void* OSKUI_RequestPrismaCompatAPI(std::uint8_t a_version) noexcept
+{
+	return OSFUI::Skyrim::PrismaCompatService::Get().Interface(
+		static_cast<PRISMA_UI_API::InterfaceVersion>(a_version));
+}
+
+__declspec(dllexport) void OSKUI_PrismaVR_DeliverChar(std::uint32_t a_codePoint) noexcept
+{
+	OSFUI::Skyrim::PrismaCompatService::Get().EnqueueVrChar(a_codePoint);
+}
+
+__declspec(dllexport) void OSKUI_PrismaVR_DeliverVKey(std::uint32_t a_vk, bool a_isDown) noexcept
+{
+	OSFUI::Skyrim::PrismaCompatService::Get().EnqueueVrVKey(a_vk, a_isDown);
+}
 #else
-void* OSFUI_RequestAPI(
+__declspec(dllexport) void* OSFUI_RequestAPI(
 	std::uint32_t a_version, std::uint32_t* a_outVersion) noexcept
 {
 	return RequestUiApiImpl("OSFUI_RequestAPI", a_version, a_outVersion);
 }
 #endif
+}

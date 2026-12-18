@@ -127,12 +127,14 @@ namespace osfui::browser::msg
 		std::string entry{ "index.html" };
 		std::uint32_t logicalHeight{ kDefaultLogicalHeight };
 		bool legacy{};
+		bool prisma{};
 
 		static constexpr auto kFields = std::tuple{
 			F("id", &Navigate::id),
 			F("entry", &Navigate::entry),
 			F("logicalHeight", &Navigate::logicalHeight),
 			F("legacy", &Navigate::legacy),
+			F("prisma", &Navigate::prisma),
 		};
 	};
 

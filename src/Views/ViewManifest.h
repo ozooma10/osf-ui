@@ -58,6 +58,7 @@ namespace OSFUI
 		// Hidden unless developer mode was enabled at startup.
 		bool debugOnly{ false };
 		bool legacy{ false }; // Uses the isolated OSF UI 1.6 asset root and web facade.
+		bool prisma{ false }; // Uses Data/PrismaUI/views asset root, prisma-compat.js, and 1:1 scaling.
 
 		// Parses a_path; returns std::nullopt and logs on any validation failure.
 		static std::optional<ViewManifest> Load(const std::filesystem::path& a_path);

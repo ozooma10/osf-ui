@@ -36,6 +36,7 @@ namespace OSFUI
 #if defined(OSFUI_GAME_SKYRIM)
 		[[nodiscard]] std::string_view TransportOverride() const noexcept { return m_transportOverride; }
 		[[nodiscard]] bool PreferDxvkVulkanInterop() const noexcept { return m_enableDxvkVulkanInterop; }
+		[[nodiscard]] bool PrismaCompatEnabled() const noexcept { return m_prismaCompat; }
 #endif
 
 	private:
@@ -60,6 +61,7 @@ namespace OSFUI
 #else
 		std::string m_transportOverride{ "auto" };
 		bool m_enableDxvkVulkanInterop{ true };
+		bool m_prismaCompat{ true };
 		bool m_inputSuppressed{ false };
 #endif
 		bool m_available{};
