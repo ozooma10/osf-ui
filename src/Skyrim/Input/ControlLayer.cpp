@@ -1,4 +1,5 @@
 #include "Input/ControlLayer.h"
+#include "Skyrim/Input/InputPolicy.h"
 
 #include "Core/Log.h"
 #include "Input/OverlayInputHook.h"
@@ -13,6 +14,7 @@ namespace OSFUI
 	namespace
 	{
 		bool g_engaged{ false };
+		Skyrim::ControlOwnership g_controls;
 		bool g_textInputHeld{ false };
 		bool g_keyboardNonExclusive{ false };
 
@@ -89,14 +91,16 @@ namespace OSFUI
 			if (!g_keyboardNonExclusive) {
 				EnsureNonExclusiveKeyboard();
 			}
-			controlMap->ToggleControls(kBlockedControls, false, false);
+			const auto mask = g_controls.Capture(controlMap->GetRuntimeData().enabledControls.underlying(),
+				static_cast<std::uint32_t>(kBlockedControls));
+			if (mask) controlMap->ToggleControls(static_cast<UEFlag>(mask), false, false);
 			if (!g_textInputHeld) {
 				controlMap->AllowTextInput(true);
 				g_textInputHeld = true;
 			}
 			REX::DEBUG("ControlLayer: Skyrim controls disabled and text input enabled");
 		} else {
-			controlMap->ToggleControls(kBlockedControls, true, false);
+			if (const auto mask = g_controls.Release()) controlMap->ToggleControls(static_cast<UEFlag>(mask), true, false);
 			if (g_textInputHeld) {
 				controlMap->AllowTextInput(false);
 				g_textInputHeld = false;

@@ -43,7 +43,8 @@ function stage(target, required)
     os.cp(path.join(projectdir, "web", "osfui.css"), path.join(shareddir, "osfui.css"))
     os.cp(path.join(projectdir, "web", "gamepadnav.js"), path.join(shareddir, "gamepadnav.js"))
 
-    -- Papyrus source + SDK headers for mod authors
+    os.execv("pwsh", {"-NoProfile", "-File", path.join(projectdir, "tools", "build-skyrim-papyrus.ps1"),
+        "-Destination", path.join(outdir, "Scripts", "OSKUI.pex")})
     os.cp(path.join(projectdir, "data", "Skyrim", "Scripts", "Source", "OSKUI.psc"),
         path.join(scriptsdir, "OSKUI.psc"))
 

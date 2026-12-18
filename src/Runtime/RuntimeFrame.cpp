@@ -10,6 +10,7 @@
 #include "Input/OverlayInputHook.h"
 #if defined(OSFUI_GAME_SKYRIM)
 #	include "BrowserMessages.h"
+#	include "Skyrim/API/PapyrusSession.h"
 #	include "Skyrim/Prisma/PrismaCompatService.h"
 #endif
 
@@ -84,7 +85,8 @@ namespace OSFUI
 #else
 		constexpr bool holdEscape = false;
 #endif
-		const bool wantsFocusMenu = (menuCapture && menu->useFocusMenu) || static_cast<bool>(surface) || fullscreen || holdEscape;
+		const bool wantsFocusMenu = (menuCapture && menu->useFocusMenu) || static_cast<bool>(surface) || fullscreen ||
+			(holdEscape && m_inputCapture.FocusMenuRequested());
 		// While closed and not requesting FocusMenu, only poll menuArray on a 250 ms watchdog cadence.
 		bool focusMenuInEngine = false;
 		if (wantsFocusMenu || m_inputCapture.FocusMenuRequested()) {
@@ -118,8 +120,7 @@ namespace OSFUI
 			void InstantiatePrismaView(const ViewManifest& a_manifest) override
 			{
 				if (!runtime.m_renderer || runtime.m_presentation.IsInstantiated(a_manifest.id)) return;
-				runtime.m_viewLoads.BeginLoad(a_manifest.id);
-				runtime.m_renderer->CreateOrNavigateView(a_manifest);
+				runtime.NavigateView(a_manifest);
 				runtime.m_presentation.AddInstantiated({
 					.id = a_manifest.id,
 					.kind = ViewKind::Hud,
@@ -129,7 +130,6 @@ namespace OSFUI
 					.useFocusMenu = true,
 					.prisma = true,
 				});
-				API::BridgeApi::Get().SetViewInstantiated(a_manifest.id, true);
 			}
 			void SetViewHidden(std::string_view a_viewId, bool a_hidden) override
 			{
@@ -157,6 +157,7 @@ namespace OSFUI
 					runtime.m_renderer->SetConsoleHandler(a_viewId, nullptr);
 					runtime.m_renderer->DestroyView(a_viewId);
 				}
+				runtime.m_viewRecovery.Clear(std::string(a_viewId));
 				runtime.m_presentation.RemoveInstantiated(a_viewId);
 				API::BridgeApi::Get().SetViewInstantiated(a_viewId, false);
 			}
@@ -295,7 +296,12 @@ namespace OSFUI
 		ProcessRendererFrame();
 		UpdateBridgeAvailability();
 		// Process queued replies before checking timeouts.
-		if (m_bridge) m_bridge->Tick(now);
+		if (m_bridge) {
+			m_bridge->Tick(now);
+#if defined(OSFUI_GAME_SKYRIM)
+			API::Papyrus::PruneRequests(*m_bridge);
+#endif
+		}
 		m_relativePointer.Drain();
 		if (!m_lastShownView.empty()) {
 			API::BridgeApi::Get().DispatchViewLifecycle(

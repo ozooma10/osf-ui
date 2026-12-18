@@ -6,6 +6,7 @@
 #include "EmbeddedScripts.h"
 #include "FormControls.h"
 #include "DocumentNavigation.h"
+#include "ViewSuspension.h"
 #include "CaptureTiming.h"
 #include "PublicationCadence.h"
 #include "CaptureVisibility.h"
@@ -238,11 +239,9 @@ namespace osfui::webview2
 				PendingMessages queuedPostWeb;
 				std::uint8_t mouseButtons{ 0 }; // Bit i = pipe button i.
 				CdpInputState cdp;
-				enum class SuspendState : std::uint8_t { Active, Suspending, Suspended };
-				SuspendState suspendState{ SuspendState::Active };
-				bool resumeAfterSuspend{ false };
+				ViewSuspension suspension;
+				bool pendingDevTools{};
 				std::uint64_t suspendAt{ 0 };
-				std::uint64_t suspendToken{ 0 };
 				COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL memoryLevel{ COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
 			};
 			std::vector<std::unique_ptr<View>> views;  // creation order (= z tie-break)

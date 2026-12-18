@@ -2,6 +2,7 @@
 
 #include "BrowserMessages.h"
 #include "BrowserTextureRing.h"
+#include "Skyrim/Composite/D3D11Submission.h"
 #include "Core/Json.h"
 #include "Render/SharedFrameConsumer.h"
 #include "Skyrim/Composite/D3D11OverlayRenderer.h"
@@ -148,7 +149,7 @@ namespace
 			}, a_transport);
 	}
 
-	void TestCompositeTransport(TextureRing::Transport a_transport, ActiveTransport a_rendererMode)
+	void TestCompositeTransport(TextureRing::Transport a_transport, ActiveTransport a_rendererMode, bool a_failImport = false)
 	{
 		WarpDevice producer;
 		WarpDevice consumerDev;
@@ -175,6 +176,30 @@ namespace
 		// Premultiplied BGRA source: R=120, G=60, B=30, A=128 (~0.502).
 		FillSolidBgra(producer.device.Get(), producer.context.Get(), ring.Texture(*slot), kW, kH, 30, 60, 120, 128);
 		CHECK(!ring.Publish(*slot, 1, true).has_value());
+		if (a_failImport) {
+			// All slots may already be waiting for acknowledgments by the time
+			// the host receives the fallback command. A static page won't repaint.
+			for (std::uint32_t i = 1; i < osfui::browser::kRingSlots; ++i) {
+				const auto next = ring.Acquire();
+				CHECK(next);
+				producer.context->CopyResource(ring.Texture(*next), ring.Latest());
+				CHECK(!ring.Publish(*next, 1, true));
+			}
+			CHECK(!ring.Acquire());
+			auto gpu = consumer->TakeRingIfIdle();
+			CHECK(gpu && !gpu->IsSharedMemory());
+			::CloseHandle(gpu->produceFence);
+			gpu->produceFence = nullptr;
+			consumer->AnnounceRing(*gpu);
+			renderer.Update();
+			CHECK(consumer->TakeSharedMemoryRequest());
+			CHECK(!consumer->TakeSharedMemoryRequest());
+			const auto serial = ring.Serial();
+			CHECK(!ring.SwitchToSharedMemory());
+			CHECK(!ring.SwitchToSharedMemory());
+			CHECK(ring.Serial() == serial + 1);
+			CHECK(ring.TransportMode() == TextureRing::Transport::SharedMemory);
+		}
 
 		// Target RGBA8 cleared to (R=100, G=200, B=50, A=255).
 		D3D11_TEXTURE2D_DESC rtDesc{};
@@ -201,7 +226,7 @@ namespace
 
 		renderer.Update();
 		CHECK(renderer.Composite(rtv.Get(), kW, kH));
-		CHECK(renderer.ActiveMode() == a_rendererMode);
+		CHECK(renderer.ActiveMode() == (a_failImport ? ActiveTransport::SharedMemory : a_rendererMode));
 
 		// Verify state guard restoration.
 		D3D11_VIEWPORT restoredVp{};
@@ -234,6 +259,34 @@ namespace
 		renderer.Shutdown();
 	}
 
+	void TestFailedSignalRetiresViaQueries()
+	{
+		WarpDevice dev;
+		CHECK(dev.Create());
+		OSFUI::Skyrim::ReadRetirement markers;
+		markers.Initialize(dev.device5.Get(), dev.context4.Get());
+		CHECK(markers.UsesFence());
+		int signals = 0;
+		const auto signal = [&](ID3D11Fence* fence, std::uint64_t value) {
+			++signals;
+			return value == 1 ? dev.context4->Signal(fence, value) : E_FAIL;
+		};
+		for (std::uint64_t value = 1; value <= 8; ++value) {
+			markers.Submit(dev.device.Get(), dev.context.Get(), value, signal);
+		}
+		CHECK(!markers.UsesFence() && signals == 2);
+		dev.context->Flush();
+		std::uint64_t completed{};
+		for (int i = 0; i < 100 && completed < 8; ++i) {
+			completed = markers.Poll(dev.device.Get(), dev.context.Get());
+			if (completed < 8) ::Sleep(1);
+		}
+		CHECK(completed == 8);
+		OSFUI::Skyrim::ReadRetirement legacy;
+		legacy.Initialize(dev.device5.Get(), nullptr);
+		CHECK(!legacy.UsesFence());
+	}
+
 	void TestFallbackSignalOnInvalidSharedHandle()
 	{
 		WarpDevice dev;
@@ -243,6 +296,7 @@ namespace
 		std::string fallbackReason;
 		D3D11OverlayRenderer renderer(consumer, [&](std::string_view a_reason) {
 			fallbackReason = std::string(a_reason);
+			(void)renderer.ActiveMode();  // Callback can safely reacquire the draw lock.
 		});
 		CHECK(renderer.Initialize(dev.device.Get(), dev.context.Get(), ActiveTransport::NativeD3D11));
 
@@ -265,6 +319,19 @@ int main()
 {
 	TestCompositeTransport(TextureRing::Transport::SharedMemory, ActiveTransport::SharedMemory);
 	TestCompositeTransport(TextureRing::Transport::SharedGpu, ActiveTransport::NativeD3D11);
+	TestCompositeTransport(TextureRing::Transport::SharedGpu, ActiveTransport::NativeD3D11, true);
+	TestFailedSignalRetiresViaQueries();
 	TestFallbackSignalOnInvalidSharedHandle();
-	return 0;
+	using namespace OSFUI::Skyrim;
+	CHECK(RetirementStatus(S_OK, FALSE) == QueryStatus::Pending);
+	CHECK(RetirementStatus(S_FALSE, TRUE) == QueryStatus::Pending);
+	CHECK(RetirementStatus(DXGI_ERROR_DEVICE_REMOVED, TRUE) == QueryStatus::Failed);
+	CHECK(RetirementStatus(S_OK, TRUE) == QueryStatus::Completed);
+	auto* game = reinterpret_cast<IDXGISwapChain*>(1ull);
+	auto* other = reinterpret_cast<IDXGISwapChain*>(2ull);
+	CHECK(IsGamePresent(game, game, 0));
+	CHECK(!IsGamePresent(game, game, DXGI_PRESENT_TEST));
+	CHECK(!IsGamePresent(game, other, 0));
+	std::printf("skyrim_d3d11_overlay_tests: %d checks, %d failures\n", g_checks, g_failures);
+	return g_failures ? 1 : 0;
 }

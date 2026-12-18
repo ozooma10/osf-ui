@@ -550,6 +550,10 @@ namespace osfui::cefhost
                 viewportWidth = (std::max)(1u, value.width); viewportHeight = (std::max)(1u, value.height);
                 InvalidateGeometry(); return;
             }
+            if (type == msg::UseSharedMemory::kType) {
+                graphics.SwitchToSharedMemory();
+                output.Unblock(); MarkDirty(); return;
+            }
             if (type == msg::FrameAck::kType) {
                 const auto value = msg::FromJson<msg::FrameAck>(raw);
                 graphics.Acknowledge(value.slot, value.serial);

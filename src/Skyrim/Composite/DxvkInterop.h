@@ -80,6 +80,13 @@ namespace OSFUI::Vk
 	inline constexpr VkResult VK_SUCCESS = 0;
 	inline constexpr VkResult VK_NOT_READY = 1;
 	inline constexpr VkResult VK_TIMEOUT = 2;
+	inline constexpr VkResult VK_ERROR_DEVICE_LOST = -4;
+
+	// Device loss counts as completion for object lifetime. A timeout does not.
+	constexpr bool CopyResourcesIdle(VkResult a_wait)
+	{
+		return a_wait == VK_SUCCESS || a_wait == VK_ERROR_DEVICE_LOST;
+	}
 
 	inline constexpr VkStructureType VK_STRUCTURE_TYPE_SUBMIT_INFO = 4;
 	inline constexpr VkStructureType VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO = 5;
@@ -105,6 +112,7 @@ namespace OSFUI::Vk
 	inline constexpr VkSampleCountFlagBits VK_SAMPLE_COUNT_1_BIT = 1;
 	inline constexpr VkImageUsageFlags VK_IMAGE_USAGE_TRANSFER_SRC_BIT = 0x00000001;
 	inline constexpr VkImageUsageFlags VK_IMAGE_USAGE_SAMPLED_BIT = 0x00000004;
+	inline constexpr VkImageUsageFlags VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT = 0x00000010;
 	inline constexpr VkImageAspectFlags VK_IMAGE_ASPECT_COLOR_BIT = 0x00000001;
 
 	inline constexpr VkImageLayout VK_IMAGE_LAYOUT_UNDEFINED = 0;
@@ -132,6 +140,7 @@ namespace OSFUI::Vk
 
 	inline constexpr VkExternalMemoryHandleTypeFlagBits VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT = 0x00000008;
 	inline constexpr VkExternalSemaphoreHandleTypeFlagBits VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT = 0x00000008;
+	inline constexpr std::uint32_t VK_QUEUE_FAMILY_EXTERNAL = ~1u;
 	inline constexpr std::uint32_t VK_QUEUE_FAMILY_IGNORED = ~0u;
 	inline constexpr std::uint32_t VK_REMAINING_MIP_LEVELS = ~0u;
 	inline constexpr std::uint32_t VK_REMAINING_ARRAY_LAYERS = ~0u;
@@ -326,6 +335,22 @@ namespace OSFUI::Vk
 		VkImage                 image;
 		VkImageSubresourceRange subresourceRange;
 	};
+
+	// The exclusive D3D11 texture crosses the external boundary in GENERAL.
+	constexpr VkImageMemoryBarrier ExternalCopyBarrier(VkImage a_image, std::uint32_t a_family, bool a_acquire)
+	{
+		return {
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+			.srcAccessMask = a_acquire ? 0u : VK_ACCESS_TRANSFER_READ_BIT,
+			.dstAccessMask = a_acquire ? VK_ACCESS_TRANSFER_READ_BIT : 0u,
+			.oldLayout = a_acquire ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			.newLayout = a_acquire ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
+			.srcQueueFamilyIndex = a_acquire ? VK_QUEUE_FAMILY_EXTERNAL : a_family,
+			.dstQueueFamilyIndex = a_acquire ? a_family : VK_QUEUE_FAMILY_EXTERNAL,
+			.image = a_image,
+			.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
+		};
+	}
 
 	struct VkImageCopy
 	{

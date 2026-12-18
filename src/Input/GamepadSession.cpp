@@ -76,6 +76,18 @@ namespace OSFUI
 		m_lastSampleTime = a_now;
 		bool       dpadPressed = false;
 
+		const bool raw = a_mode == Mode::kRaw || a_mode == Mode::kPrisma;
+		// Trigger IDs 9 and 10 overlap D-pad masks, so sample them separately.
+		if (!started && a_mode == Mode::kPrisma && m_mode == a_mode) {
+			if (a_state.leftTrigger != m_leftTrigger) {
+				frame.buttonEdges[frame.buttonEdgeCount++] = { 9, a_state.leftTrigger, Action::kNone };
+			}
+			if (a_state.rightTrigger != m_rightTrigger) {
+				frame.buttonEdges[frame.buttonEdgeCount++] = { 10, a_state.rightTrigger, Action::kNone };
+			}
+		}
+		m_leftTrigger = a_state.leftTrigger;
+		m_rightTrigger = a_state.rightTrigger;
 		if (started)
 		{
 			m_active = true;
@@ -103,7 +115,7 @@ namespace OSFUI
 				frame.buttonEdges[frame.buttonEdgeCount++] = {
 					mask,
 					down,
-					a_mode != Mode::kRaw && down ? ButtonAction(mask) : Action::kNone };
+					!raw && down ? ButtonAction(mask) : Action::kNone };
 			}
 			m_buttons = a_state.buttons;
 		}
@@ -119,7 +131,7 @@ namespace OSFUI
 			m_lastPublishedAxes = frame.axes;
 		}
 
-		if (a_mode == Mode::kRaw)
+		if (raw)
 		{
 			return frame;
 		}

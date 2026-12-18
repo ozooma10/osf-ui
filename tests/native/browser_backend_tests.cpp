@@ -28,7 +28,7 @@ int main()
             .backend = std::string(BackendName(backend)) }));
         CHECK(msg::IsCompatibleHello(hello, backend));
         CHECK(!msg::IsCompatibleHello(hello, backend == Backend::Cef ? Backend::WebView2 : Backend::Cef));
-        --hello.protocolVersion;
+        hello.protocolVersion = 10; // predates preferSharedMemory and Prisma navigation
         CHECK(!msg::IsCompatibleHello(hello, backend));
 
         std::set<std::string_view> seenNames;

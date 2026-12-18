@@ -84,7 +84,10 @@ namespace OSFUI::Skyrim
 
 		auto& contextsOut = result["contexts"];
 		for (std::size_t i = 0; i < ctxCount; ++i) {
-			const auto* ctx = controlMap->controlMap[i];
+			// In the cross-runtime build the declared array stops at 17.
+			// AE 1.6.1130 added one pointer immediately before runtime data.
+			const auto* ctx = i < std::size(controlMap->controlMap) ? controlMap->controlMap[i] :
+				REL::RelocateMember<RE::ControlMap::InputContext*>(controlMap, 0xE8);
 			if (!ctx) continue;
 
 			nlohmann::json devices{
@@ -123,13 +126,15 @@ namespace OSFUI::Skyrim
 			const char* defaultAction;
 		};
 		using K = RE::BSWin32GamepadDevice::Keys;
-		static constexpr std::array<MapEntry, 14> kTable{ {
+		static constexpr std::array<MapEntry, 16> kTable{ {
 			{ K::kA, 0, "accept" },
 			{ K::kB, 1, "cancel" },
 			{ K::kX, 2, "" },
 			{ K::kY, 3, "" },
 			{ K::kLeftShoulder, 4, "" },
 			{ K::kRightShoulder, 5, "" },
+			{ K::kLeftTrigger, 6, "" },
+			{ K::kRightTrigger, 7, "" },
 			{ K::kBack, 8, "" },
 			{ K::kStart, 9, "" },
 			{ K::kLeftThumb, 10, "" },

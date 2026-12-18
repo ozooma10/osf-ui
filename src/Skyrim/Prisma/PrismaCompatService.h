@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Skyrim/Prisma/PrismaAPI.h"
+#include "Views/ViewManifest.h"
 
 #include <cstdint>
 #include <functional>
@@ -11,13 +12,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
-namespace OSFUI
-{
-	class BrowserHostClient;
-	class ViewPresentationController;
-	struct ViewManifest;
-}
 
 namespace OSFUI::Skyrim
 {
@@ -52,7 +46,9 @@ namespace OSFUI::Skyrim
 		bool HandleWebMessage(std::string_view a_viewId, std::string_view a_json);
 		void HandleConsole(std::string_view a_viewId, int a_level, std::string_view a_message, bool a_logToFile);
 		void OnViewLoad(std::string_view a_viewId, bool a_failed);
-		void RehydrateAll(BrowserHostClient& a_renderer, ViewPresentationController& a_presentation);
+		[[nodiscard]] std::optional<ViewManifest> RetryManifest(std::string_view a_viewId);
+		[[nodiscard]] std::vector<ViewManifest> RehydrateAll();
+		void ForgetFailedView(std::string_view a_viewId);
 		void DispatchGamepadEdge(std::string_view a_viewId, std::uint32_t a_xinputCode, bool a_down);
 		void SyncActiveFocus(std::optional<std::string_view> a_activeViewId);
 		[[nodiscard]] int ActiveScrollPixelSize(std::string_view a_viewId) const;
@@ -131,6 +127,7 @@ namespace OSFUI::Skyrim
 			std::string normalizedPath;
 			DomReadyFn onDomReady{ nullptr };
 			bool domReadyFired{ false };
+			bool loaded{ false };
 			bool hidden{ false };
 			bool focused{ false };
 			bool pauseGame{ false };
@@ -146,9 +143,10 @@ namespace OSFUI::Skyrim
 		ViewRecord* FindViewLocked(PRISMA_UI_API::PrismaView a_handle);
 		const ViewRecord* FindViewLocked(PRISMA_UI_API::PrismaView a_handle) const;
 		void QueueBindListenersLocked(const ViewRecord& a_rec);
+		void ResetDocumentLocked(ViewRecord& a_rec);
 
 		mutable std::mutex m_mutex;
-		bool m_enabled{ true };
+		bool m_enabled{ false };
 		std::uint64_t m_nextHandle{ 1 };
 		std::uint64_t m_nextInvokeId{ 1 };
 		std::unordered_map<PRISMA_UI_API::PrismaView, ViewRecord> m_views;

@@ -1,4 +1,5 @@
 #include "Core/Plugin.h"
+#include "Skyrim/API/PapyrusSession.h"
 #include "Core/Version.h"
 #include "Runtime/Runtime.h"
 #include "Skyrim/Composite/D3D11Compositor.h"
@@ -8,7 +9,6 @@
 namespace OSFUI::API::Papyrus
 {
 	bool RegisterSkyrimNatives(RE::BSScript::IVirtualMachine* a_vm);
-	void SetSkyrimLoadSuspended(bool a_suspended);
 }
 
 namespace OSFUI::Skyrim
@@ -75,12 +75,12 @@ namespace OSFUI::Plugin
 					case SKSE::MessagingInterface::kPreLoadGame:
 					case SKSE::MessagingInterface::kNewGame:
 						REX::DEBUG("Plugin: SKSE session transition ({})", a_msg->type);
-						API::Papyrus::SetSkyrimLoadSuspended(true);
-						API::Papyrus::OnMainMenuOpened();
+						API::Papyrus::OnSessionEvent(a_msg->type == SKSE::MessagingInterface::kNewGame ?
+							API::Papyrus::SessionEvent::NewGame : API::Papyrus::SessionEvent::PreLoad);
 						break;
 					case SKSE::MessagingInterface::kPostLoadGame:
 						REX::DEBUG("Plugin: SKSE kPostLoadGame");
-						API::Papyrus::SetSkyrimLoadSuspended(false);
+						API::Papyrus::OnSessionEvent(API::Papyrus::SessionEvent::PostLoad);
 						break;
 					default:
 						break;

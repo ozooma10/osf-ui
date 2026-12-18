@@ -42,6 +42,7 @@ namespace osfui::cefhost
         ~Graphics();
         void Initialize(LUID adapter, HANDLE game, Send send,
             browser::TextureRing::Transport transport = browser::TextureRing::Transport::SharedGpu);
+        void SwitchToSharedMemory();
         bool UsesSharedMemory() const noexcept { return ring_.TransportMode() == browser::TextureRing::Transport::SharedMemory; }
         LUID AdapterLuid() const noexcept { return adapterLuid_; }
         void CopyPaint(HANDLE borrowed, PaintRect visible, PaintRect copy, Surface& destination);

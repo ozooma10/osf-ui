@@ -5,12 +5,117 @@
 #include <string>
 
 #include "Skyrim/Prisma/PrismaAPI.h"
+#include "Skyrim/Prisma/PrismaCompatService.h"
+#include "Skyrim/Prisma/PrismaControlMap.h"
+#include "Views/ViewRecoveryTracker.h"
 #include "Skyrim/Prisma/PrismaPathUtil.h"
 #include "Skyrim/Settings/OSKConfig.h"
 #include "Views/ViewPresentationController.h"
 
+namespace OSFUI::Skyrim
+{
+	// Only the two engine bindings are stubbed. Exercise the real service and retry budget.
+	nlohmann::json BuildSkyrimControlMapJson() { return nlohmann::json::object(); }
+	std::optional<PrismaGamepadEvent> MapXInputToPrismaGamepad(std::uint32_t, bool) { return {}; }
+}
+
 namespace
 {
+	struct Host final : OSFUI::Skyrim::PrismaCompatService::RuntimeHost
+	{
+		std::string id;
+		std::string invokeId;
+		int shown{}, focused{};
+		void InstantiatePrismaView(const OSFUI::ViewManifest& manifest) override { id = manifest.id; }
+		void SetViewHidden(std::string_view, bool hidden) override { if (!hidden) ++shown; }
+		void FocusPrismaView(std::string_view, bool pause, bool disable) override
+		{
+			assert(pause && disable);
+			++focused;
+		}
+		void UnfocusPrismaView(std::string_view) override {}
+		void SetViewOrder(std::string_view, int) override {}
+		void DestroyPrismaView(std::string_view) override {}
+		void PostToWeb(std::string_view, std::string_view payload) override
+		{
+			const auto msg = nlohmann::json::parse(payload);
+			if (msg["kind"] == "prisma.invoke") invokeId = msg.at("id").get<std::string>();
+		}
+		void OpenDevTools(std::string_view) override {}
+		void RegisterConsoleForwarder(std::string_view) override {}
+		void DeliverVrKey(std::string_view, std::uint32_t, bool) override {}
+		void DeliverVrChar(std::string_view, std::uint32_t) override {}
+	};
+
+	void TestColdOpenAndRecovery()
+	{
+		using namespace OSFUI::Skyrim;
+		auto& service = PrismaCompatService::Get();
+		Host host;
+		assert(!service.Interface(PRISMA_UI_API::InterfaceVersion::V2));
+		assert(!service.CreateView("mod/main.html", nullptr));
+		service.SetEnabled(true);
+		static int ready = 0;
+		const auto view = service.CreateView("mod/main.html", [](std::uint64_t) { ++ready; });
+		assert(view && service.Focus(view, true, true));
+		service.Pump(host);
+		service.SyncActiveFocus(std::nullopt);
+		assert(!host.id.empty() && !host.shown && !host.focused);
+		const auto id = host.id;
+		service.HandleWebMessage(id, R"({"kind":"prisma.ready"})");
+		service.Pump(host);
+		assert(ready == 1 && !host.shown);
+		service.OnViewLoad(id, false);
+		service.Pump(host);
+		assert(ready == 1 && host.shown == 1 && host.focused == 1);
+
+		static bool staleCallback = false;
+		service.Invoke(view, "1 + 1", [](const char*) { staleCallback = true; });
+		service.Pump(host);
+		assert(!host.invokeId.empty());
+		service.SetOrder(view, 34);
+		service.OnViewLoad(id, true);
+		const nlohmann::json late{ { "kind", "prisma.invokeResult" }, { "id", host.invokeId }, { "result", "2" } };
+		assert(service.HandleWebMessage(id, late.dump()) && !staleCallback);
+		assert(!service.HasFocus(view));
+		const auto retry = service.RetryManifest(id);
+		assert(retry && retry->prisma && retry->id == id && retry->order == 34 && retry->entry == "mod/main.html");
+		service.Pump(host);
+		assert(host.shown == 1);
+		service.OnViewLoad(id, false);
+		service.Pump(host);
+		assert(host.shown == 2 && ready == 2 && host.focused == 1);
+		service.Hide(view);
+		service.Pump(host);
+		assert(service.RehydrateAll().size() == 1);
+		service.OnViewLoad(id, false);
+		service.Pump(host);
+		assert(host.shown == 2 && ready == 3);
+		service.Show(view);
+		service.Pump(host);
+		assert(host.shown == 3);
+
+		const auto broken = service.CreateView("mod/missing.html", nullptr);
+		service.Pump(host);
+		OSFUI::ViewRecoveryTracker recovery;
+		double now = 0;
+		for (;;) {
+			service.OnViewLoad(host.id, true);
+			const auto result = recovery.ScheduleFailure(host.id, now);
+			if (result.exhausted) break;
+			now += result.retryDelay;
+			assert(recovery.TakeDue(now).size() == 1 && service.RetryManifest(host.id));
+			recovery.BeginAttempt(host.id);
+		}
+		service.ForgetFailedView(host.id);
+		assert(!service.IsValid(broken) && !service.RetryManifest(host.id));
+		assert(service.IsValid(view) && service.RehydrateAll().size() == 1);
+		service.Pump(host);
+		assert(host.shown == 3);
+		service.Destroy(view);
+		service.Pump(host);
+	}
+
 	struct MockPrisma final : public PRISMA_UI_API::IVPrismaUI2
 	{
 		int consoleCalls{ 0 };
@@ -142,6 +247,7 @@ namespace
 
 int main()
 {
+	TestColdOpenAndRecovery();
 	TestVtableSlotsMatchPrismaUi151Abi();
 	TestPathNormalization();
 	TestPresentationVisibilityFocusAndOrder();

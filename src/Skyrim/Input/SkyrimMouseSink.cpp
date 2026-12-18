@@ -23,7 +23,6 @@ namespace OSFUI::SkyrimMouseSink
 	namespace
 	{
 		std::atomic_bool g_installed{ false };
-		std::atomic_bool g_sawDirectInputMouse{ false };
 
 		[[nodiscard]] int MapSkyrimMouseButton(std::uint32_t a_idCode) noexcept
 		{
@@ -49,7 +48,7 @@ namespace OSFUI::SkyrimMouseSink
 				}
 
 				auto& runtime = Runtime::Get();
-				if (!runtime.IsInputCaptured()) {
+				if (!runtime.IsInputCaptured() || !OverlayInputHook::IsGameWindowActive()) {
 					m_heldMask = 0;
 					m_hasFallbackPos = false;
 					return RE::BSEventNotifyControl::kContinue;
@@ -92,7 +91,7 @@ namespace OSFUI::SkyrimMouseSink
 					switch (ev->GetEventType()) {
 					case RE::INPUT_EVENT_TYPE::kMouseMove: {
 						if (const auto* mm = ev->AsMouseMoveEvent()) {
-							g_sawDirectInputMouse.store(true, std::memory_order_release);
+							if (!route.Accept(Skyrim::MouseSource::DirectInput)) break;
 							runtime.OnGameWindowMouseRelative(mm->mouseInputX, mm->mouseInputY);
 							syncCursor(mm->mouseInputX, mm->mouseInputY);
 						}
@@ -103,7 +102,7 @@ namespace OSFUI::SkyrimMouseSink
 						if (!btn || btn->GetDevice() != RE::INPUT_DEVICE::kMouse) {
 							break;
 						}
-						g_sawDirectInputMouse.store(true, std::memory_order_release);
+						if (!route.Accept(Skyrim::MouseSource::DirectInput)) break;
 						syncCursor(0, 0);
 
 						const auto idCode = btn->GetIDCode();
@@ -167,8 +166,4 @@ namespace OSFUI::SkyrimMouseSink
 		return true;
 	}
 
-	bool SawDirectInputMouse() noexcept
-	{
-		return g_sawDirectInputMouse.load(std::memory_order_acquire);
-	}
 }

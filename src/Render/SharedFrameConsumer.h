@@ -15,6 +15,8 @@ namespace OSFUI
 		~SharedFrameConsumer();
 		void AnnounceRing(SharedRingDesc a_ring);
 		void Disconnect();
+		void RequestSharedMemory() { m_useSharedMemory.store(true); }
+		bool TakeSharedMemoryRequest() { return m_useSharedMemory.exchange(false); }
 		bool HasPendingRing() const { return m_hasPendingRing.load(std::memory_order_acquire); }
 		std::optional<SharedRingDesc> TakeRingIfIdle();
 		static void CloseHandles(SharedRingDesc& a_ring);
@@ -114,6 +116,7 @@ namespace OSFUI
 
 		mutable std::mutex m_mutex;
 		SharedFrameState m_state;
+		std::atomic_bool m_useSharedMemory{ false };
 		std::atomic_bool m_hasRecorded{ false };    // queue-hook fast path; state owns the truth
 		std::atomic_bool m_hasPendingRing{ false }; // tick-thread fast path; m_pendingRing owns the truth
 		std::atomic_bool m_hasReleases{ false };    // tick-thread fast path; m_state owns the truth

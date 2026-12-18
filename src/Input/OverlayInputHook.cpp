@@ -41,7 +41,6 @@ namespace OSFUI::OverlayInputHook
 		bool g_imeComposing{ false };
 		Utf16Input g_textInput;
 #if defined(OSFUI_GAME_SKYRIM)
-		bool g_sawRawMouse{ false };
 		POINT g_lastLegacyClient{};
 		bool g_hasLastLegacyClient{ false };
 		std::atomic_bool g_escapeCapturedDown{ false };
@@ -196,6 +195,9 @@ namespace OSFUI::OverlayInputHook
 				g_hasLastAbsoluteClient = false;
 #if defined(OSFUI_GAME_SKYRIM)
 				g_hasLastLegacyClient = false;
+				g_escapeCapturedDown.store(false);
+				g_escapeHoldUntilMs.store(0);
+				SkyrimMouseSink::route.Reset();
 #endif
 				HardwareCursor::Deactivate();
 			}
@@ -388,7 +390,9 @@ namespace OSFUI::OverlayInputHook
 					// DefWindowProc only releases the raw-input buffer.
 					if (IsCompleteRawMouse(raw, bytes) && foreground) {
 #if defined(OSFUI_GAME_SKYRIM)
-						g_sawRawMouse = true;
+						if (!SkyrimMouseSink::route.Accept(Skyrim::MouseSource::Raw)) {
+							return ::DefWindowProcW(a_hwnd, a_msg, a_wparam, a_lparam);
+						}
 #endif
 						RouteRawMouse(a_hwnd, raw.data.mouse);
 					}
@@ -408,7 +412,7 @@ namespace OSFUI::OverlayInputHook
 			default:
 				if (IsLegacyMouseMessage(a_msg) && runtime.IsInputCaptured()) {
 #if defined(OSFUI_GAME_SKYRIM)
-					if (!g_sawRawMouse && !SkyrimMouseSink::SawDirectInputMouse() && foreground) {
+					if (foreground && SkyrimMouseSink::route.Accept(Skyrim::MouseSource::Legacy)) {
 						RouteLegacyMouse(a_hwnd, a_msg, a_wparam, a_lparam);
 					}
 #endif
@@ -522,6 +526,7 @@ namespace OSFUI::OverlayInputHook
 #if defined(OSFUI_GAME_SKYRIM)
 	bool ShouldHoldEscapeBlock() noexcept
 	{
+		if (!IsGameWindowActive()) return false;
 		const auto now = ::GetTickCount64();
 		if (g_escapeCapturedDown.load(std::memory_order_acquire) || now < g_escapeHoldUntilMs.load(std::memory_order_acquire)) {
 			if ((::GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) {

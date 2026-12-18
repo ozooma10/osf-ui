@@ -504,6 +504,8 @@ target_end()
 
 native_test("oskui-prisma-compat-tests", {
     "tests/native/skyrim_prisma_compat_tests.cpp",
+    "src/Views/ViewRecoveryTracker.cpp",
+    "src/Skyrim/Prisma/PrismaCompatService.cpp",
     "src/Views/ViewPresentationController.cpp",
     "src/Core/Json.cpp",
 })

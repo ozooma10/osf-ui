@@ -350,6 +350,11 @@
 				if (!captureStarted && captureVisibility.requested) {
 					if (!StartCapture()) return;
 					captureStarted = true;
+				} else if (!captureVisibility.requested && !captureStarted) {
+					// Startup timing was enabled before the dispatcher existed.
+					if (const auto error = captureTiming.Disable()) {
+						log.Warn(std::format("WGC timing policy restore failed ({})", error));
+					}
 				}
 				log.InfoFwd(std::format("view '{}': controller ready ({} view(s) hosted)",
 					a_view.id, views.size()));
@@ -620,7 +625,8 @@
 								std::string source;
 								if (a_sender && SUCCEEDED(a_sender->get_Source(&raw)) && raw) source = ToUtf8(raw);
 								::CoTaskMemFree(raw);
-								CompleteNavigation(*view, success == TRUE, static_cast<int>(status), std::move(source));
+								const bool loaded = view->documentNavigation.Loaded(success == TRUE, httpStatus);
+								CompleteNavigation(*view, loaded, httpStatus >= 400 ? httpStatus : static_cast<int>(status), std::move(source));
 								return S_OK;
 							});
 						}).Get(), &token))) {
@@ -686,10 +692,10 @@
 									view->domSeen = false;
 									view->documentNavigation = {};
 									view->cdp.Suspend();
-									view->suspendState = View::SuspendState::Active;
-									view->resumeAfterSuspend = false;
+									// A successful in-flight TrySuspend must still be paired
+									// with Resume before the recovery navigation can run.
 									view->suspendAt = 0;
-									++view->suspendToken;
+									if (view->suspension.Pending()) view->suspension.RequestWake();
 									Send(msg::ToJson(msg::LoadEvent{
 										.view = view->id,
 										.failed = true,

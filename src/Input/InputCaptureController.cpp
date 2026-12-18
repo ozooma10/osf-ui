@@ -104,6 +104,9 @@ namespace OSFUI
 	void InputCaptureController::PublishCapture(bool a_wantsCapture)
 	{
 		if (m_captureRequested.exchange(a_wantsCapture) != a_wantsCapture) {
+#if defined(OSFUI_GAME_SKYRIM)
+			SkyrimMouseSink::route.Reset();
+#endif
 			OverlayInputHook::RequestStateRefresh();
 		}
 	}

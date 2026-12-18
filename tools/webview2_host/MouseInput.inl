@@ -66,7 +66,7 @@
 				if (!pointerInputEnabled) return;
 				const auto mouse = msg::FromJson<msg::Mouse>(a_msg);
 				View* mouseView = inputTarget;
-				if (!mouseView || mouseView->hidden || !mouseView->domSeen || !mouseView->compositionController) return;
+				if (!mouseView || !mouseView->suspension.AcceptsInput(mouseView->hidden) || !mouseView->domSeen || !mouseView->compositionController) return;
 				const std::string& kind = mouse.kind;
 				int x = mouse.x;
 				int y = mouse.y;

@@ -9,6 +9,7 @@
 #include "Core/Log.h"
 #if defined(OSFUI_GAME_SKYRIM)
 #	include "Skyrim/Prisma/PrismaCompatService.h"
+#	include "Skyrim/Prisma/PrismaPathUtil.h"
 #endif
 
 namespace OSFUI
@@ -62,6 +63,7 @@ namespace OSFUI
 		m_viewLoads.FinishLoad(id, a_failed);
 #if defined(OSFUI_GAME_SKYRIM)
 		Skyrim::PrismaCompatService::Get().OnViewLoad(id, a_failed);
+		if (a_failed && Skyrim::IsPrismaViewId(id)) m_presentation.Close(id);
 #endif
 		if (a_failed) FailPendingOpen(a_description, id);
 		if (!a_failed) {
@@ -120,6 +122,10 @@ namespace OSFUI
 
 		for(const auto& id : m_viewRecovery.TakeDue(m_nowSeconds)) {
 			const auto* manifest = m_views.Find(id);
+#if defined(OSFUI_GAME_SKYRIM)
+			const auto prisma = Skyrim::PrismaCompatService::Get().RetryManifest(id);
+			if (prisma) manifest = &*prisma;
+#endif
 			if(!manifest) {
 				continue;
 			}
@@ -132,6 +138,9 @@ namespace OSFUI
 
 	void Runtime::TearDownFailedView(const std::string& a_id)
 	{
+#if defined(OSFUI_GAME_SKYRIM)
+		Skyrim::PrismaCompatService::Get().ForgetFailedView(a_id);
+#endif
 		m_viewRecovery.Clear(a_id);
 		FailPendingOpen("The interface was removed.", a_id);
 		m_viewOpens.CancelHud(a_id);

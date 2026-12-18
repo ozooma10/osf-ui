@@ -60,6 +60,10 @@ int main()
 			"a malformed greeting cannot enable early replay");
 	}
 	{
+		const auto prisma = RoundTrip(msg::Navigate{ .id = "prisma/v1", .logicalHeight = 0, .prisma = true });
+		Check(prisma.prisma && prisma.logicalHeight == 0, "Prisma native dimensions survive navigation");
+		Check(RoundTrip(msg::Init{ .preferSharedMemory = true }).preferSharedMemory, "startup fallback survives init");
+		Check(msg::ToJson(msg::UseSharedMemory{})["type"] == "useSharedMemory", "live fallback has a distinct command");
 		const auto view = RoundTrip(msg::Navigate{ .id = "test/local", .entry = "page.html", .logicalHeight = 720, .legacy = true });
 		Check(view.id == "test/local" && view.entry == "page.html" && view.logicalHeight == 720 && view.legacy,
 			"view navigation survives host recovery IPC");

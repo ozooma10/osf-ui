@@ -120,7 +120,7 @@
 
 			void OnFrameArrived(const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& a_pool)
 			{
-				if (quit.load() || captureClosing) return;
+				if (quit.load() || captureClosing || !framePool || a_pool != framePool) return;
 #ifdef OSFUI_PROFILE_TRACE
 				auto* trace = captureTrace.Begin("capture", presentationEpoch);
 				CaptureTrace::Finish finish{ trace };

@@ -173,6 +173,12 @@ namespace osfui::cefhost
         }
         return true;
     }
+    void Graphics::SwitchToSharedMemory()
+    {
+        targets_ = {};
+        Check(ring_.SwitchToSharedMemory());
+    }
+
     void Graphics::Acknowledge(UINT slot, std::uint64_t serial)
     {
         ring_.Acknowledge(slot, serial);

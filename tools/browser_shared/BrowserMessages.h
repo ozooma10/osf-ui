@@ -332,6 +332,13 @@ namespace osfui::browser::msg
 		};
 	};
 
+	// One-way downgrade for the lifetime of the host. The host announces a fresh ring.
+	struct UseSharedMemory
+	{
+		static constexpr std::string_view kType = "useSharedMemory";
+		static constexpr auto kFields = std::tuple{};
+	};
+
 	struct FrameAck
 	{
 		static constexpr std::string_view kType = "frameAck";

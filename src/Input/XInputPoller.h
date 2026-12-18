@@ -16,6 +16,8 @@ namespace OSFUI
 			float         ly{ 0.0f };
 			float         rx{ 0.0f };
 			float         ry{ 0.0f };
+			bool          leftTrigger{};
+			bool          rightTrigger{};
 		};
 
 		[[nodiscard]] State Poll(double a_now);

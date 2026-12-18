@@ -2,11 +2,9 @@
 
 #include "Core/Json.h"
 #include "Core/Log.h"
-#include "Render/BrowserHostClient.h"
 #include "Skyrim/Prisma/PrismaControlMap.h"
 #include "Skyrim/Prisma/PrismaPathUtil.h"
 #include "Views/ViewManifest.h"
-#include "Views/ViewPresentationController.h"
 
 #include <algorithm>
 
@@ -344,10 +342,7 @@ namespace OSFUI::Skyrim
 			const auto it = m_views.find(view);
 			if (it == m_views.end()) return;
 			const std::string viewId = it->second.viewId;
-			const std::string invokePrefix = std::format("i{}_", view);
-			std::erase_if(m_pendingInvokes, [&](const auto& pair) {
-				return pair.first.starts_with(invokePrefix);
-			});
+			ResetDocumentLocked(it->second);
 			m_views.erase(it);
 			m_commands.push_back(Command{
 				.kind = Command::Kind::Destroy,
@@ -443,16 +438,22 @@ namespace OSFUI::Skyrim
 		std::vector<Command> batch;
 		{
 			std::scoped_lock lock(m_mutex);
-			if (m_commands.empty()) return;
+			if (!m_enabled || m_commands.empty()) return;
 			batch.swap(m_commands);
 		}
 
 		for (const auto& cmd : batch) {
+			// Presentation drives the shared reveal deadline. Neither a cold
+			// document nor a failing one may open or capture input.
+			if (cmd.kind == Command::Kind::Show || cmd.kind == Command::Kind::Focus) {
+				std::scoped_lock lock(m_mutex);
+				const auto* rec = FindViewLocked(ParsePrismaHandleFromViewId(cmd.viewId).value_or(0));
+				if (!rec || !rec->loaded || rec->hidden || (cmd.kind == Command::Kind::Focus && !rec->focused)) continue;
+			}
 			switch (cmd.kind) {
 				case Command::Kind::Create: {
 					a_host.RegisterConsoleForwarder(cmd.viewId);
 					a_host.InstantiatePrismaView(MakePrismaManifest(cmd.viewId, cmd.path, cmd.order));
-					a_host.SetViewHidden(cmd.viewId, false);
 					break;
 				}
 				case Command::Kind::Show:
@@ -591,55 +592,80 @@ namespace OSFUI::Skyrim
 		}
 	}
 
+	void PrismaCompatService::ResetDocumentLocked(ViewRecord& a_rec)
+	{
+		a_rec.domReadyFired = false;
+		a_rec.loaded = false;
+		const auto prefix = std::format("i{}_", a_rec.handle);
+		std::erase_if(m_pendingInvokes, [&](const auto& pair) { return pair.first.starts_with(prefix); });
+		std::erase_if(m_commands, [&](const auto& cmd) {
+			return cmd.viewId == a_rec.viewId && cmd.kind != Command::Kind::Create &&
+				cmd.kind != Command::Kind::Order;
+		});
+	}
+
 	void PrismaCompatService::OnViewLoad(std::string_view a_viewId, bool a_failed)
 	{
-		if (a_failed) return;
 		const auto handle = ParsePrismaHandleFromViewId(a_viewId);
 		if (!handle) return;
 
 		DomReadyFn cb = nullptr;
 		{
 			std::scoped_lock lock(m_mutex);
-			if (auto* rec = FindViewLocked(*handle); rec && !rec->domReadyFired) {
+			auto* rec = FindViewLocked(*handle);
+			if (!rec) return;
+			if (a_failed) {
+				ResetDocumentLocked(*rec);
+				rec->focused = false;
+				return;
+			}
+			if (!rec->loaded && !rec->hidden) {
+				m_commands.push_back({ .kind = Command::Kind::Show, .viewId = rec->viewId });
+				if (rec->focused) {
+					m_commands.push_back({ .kind = Command::Kind::Focus, .viewId = rec->viewId,
+						.pauseGame = rec->pauseGame, .disableFocusMenu = rec->disableFocusMenu });
+				}
+			}
+			rec->loaded = true;
+			if (!rec->domReadyFired) {
 				rec->domReadyFired = true;
 				cb = rec->onDomReady;
 			}
 		}
-		if (cb) {
-			cb(*handle);
-		}
+		if (cb) cb(*handle);
 	}
 
-	void PrismaCompatService::RehydrateAll(BrowserHostClient& a_renderer, ViewPresentationController& a_presentation)
+	std::optional<ViewManifest> PrismaCompatService::RetryManifest(std::string_view a_viewId)
 	{
-		std::vector<ViewRecord> snapshot;
-		{
-			std::scoped_lock lock(m_mutex);
-			for (auto& [_, rec] : m_views) {
-				rec.domReadyFired = false;
-				snapshot.push_back(rec);
-				QueueBindListenersLocked(rec);
-				m_commands.push_back(Command{
-					.kind = Command::Kind::RefreshControls,
-					.viewId = rec.viewId,
-				});
-			}
-		}
+		const auto handle = ParsePrismaHandleFromViewId(a_viewId);
+		if (!handle) return std::nullopt;
+		std::scoped_lock lock(m_mutex);
+		auto* rec = FindViewLocked(*handle);
+		if (!rec) return std::nullopt;
+		ResetDocumentLocked(*rec);
+		return MakePrismaManifest(rec->viewId, rec->normalizedPath, rec->order);
+	}
 
-		for (const auto& rec : snapshot) {
-			a_renderer.CreateOrNavigateView(MakePrismaManifest(rec.viewId, rec.normalizedPath, rec.order));
-			a_presentation.AddInstantiated({
-				.id = rec.viewId,
-				.kind = ViewKind::Hud,
-				.capturesInput = false,
-				.pausesGame = false,
-				.order = rec.order,
-				.useFocusMenu = !rec.disableFocusMenu,
-				.prisma = true,
-			});
-			if (!rec.hidden) {
-				a_presentation.Open(rec.viewId);
-			}
+	std::vector<ViewManifest> PrismaCompatService::RehydrateAll()
+	{
+		std::scoped_lock lock(m_mutex);
+		std::vector<ViewManifest> manifests;
+		for (auto& [_, rec] : m_views) {
+			ResetDocumentLocked(rec);
+			rec.focused = false;
+			manifests.push_back(MakePrismaManifest(rec.viewId, rec.normalizedPath, rec.order));
+		}
+		return manifests;
+	}
+
+	void PrismaCompatService::ForgetFailedView(std::string_view a_viewId)
+	{
+		const auto handle = ParsePrismaHandleFromViewId(a_viewId);
+		if (!handle) return;
+		std::scoped_lock lock(m_mutex);
+		if (auto* rec = FindViewLocked(*handle)) {
+			ResetDocumentLocked(*rec);
+			m_views.erase(*handle);
 		}
 	}
 
@@ -673,7 +699,7 @@ namespace OSFUI::Skyrim
 			}
 		}
 		for (auto& [_, rec] : m_views) {
-			if (rec.focused && (!a_activeViewId || rec.viewId != *a_activeViewId)) {
+			if (rec.loaded && rec.focused && (!a_activeViewId || rec.viewId != *a_activeViewId)) {
 				rec.focused = false;
 			}
 		}

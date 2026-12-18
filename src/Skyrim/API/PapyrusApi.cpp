@@ -1,4 +1,5 @@
-#include "API/PapyrusApi.h"
+#include "Skyrim/API/PapyrusSession.h"
+#include "Bridge/MessageBridge.h"
 #include "Skyrim/API/PapyrusSerialize.h"
 
 #include "API/BridgeApi.h"
@@ -12,6 +13,7 @@
 #include "RE/B/BSFixedString.h"
 #include "RE/B/BSTSmartPointer.h"
 #include "RE/F/FunctionArguments.h"
+#include "RE/F/FormTypes.h"
 #include "RE/I/IFunctionArguments.h"
 #include "RE/I/IObjectHandlePolicy.h"
 #include "RE/I/IVirtualMachine.h"
@@ -32,7 +34,6 @@ namespace OSFUI::API::Papyrus
 	namespace
 	{
 		constexpr std::size_t kMaxRegistrations = 512;
-		constexpr std::size_t kMaxPendingReplies = 512;
 		constexpr std::size_t kMaxPendingEvents = 512;
 		constexpr std::size_t kMaxPendingStates = 1024;
 		constexpr std::size_t kMaxEndpointLen = 128;
@@ -81,7 +82,7 @@ namespace OSFUI::API::Papyrus
 
 		std::mutex g_mutex;
 		std::unordered_map<std::string, EndpointEntry, StringUtil::FoldedHash, StringUtil::FoldedEqual> g_endpoints;
-		std::unordered_set<std::uint64_t> g_pendingTokens;
+		ReplyTokens g_pendingTokens;
 		PendingBatch g_pending;
 		std::atomic_bool g_loadSuspended{ false };
 		std::atomic_uint64_t g_sessionId{ 1 };
@@ -104,6 +105,7 @@ namespace OSFUI::API::Papyrus
 		{
 			if (!a_form) return nullptr;
 			nlohmann::json obj{ { "formId", static_cast<std::uint32_t>(a_form->GetFormID()) } };
+			obj["formType"] = RE::FormTypeToString(a_form->GetFormType());
 			if (const char* name = a_form->GetName(); name && name[0] != '\0') {
 				obj["name"] = name;
 			}
@@ -115,8 +117,9 @@ namespace OSFUI::API::Papyrus
 
 		void ResetSessionLocked()
 		{
+			for (const auto& [name, _] : g_endpoints) BridgeApi::Get().ReleasePapyrusEndpoint(name);
 			g_endpoints.clear();
-			g_pendingTokens.clear();
+			g_pendingTokens.Clear();
 			g_pending.states.clear();
 			g_pending.events.clear();
 			g_pending.replies.clear();
@@ -132,6 +135,7 @@ namespace OSFUI::API::Papyrus
 			std::string_view a_modId,
 			std::string_view a_name)
 		{
+			const auto session = g_sessionId.load(std::memory_order_acquire);
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 			if (!vm) return -1;
 
@@ -162,6 +166,7 @@ namespace OSFUI::API::Papyrus
 			if (fullName.size() > kMaxEndpointLen) return -3;
 
 			std::scoped_lock lock(g_mutex);
+			if (session != g_sessionId.load(std::memory_order_acquire)) return -1;
 			if (const auto it = g_endpoints.find(fullName); it != g_endpoints.end()) {
 				const auto& existing = it->second;
 				const bool sameOwner = existing.kind == a_kind &&
@@ -174,35 +179,38 @@ namespace OSFUI::API::Papyrus
 			}
 			if (g_endpoints.size() >= kMaxRegistrations) return -5;
 
-			g_endpoints.emplace(fullName, EndpointEntry{
+			const auto it = g_endpoints.emplace(fullName, EndpointEntry{
 				.kind = a_kind,
 				.modId = modLower,
 				.name = std::string(a_name),
 				.isStatic = a_isStatic,
 				.scriptName = std::move(scriptName),
 				.handle = handle,
-			});
-			return 1;
+			}).first;
+			try {
+				if (BridgeApi::Get().ClaimPapyrusEndpoint(fullName)) return 1;
+			} catch (...) {
+				g_endpoints.erase(it);
+				throw;
+			}
+			g_endpoints.erase(it);
+			return -4;
 		}
 
 		bool EnqueueReply(std::string_view a_tokenStr, bool a_rejected,
-			std::string_view a_code, std::string_view a_message, nlohmann::json a_value)
+			std::string_view a_code, std::string_view a_message, nlohmann::json a_value, std::uint32_t a_formId = 0)
 		{
 			const auto token = Skyrim::PapyrusCodec::ParseReplyToken(a_tokenStr);
 			if (!token) return false;
 			std::scoped_lock lock(g_mutex);
-			const auto it = g_pendingTokens.find(*token);
-			if (it == g_pendingTokens.end()) return false;
-			g_pendingTokens.erase(it);
-			if (g_pending.replies.size() >= kMaxPendingReplies) return false;
-			g_pending.replies.push_back(ViewReply{
+			return g_pendingTokens.Settle(ViewReply{
 				.token = *token,
 				.rejected = a_rejected,
 				.code = std::string(a_code),
 				.message = std::string(a_message),
 				.value = std::move(a_value),
-			});
-			return true;
+				.formId = a_formId,
+			}, g_pending);
 		}
 
 		bool EnqueueEvent(std::string_view a_modId, std::string_view a_event, nlohmann::json a_args)
@@ -298,7 +306,7 @@ namespace OSFUI::API::Papyrus
 		}
 		bool Pap_ReplyForm(RE::StaticFunctionTag*, std::string a_token, RE::TESForm* a_form)
 		{
-			return EnqueueReply(a_token, false, {}, {}, SerializeForm(a_form));
+			return EnqueueReply(a_token, false, {}, {}, nullptr, a_form ? a_form->GetFormID() : 0);
 		}
 		bool Pap_Reject(RE::StaticFunctionTag*, std::string a_token, std::string a_code, std::string a_message)
 		{
@@ -345,13 +353,25 @@ namespace OSFUI::API::Papyrus
 	bool RegisterSkyrimNatives(RE::BSScript::IVirtualMachine* a_vm)
 	{
 		if (!a_vm) return false;
+		{
+			std::scoped_lock lock(g_mutex);
+			ResetSessionLocked();  // Old handles are invalid. Keep any active load suspended.
+		}
 		BindNatives(*a_vm);
 		return true;
 	}
 
-	void SetSkyrimLoadSuspended(bool a_suspended)
+	void OnSessionEvent(SessionEvent a_event)
 	{
-		g_loadSuspended.store(a_suspended, std::memory_order_release);
+		std::scoped_lock lock(g_mutex);
+		if (a_event != SessionEvent::PostLoad) ResetSessionLocked();
+		g_loadSuspended.store(SuspendsDispatch(a_event), std::memory_order_release);
+	}
+
+	void PruneRequests(const MessageBridge& a_bridge)
+	{
+		std::scoped_lock lock(g_mutex);
+		g_pendingTokens.Prune([&](auto token) { return a_bridge.HasPending(token); });
 	}
 
 	void BindNatives(RE::BSScript::IVirtualMachine& a_vm)
@@ -442,6 +462,7 @@ namespace OSFUI::API::Papyrus
 		if (g_loadSuspended.load(std::memory_order_acquire)) return false;
 		const auto key = std::format("{}.{}", StringUtil::ToLowerAscii(a_modId), a_name);
 
+		const auto expectedSession = g_sessionId.load(std::memory_order_acquire);
 		EndpointEntry entry;
 		{
 			std::scoped_lock lock(g_mutex);
@@ -453,7 +474,6 @@ namespace OSFUI::API::Papyrus
 		auto* tasks = SKSE::GetTaskInterface();
 		if (!tasks) return false;
 
-		const auto expectedSession = g_sessionId.load(std::memory_order_acquire);
 		auto payloadJson = Skyrim::PapyrusCodec::EncodeArgsJson(a_args);
 		std::string sourceView(a_sourceViewId);
 
@@ -483,8 +503,11 @@ namespace OSFUI::API::Papyrus
 		const std::vector<Value>& a_args, std::string_view a_sourceViewId, std::uint64_t a_deferToken)
 	{
 		if (g_loadSuspended.load(std::memory_order_acquire)) return StaticDispatchResult::kVmUnavailable;
+		auto* tasks = SKSE::GetTaskInterface();
+		if (!tasks) return StaticDispatchResult::kVmUnavailable;
 		const auto key = std::format("{}.{}", StringUtil::ToLowerAscii(a_modId), a_name);
 
+		const auto expectedSession = g_sessionId.load(std::memory_order_acquire);
 		EndpointEntry entry;
 		{
 			std::scoped_lock lock(g_mutex);
@@ -493,47 +516,53 @@ namespace OSFUI::API::Papyrus
 				return StaticDispatchResult::kTargetRejected;
 			}
 			entry = it->second;
-			g_pendingTokens.insert(a_deferToken);
+			if (expectedSession != g_sessionId.load() || !g_pendingTokens.Reserve(a_deferToken, g_pending)) {
+				return StaticDispatchResult::kVmUnavailable;
+			}
 		}
-
-		auto* tasks = SKSE::GetTaskInterface();
-		if (!tasks) {
-			std::scoped_lock lock(g_mutex);
-			g_pendingTokens.erase(a_deferToken);
-			return StaticDispatchResult::kVmUnavailable;
-		}
-
-		const auto expectedSession = g_sessionId.load(std::memory_order_acquire);
 		auto payloadJson = Skyrim::PapyrusCodec::EncodeArgsJson(a_args);
 		std::string sourceView(a_sourceViewId);
 		std::string tokenStr = std::to_string(a_deferToken);
 
 		tasks->AddTask([entry = std::move(entry), payloadJson = std::move(payloadJson),
-						sourceView = std::move(sourceView), tokenStr = std::move(tokenStr), expectedSession]() {
-			if (g_loadSuspended.load(std::memory_order_acquire) ||
-				g_sessionId.load(std::memory_order_acquire) != expectedSession) {
-				return;
+						sourceView = std::move(sourceView), tokenStr = std::move(tokenStr), a_deferToken, expectedSession]() {
+			{
+				std::scoped_lock lock(g_mutex);
+				if (g_loadSuspended.load() || g_sessionId.load() != expectedSession ||
+					!g_pendingTokens.Contains(a_deferToken)) return;
 			}
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
-			if (!vm) return;
+			if (!vm) {
+				EnqueueReply(tokenStr, true, "dispatch-failed", "Papyrus VM unavailable", nullptr);
+				return;
+			}
+			bool dispatched = true;
 			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback;
 			auto* fnArgs = RE::MakeFunctionArguments(
 				RE::BSFixedString(entry.name), RE::BSFixedString(payloadJson),
 				RE::BSFixedString(sourceView), RE::BSFixedString(tokenStr));
 			if (entry.isStatic) {
-				vm->DispatchStaticCall(RE::BSFixedString(entry.scriptName), RE::BSFixedString(kRequestCallback), fnArgs, callback);
+				dispatched = vm->DispatchStaticCall(RE::BSFixedString(entry.scriptName), RE::BSFixedString(kRequestCallback), fnArgs, callback);
 			} else if (!entry.scriptName.empty()) {
-				vm->DispatchMethodCall(entry.handle, RE::BSFixedString(entry.scriptName), RE::BSFixedString(kRequestCallback), fnArgs, callback);
+				dispatched = vm->DispatchMethodCall(entry.handle, RE::BSFixedString(entry.scriptName), RE::BSFixedString(kRequestCallback), fnArgs, callback);
 			} else {
 				vm->SendEvent(entry.handle, RE::BSFixedString(kRequestCallback), fnArgs);
 			}
+			if (!dispatched) EnqueueReply(tokenStr, true, "dispatch-failed", "Papyrus request could not be dispatched", nullptr);
 		});
 		return StaticDispatchResult::kQueued;
 	}
 
 	PendingBatch TakePendingBatch()
 	{
-		std::scoped_lock lock(g_mutex);
-		return std::exchange(g_pending, {});
+		PendingBatch batch;
+		{
+			std::scoped_lock lock(g_mutex);
+			batch = std::exchange(g_pending, {});
+		}
+		for (auto& reply : batch.replies) {
+			if (reply.formId) reply.value = SerializeForm(RE::TESForm::LookupByID(reply.formId));
+		}
+		return batch;
 	}
 }

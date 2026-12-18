@@ -145,7 +145,10 @@ namespace OSFUI
 			return;
 		}
 
-		const auto mode = m_viewInputGrants.GamepadModeFor(*active);
+		auto mode = m_viewInputGrants.GamepadModeFor(*active);
+#if defined(OSFUI_GAME_SKYRIM)
+		if (!surfaceView && m_activeMenuIsPrisma.load(std::memory_order_acquire)) mode = GamepadSession::Mode::kPrisma;
+#endif
 		const auto frame = m_gamepadSession.Update(m_gamepadSource.Poll(m_nowSeconds), mode, m_nowSeconds);
 
 		const auto applyAction = [this](GamepadSession::Action a_action) {
@@ -173,11 +176,13 @@ namespace OSFUI
                 m_surfaces.RequestBack();
                 continue;
             }
-			if (m_bridge) {
+			if (mode != GamepadSession::Mode::kPrisma && m_bridge) {
 				m_bridge->Emit(*active, "ui.gamepad", nlohmann::json{ { "kind", "button" }, { "button", { { "id", edge.idCode }, { "down", edge.down } } } });
 			}
 #if defined(OSFUI_GAME_SKYRIM)
-			Skyrim::PrismaCompatService::Get().DispatchGamepadEdge(*active, edge.idCode, edge.down);
+			if (mode == GamepadSession::Mode::kPrisma) {
+				Skyrim::PrismaCompatService::Get().DispatchGamepadEdge(*active, edge.idCode, edge.down);
+			}
 #endif
 			applyAction(edge.action);
 		}

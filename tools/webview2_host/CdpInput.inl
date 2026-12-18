@@ -25,20 +25,20 @@
 					}, [this](CdpInputQueue::Clock::time_point deadline) {
 						nextCdpCheck = (std::min)(nextCdpCheck, deadline);
 					});
-				a_view.cdp.SetFocus(focusGranted && windowActive && inputTarget == &a_view && !a_view.hidden);
+				a_view.cdp.SetFocus(focusGranted && windowActive && inputTarget == &a_view && a_view.suspension.AcceptsInput(a_view.hidden));
 			}
 
 			void ReconcileCdpFocus()
 			{
 				for (auto& view : views) {
-					view->cdp.SetFocus(focusGranted && windowActive && inputTarget == view.get() && !view->hidden);
+					view->cdp.SetFocus(focusGranted && windowActive && inputTarget == view.get() && view->suspension.AcceptsInput(view->hidden));
 				}
 			}
 
 			View* CdpInputTarget()
 			{
 				if (!focusGranted || !windowActive ||
-					!inputTarget || inputTarget->hidden || !inputTarget->cdp.queue) return nullptr;
+					!inputTarget || !inputTarget->suspension.AcceptsInput(inputTarget->hidden) || !inputTarget->cdp.queue) return nullptr;
 				return inputTarget;
 			}
 

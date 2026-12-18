@@ -177,10 +177,14 @@ namespace OSFUI::Skyrim
 		bool copySubmitted{ false };
 		std::uint64_t copiedSerial{ 0 };
 
-		void Release()
+		bool Release(std::uint64_t a_timeout = 0)
 		{
 			if (vkDevice && vk.waitForFences && copyFence != kNullHandle && copySubmitted) {
-				(void)vk.waitForFences(vkDevice, 1, &copyFence, 1, 2'000'000'000ull);
+				const auto wait = vk.waitForFences(vkDevice, 1, &copyFence, 1, a_timeout);
+				if (!CopyResourcesIdle(wait)) {
+					slotCount = 0;  // Keep all objects and the device alive until a later release.
+					return false;
+				}
 				copySubmitted = false;
 			}
 			if (vkDevice) {
@@ -223,11 +227,18 @@ namespace OSFUI::Skyrim
 			height = 0;
 			copiedSerial = 0;
 			vk = {};
+			return true;
 		}
 	};
 
 	DxvkVulkanImporter::DxvkVulkanImporter() : m_impl(std::make_unique<Impl>()) {}
-	DxvkVulkanImporter::~DxvkVulkanImporter() { Release(); }
+	DxvkVulkanImporter::~DxvkVulkanImporter()
+	{
+		// Final shutdown has no later tick. Never free a pending command buffer.
+		if (!m_impl->Release(2'000'000'000ull)) {
+			REX::ERROR("DxvkVulkanImporter: fence completion unknown, retaining GPU resources");
+		}
+	}
 
 	DxvkVulkanImporter::ProbeResult DxvkVulkanImporter::Probe(ID3D11Device* a_device)
 	{
@@ -268,7 +279,7 @@ namespace OSFUI::Skyrim
 
 	bool DxvkVulkanImporter::AdoptRing(ID3D11Device* a_device, const SharedRingDesc& a_ring)
 	{
-		Release();
+		if (!m_impl->Release()) return false;
 		if (!a_device || a_ring.IsSharedMemory() || a_ring.slotCount == 0 ||
 			a_ring.slotCount > SharedRingDesc::kMaxSlots || !a_ring.produceFence ||
 			a_ring.width == 0 || a_ring.height == 0) {
@@ -349,7 +360,7 @@ namespace OSFUI::Skyrim
 				.arrayLayers = 1,
 				.samples = VK_SAMPLE_COUNT_1_BIT,
 				.tiling = VK_IMAGE_TILING_OPTIMAL,
-				.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+				.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
 				.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
 				.queueFamilyIndexCount = 0,
 				.pQueueFamilyIndices = nullptr,
@@ -512,7 +523,7 @@ namespace OSFUI::Skyrim
 			if (impl.vk.waitForFences(impl.vkDevice, 1, &impl.copyFence, 1, 2'000'000'000ull) != VK_SUCCESS) {
 				return false;
 			}
-			impl.vk.resetFences(impl.vkDevice, 1, &impl.copyFence);
+			if (impl.vk.resetFences(impl.vkDevice, 1, &impl.copyFence) != VK_SUCCESS) return false;
 			impl.copySubmitted = false;
 		}
 
@@ -546,18 +557,7 @@ namespace OSFUI::Skyrim
 		};
 
 		const VkImageMemoryBarrier preBarriers[2] = {
-			{
-				.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-				.pNext = nullptr,
-				.srcAccessMask = 0,
-				.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
-				.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-				.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-				.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-				.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-				.image = impl.srcImages[a_slot],
-				.subresourceRange = colorRange,
-			},
+			ExternalCopyBarrier(impl.srcImages[a_slot], impl.queueFamilyIndex, true),
 			{
 				.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
 				.pNext = nullptr,
@@ -573,7 +573,7 @@ namespace OSFUI::Skyrim
 		};
 		impl.vk.cmdPipelineBarrier(
 			impl.cmdBuffer,
-			VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
 			VK_PIPELINE_STAGE_TRANSFER_BIT,
 			0, 0, nullptr, 0, nullptr, 2, preBarriers);
 
@@ -590,28 +590,31 @@ namespace OSFUI::Skyrim
 			dstImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 			1, &copyRegion);
 
-		const VkImageMemoryBarrier postBarrier{
-			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-			.pNext = nullptr,
-			.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-			.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
-			.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-			.newLayout = dstLayout,
-			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.image = dstImage,
-			.subresourceRange = colorRange,
+		const VkImageMemoryBarrier postBarriers[2] = {
+			ExternalCopyBarrier(impl.srcImages[a_slot], impl.queueFamilyIndex, false),
+			{
+				.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+				.pNext = nullptr,
+				.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+				.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+				.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+				.newLayout = dstLayout,
+				.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.image = dstImage,
+				.subresourceRange = colorRange,
+			},
 		};
 		impl.vk.cmdPipelineBarrier(
 			impl.cmdBuffer,
 			VK_PIPELINE_STAGE_TRANSFER_BIT,
-			VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-			0, 0, nullptr, 0, nullptr, 1, &postBarrier);
+			VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+			0, 0, nullptr, 0, nullptr, 2, postBarriers);
 
 		if (impl.vk.endCommandBuffer(impl.cmdBuffer) != VK_SUCCESS) return false;
 
 		const std::uint64_t waitValue = a_serial;
-		const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+		const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 		const VkTimelineSemaphoreSubmitInfo timelineInfo{
 			.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
 			.pNext = nullptr,
@@ -657,7 +660,7 @@ namespace OSFUI::Skyrim
 		}
 		std::uint64_t value = 0;
 		if (impl.vk.getSemaphoreCounterValue(impl.vkDevice, impl.produceSemaphore, &value) != VK_SUCCESS) {
-			return 0;
+			return UINT64_MAX;
 		}
 		return value;
 	}
@@ -669,6 +672,6 @@ namespace OSFUI::Skyrim
 
 	void DxvkVulkanImporter::Release()
 	{
-		m_impl->Release();
+		if (m_impl->interopDevice) m_impl->Release();
 	}
 }

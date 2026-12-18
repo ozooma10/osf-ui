@@ -18,6 +18,21 @@ int main()
 
 	{
 		GamepadSession session;
+		(void)session.Update(State{ .connected = true }, Mode::kPrisma, 0);
+		const State held{ .connected = true, .buttons = kA | kB | kDPadRight, .lx = 1, .ry = 1,
+			.leftTrigger = true, .rightTrigger = true };
+		const auto press = session.Update(held, Mode::kPrisma, 0.1);
+		assert(press.buttonEdgeCount == 5);
+		assert(press.buttonEdges[0].idCode == 9 && press.buttonEdges[1].idCode == 10);
+		for (const auto& edge : press.buttonEdges) assert(edge.action == GamepadSession::Action::kNone);
+		assert(press.navigationAction == GamepadSession::Action::kNone && press.wheelDelta == 0);
+		assert(session.Update(held, Mode::kPrisma, 0.2).buttonEdgeCount == 0);
+		const auto release = session.Update(State{ .connected = true }, Mode::kPrisma, 0.3);
+		assert(release.buttonEdgeCount == 5 && !release.buttonEdges[0].down && !release.buttonEdges[1].down);
+	}
+
+	{
+		GamepadSession session;
 		State state{ .connected = true, .buttons = kA };
 		auto frame = session.Update(state, Mode::kDefault, 0.0);
 		assert(session.Active());

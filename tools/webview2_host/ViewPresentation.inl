@@ -58,7 +58,7 @@
 			{
 				if (!a_view.hidden || !a_view.webView || !a_view.securityReady || !a_view.domSeen ||
 					a_view.pendingNavigate || !a_view.queuedPostWeb.Empty() ||
-					a_view.suspendState != View::SuspendState::Active) {
+					!a_view.suspension.Active()) {
 					return;
 				}
 				a_view.suspendAt = ::GetTickCount64() + kHiddenSuspendDelayMs;
@@ -67,21 +67,17 @@
 			void WakeView(View& a_view, std::string_view a_reason)
 			{
 				a_view.suspendAt = 0;
-				++a_view.suspendToken;
-				if (a_view.suspendState == View::SuspendState::Suspending) {
-					a_view.resumeAfterSuspend = true;
+				if (!a_view.suspension.RequestWake()) return;
+				ComPtr<ICoreWebView2_3> webView3;
+				const auto hr = a_view.webView && SUCCEEDED(a_view.webView.As(&webView3)) && webView3 ?
+					webView3->Resume() : E_NOINTERFACE;
+				if (FAILED(hr)) {
+					Send(msg::ToJson(msg::LoadEvent{ .view = a_view.id, .failed = true,
+						.url = ToUtf8(a_view.currentUrl), .description = "WebView2 Resume failed",
+						.code = static_cast<std::int32_t>(hr) }));
 					return;
 				}
-				if (a_view.suspendState != View::SuspendState::Suspended) return;
-				ComPtr<ICoreWebView2_3> webView3;
-				if (a_view.webView && SUCCEEDED(a_view.webView.As(&webView3)) && webView3) {
-					const auto hr = webView3->Resume();
-					if (FAILED(hr)) {
-						log.Warn(std::format("view '{}': Resume failed (0x{:08X})", a_view.id, static_cast<unsigned>(hr)));
-					}
-				}
-				a_view.suspendState = View::SuspendState::Active;
-				a_view.resumeAfterSuspend = false;
+				a_view.suspension.Resumed();
 				log.Info(std::format("view '{}': resumed ({})", a_view.id, a_reason));
 			}
 
@@ -90,14 +86,12 @@
 				a_view.suspendAt = 0;
 				if (!a_view.hidden || !a_view.webView || !a_view.securityReady || !a_view.domSeen ||
 					a_view.pendingNavigate || !a_view.queuedPostWeb.Empty() ||
-					a_view.suspendState != View::SuspendState::Active) {
+					!a_view.suspension.Active()) {
 					return;
 				}
 				ComPtr<ICoreWebView2_3> webView3;
 				if (FAILED(a_view.webView.As(&webView3)) || !webView3) return;
-				a_view.suspendState = View::SuspendState::Suspending;
-				a_view.resumeAfterSuspend = false;
-				const auto token = ++a_view.suspendToken;
+				const auto token = a_view.suspension.Begin();
 				const auto id = a_view.id;
 				const auto generation = a_view.generation;
 				const auto hr = webView3->TrySuspend(
@@ -105,16 +99,11 @@
 						[this, id, generation, token](HRESULT a_hr, BOOL a_isSuccessful) -> HRESULT {
 							return GuardComCallback("try-suspend", id, [&]() -> HRESULT {
 								auto* view = FindViewGeneration(id, generation);
-								if (!view || view->suspendState != View::SuspendState::Suspending) return S_OK;
-								if (view->resumeAfterSuspend || view->suspendToken != token || !view->hidden) {
-									if (SUCCEEDED(a_hr) && a_isSuccessful && view->webView) {
-										ComPtr<ICoreWebView2_3> wv3;
-										if (SUCCEEDED(view->webView.As(&wv3)) && wv3) {
-											(void)wv3->Resume();
-										}
-									}
-									view->suspendState = View::SuspendState::Active;
-									view->resumeAfterSuspend = false;
+								if (!view || !view->suspension.Pending()) return S_OK;
+								const bool suspended = SUCCEEDED(a_hr) && a_isSuccessful;
+								if (view->suspension.Complete(token, suspended, view->hidden)) {
+									WakeView(*view, "deferred wake");
+									if (!view->suspension.Active()) return S_OK;
 									DrainQueuedViewWork(*view);
 									if (!view->hidden) {
 										if (view->controller) view->controller->put_IsVisible(TRUE);
@@ -125,12 +114,10 @@
 									}
 									return S_OK;
 								}
-								if (SUCCEEDED(a_hr) && a_isSuccessful) {
-									view->suspendState = View::SuspendState::Suspended;
+								if (suspended) {
 									log.Info(std::format("view '{}': suspended while hidden", view->id));
 									if (!captureVisibility.requested) TrimGraphicsMemory();
 								} else {
-									view->suspendState = View::SuspendState::Active;
 									log.Info(std::format("view '{}': TrySuspend declined (hr=0x{:08X}, ok={})",
 										view->id, static_cast<unsigned>(a_hr), a_isSuccessful == TRUE));
 								}
@@ -138,8 +125,7 @@
 							});
 						}).Get());
 				if (FAILED(hr)) {
-					a_view.suspendState = View::SuspendState::Active;
-					a_view.resumeAfterSuspend = false;
+					a_view.suspension.Complete(token, false, a_view.hidden);
 				}
 			}
 
@@ -174,6 +160,8 @@
 						if (StartCapture()) captureStarted = true;
 					}
 				} else if (previous.requested) {
+					// A sibling's visible renderer may have declined a previous attempt.
+					for (auto& view : views) if (!view->suspendAt) ScheduleViewSuspend(*view);
 					pendingCapture.Reset();
 					pendingCaptureEpoch.reset();
 					idleCaptureStopAt = captureStarted ? (::GetTickCount64() + kIdleCaptureStopMs) : 0;
@@ -222,7 +210,7 @@
 				a_view.hidden = false;
 				RefreshCaptureVisibility();
 				if (quit.load()) return;
-				if (a_view.suspendState == View::SuspendState::Active) {
+				if (a_view.suspension.Active()) {
 					if (a_view.controller) a_view.controller->put_IsVisible(TRUE);
 					ReconcileCdpFocus();
 					DrainQueuedViewWork(a_view);
@@ -232,7 +220,7 @@
 
 			void RevealDocumentWhenReady(View& a_view)
 			{
-				if (a_view.hidden || a_view.suspendState != View::SuspendState::Active || !a_view.domSeen || !a_view.webView || !a_view.visual ||
+				if (a_view.hidden || !a_view.suspension.Active() || !a_view.domSeen || !a_view.webView || !a_view.visual ||
 					a_view.visual.IsVisible() || a_view.revealPending) return;
 				a_view.revealPending = true;
 				a_view.revealToken = NewRevealToken();
@@ -289,9 +277,8 @@
 			{
 				CancelReveal(a_view);
 				a_view.suspendAt = 0;
-				a_view.resumeAfterSuspend = false;
-				++a_view.suspendToken;
-				a_view.suspendState = View::SuspendState::Active;
+				a_view.suspension = {};
+				a_view.pendingDevTools = false;
 				a_view.documentNavigation = {};
 				if (captureOpening.view == a_view.id) {
 					captureOpening = {};
@@ -352,7 +339,12 @@
 			void DrainQueuedViewWork(View& a_view)
 			{
 				// The controller arrives before the async document script and FinishControllerSetup complete.
-				if (!a_view.webView || !a_view.securityReady || a_view.suspendState != View::SuspendState::Active) return;
+				if (!a_view.webView || !a_view.securityReady || !a_view.suspension.Active()) return;
+				if (std::exchange(a_view.pendingDevTools, false)) {
+					const auto hr = a_view.webView->OpenDevToolsWindow();
+					if (FAILED(hr)) log.Warn(std::format("view '{}': OpenDevToolsWindow failed (0x{:08X})",
+						a_view.id, static_cast<unsigned>(hr)));
+				}
 				if (a_view.pendingNavigate) {
 					a_view.domSeen = false;
 					a_view.documentNavigation.greeted = false;

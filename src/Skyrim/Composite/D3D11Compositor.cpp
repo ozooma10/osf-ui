@@ -19,6 +19,7 @@
 #include <Windows.h>
 #include <d3d11_4.h>
 #include <dxgi1_4.h>
+#include "Skyrim/Composite/D3D11Submission.h"
 
 #include <atomic>
 #include <mutex>
@@ -44,6 +45,7 @@ namespace OSFUI
 		std::atomic<PresentFn> g_origPresent{ nullptr };
 		std::atomic<ResizeBuffersFn> g_origResizeBuffers{ nullptr };
 		std::atomic<void*> g_activeCompositor{ nullptr };
+		std::atomic<IDXGISwapChain*> g_gameSwapChain{};
 		bool g_swapChainHooked{ false };
 
 		template <class Fn>
@@ -168,7 +170,7 @@ namespace OSFUI
 
 		void OnPresent(IDXGISwapChain* a_swapChain)
 		{
-			if (!setupOk || !renderer.IsVisible()) return;
+			if (!setupOk || a_swapChain != engine.swapChain || !renderer.IsVisible()) return;
 			std::scoped_lock lock(rtvMutex);
 			if (!EnsureBackBufferRtvLocked(a_swapChain)) return;
 			(void)renderer.Composite(backBufferRtv, backBufferWidth, backBufferHeight);
@@ -177,10 +179,12 @@ namespace OSFUI
 		static HRESULT STDMETHODCALLTYPE PresentHook(IDXGISwapChain* a_swapChain, UINT a_syncInterval, UINT a_flags)
 		{
 			try {
-				if (auto* compositor = static_cast<Impl*>(g_activeCompositor.load(std::memory_order_acquire))) {
-					compositor->OnPresent(a_swapChain);
+				if (Skyrim::IsGamePresent(g_gameSwapChain.load(), a_swapChain, a_flags)) {
+					if (auto* compositor = static_cast<Impl*>(g_activeCompositor.load(std::memory_order_acquire))) {
+						compositor->OnPresent(a_swapChain);
+					}
+					Skyrim::NotifyFramePresent();
 				}
-				Skyrim::NotifyFramePresent();
 			} catch (const std::exception& e) {
 				REX::ERROR("D3D11Compositor: exception in PresentHook: {}", e.what());
 			} catch (...) {
@@ -194,7 +198,8 @@ namespace OSFUI
 			UINT a_width, UINT a_height, DXGI_FORMAT a_newFormat, UINT a_flags)
 		{
 			try {
-				if (auto* compositor = static_cast<Impl*>(g_activeCompositor.load(std::memory_order_acquire))) {
+				if (auto* compositor = static_cast<Impl*>(g_activeCompositor.load(std::memory_order_acquire));
+					compositor && compositor->engine.swapChain == a_swapChain) {
 					compositor->ReleaseBackBuffer();
 				}
 			} catch (...) {
@@ -211,7 +216,9 @@ namespace OSFUI
 		auto engine = Skyrim::LocateEngineD3D11();
 		if (!engine) return false;
 
-		const bool presentOk = PatchVftSlot(engine.swapChain, kPresentSlot, &Impl::PresentHook, g_origPresent);
+		// A partial install may already be wrapped by a later hook.
+		g_gameSwapChain.store(engine.swapChain);
+		const bool presentOk = g_origPresent.load() || PatchVftSlot(engine.swapChain, kPresentSlot, &Impl::PresentHook, g_origPresent);
 		const bool resizeOk = presentOk && PatchVftSlot(engine.swapChain, kResizeBuffersSlot, &Impl::ResizeBuffersHook, g_origResizeBuffers);
 		engine.Release();
 		if (!resizeOk) return false;

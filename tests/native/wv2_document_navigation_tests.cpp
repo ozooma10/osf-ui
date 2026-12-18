@@ -1,10 +1,36 @@
 #include "../../tools/webview2_host/DocumentNavigation.h"
+#include "../../tools/webview2_host/ViewSuspension.h"
 #include "check.h"
 #include <iostream>
 
 int main()
 {
+    osfui::webview2::ViewSuspension suspension;
+    CHECK(!suspension.AcceptsInput(true));
+    const auto show = suspension.Begin();
+    CHECK(!suspension.RequestWake()); // Show before completion
+    CHECK(!suspension.AcceptsInput(false));
+    CHECK(suspension.Complete(show, true, false));
+    CHECK(suspension.RequestWake() && !suspension.AcceptsInput(false));
+    suspension.Resumed();
+    CHECK(suspension.AcceptsInput(false));
+    const auto failed = suspension.Begin();
+    CHECK(!suspension.RequestWake()); // ProcessFailed while hidden
+    CHECK(suspension.Pending() && suspension.Complete(failed, true, true));
+    CHECK(suspension.RequestWake());
+    suspension.Resumed();
+    const auto declined = suspension.Begin();
+    CHECK(!suspension.RequestWake()); // DevTools requested during suspension
+    CHECK(suspension.Complete(declined, false, true) && suspension.Active());
+    CHECK(!suspension.RequestWake()); // No Resume for a declined suspension
+    const auto idle = suspension.Begin();
+    CHECK(!suspension.Complete(idle, true, true));
+    CHECK(!suspension.Active() && suspension.RequestWake());
+
     osfui::webview2::DocumentNavigation document;
+    CHECK(!document.Loaded(true, 404));
+    CHECK(!document.Loaded(false, 200));
+    CHECK(document.Loaded(true, 200) && document.Loaded(true, -1));
     document.Start(1);
     document.Commit(1, false);
     CHECK(document.DomReady(1));

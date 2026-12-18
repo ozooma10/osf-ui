@@ -1,4 +1,6 @@
 #include "check.h"
+#include "Skyrim/Input/InputPolicy.h"
+#include "Skyrim/API/PapyrusSession.h"
 
 #include "Skyrim/API/PapyrusSerialize.h"
 #include "Skyrim/Composite/DxvkInterop.h"
@@ -145,11 +147,66 @@ namespace
 	}
 }
 
+static void TestExternalCopy()
+{
+	using namespace OSFUI::Vk;
+	constexpr auto acquire = ExternalCopyBarrier(91, 3, true);
+	constexpr auto release = ExternalCopyBarrier(91, 3, false);
+	CHECK(acquire.srcQueueFamilyIndex == VK_QUEUE_FAMILY_EXTERNAL && acquire.dstQueueFamilyIndex == 3);
+	CHECK(release.srcQueueFamilyIndex == 3 && release.dstQueueFamilyIndex == VK_QUEUE_FAMILY_EXTERNAL);
+	CHECK(acquire.oldLayout == VK_IMAGE_LAYOUT_GENERAL && release.newLayout == VK_IMAGE_LAYOUT_GENERAL);
+	CHECK(acquire.newLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL && release.oldLayout == acquire.newLayout);
+	CHECK(acquire.dstAccessMask == VK_ACCESS_TRANSFER_READ_BIT && release.srcAccessMask == acquire.dstAccessMask);
+	CHECK(acquire.image == release.image && release.image == 91);
+	CHECK(!CopyResourcesIdle(VK_TIMEOUT) && !CopyResourcesIdle(-1));
+	CHECK(CopyResourcesIdle(VK_SUCCESS) && CopyResourcesIdle(VK_ERROR_DEVICE_LOST));
+}
+
+static void TestPapyrusSession()
+{
+	using namespace OSFUI::API::Papyrus;
+	CHECK(SuspendsDispatch(SessionEvent::PreLoad));
+	CHECK(!SuspendsDispatch(SessionEvent::NewGame));
+	CHECK(!SuspendsDispatch(SessionEvent::PostLoad));
+	ReplyTokens requests;
+	PendingBatch batch;
+	CHECK(requests.Reserve(7, batch));
+	CHECK(!requests.Reserve(7, batch));
+	batch.replies.resize(ReplyTokens::kCapacity);
+	CHECK(!requests.Settle({ .token = 7 }, batch));
+	CHECK(!requests.Reserve(8, batch));
+	batch.replies.clear();
+	CHECK(requests.Settle({ .token = 7, .rejected = true, .code = "dispatch-failed" }, batch));
+	CHECK(batch.replies.front().rejected);
+	CHECK(!requests.Settle({ .token = 7 }, batch));
+	CHECK(requests.Reserve(9, batch));
+	CHECK(requests.Reserve(10, batch));
+	requests.Prune([](auto id) { return id == 10; });
+	CHECK(!requests.Contains(9) && requests.Contains(10));
+	requests.Clear();
+	CHECK(!requests.Settle({ .token = 10 }, batch));
+}
+
 int main()
 {
+	TestPapyrusSession();
+	TestExternalCopy();
+	ControlOwnership controls;
+	CHECK(controls.Capture(0b1010, 0b0111) == 0b0010);
+	CHECK(controls.Release() == 0b0010);
+	CHECK(controls.Release() == 0);
+	MouseRoute route;
+	for (auto source : { MouseSource::DirectInput, MouseSource::Raw, MouseSource::Legacy }) {
+		route.Reset();
+		CHECK(route.Accept(source));
+		CHECK(route.Accept(MouseSource::DirectInput) == (source == MouseSource::DirectInput));
+		CHECK(route.Accept(MouseSource::Raw) == (source == MouseSource::Raw));
+		CHECK(route.Accept(MouseSource::Legacy) == (source == MouseSource::Legacy));
+	}
 	TestTransportPolicy();
 	TestOSKConfigIni();
 	TestVulkanMemoryTypeHelper();
 	TestPapyrusCodec();
-	return 0;
+	std::printf("skyrim_transport_config_tests: %d checks, %d failures\n", g_checks, g_failures);
+	return g_failures ? 1 : 0;
 }

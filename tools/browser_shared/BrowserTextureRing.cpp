@@ -52,6 +52,25 @@ namespace osfui::browser
 		m_width = m_height = 0;
 	}
 
+	std::optional<TextureRing::Error> TextureRing::SwitchToSharedMemory()
+	{
+		if (m_transport == Transport::SharedMemory) return {};
+		// A static page may never paint again. Keep its last frame and original
+		// presentation metadata across the switch, even with all GPU slots held.
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> latest = Latest();
+		const auto width = m_width, height = m_height;
+		Release();
+		m_fence.Reset();
+		m_transport = Transport::SharedMemory;
+		if (!width || !height) return {};
+		if (auto error = Ensure(width, height)) return error;
+		if (!latest) return {};
+		const auto slot = Acquire();
+		if (!slot) return Error{ E_UNEXPECTED, "acquire replacement frame" };
+		m_context->CopyResource(Texture(*slot), latest.Get());
+		return Publish(*slot, m_latestEpoch, m_latestComplete);
+	}
+
 	std::optional<TextureRing::Error> TextureRing::Ensure(std::uint32_t a_width, std::uint32_t a_height)
 	{
 		if (m_textures[0] && m_width == a_width && m_height == a_height) return std::nullopt;
@@ -239,6 +258,8 @@ namespace osfui::browser
 			m_context->Flush();
 		}
 		m_slots.Published(a_slot, serial);
+		m_latestEpoch = a_presentationEpoch;
+		m_latestComplete = a_complete;
 		if (!m_send(msg::Encode(msg::Frame{ .slot = a_slot, .serial = serial, .width = m_width, .height = m_height,
 				.presentationEpoch = a_presentationEpoch, .complete = a_complete }), nullptr))
 			return Error{ E_FAIL, "send frame", true };

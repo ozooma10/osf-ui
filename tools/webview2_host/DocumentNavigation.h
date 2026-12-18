@@ -12,6 +12,10 @@ namespace osfui::webview2
         bool loading{}, usable{}, domReady{};
         bool committed{}, errorPage{}, greeted{};
 
+        [[nodiscard]] bool Loaded(bool succeeded, int httpStatus) const
+        {
+            return succeeded && !errorPage && httpStatus < 400;
+        }
         [[nodiscard]] bool Current(std::uint64_t value) const { return value && value == id; }
         void Start(std::uint64_t value)
         {

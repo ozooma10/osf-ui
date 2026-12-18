@@ -149,6 +149,15 @@
 
 			void HandleMouse(const json& a_msg) { SendMouse(a_msg); }
 
+			void HandleUseSharedMemory(const json&)
+			{
+				if (const auto error = ring.SwitchToSharedMemory()) {
+					if (!error->sendFailed) FailHost("capture-ring", error->code, error->operation);
+					return;
+				}
+				RetryPendingCapture();
+			}
+
 			void HandleFrameAck(const json& a_msg)
 			{
 				const auto ack = msg::FromJson<msg::FrameAck>(a_msg);
@@ -171,7 +180,7 @@
 						log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest",
 							view->id, PendingMessages::maxCount, PendingMessages::maxBytes));
 					DrainQueuedViewWork(*view);
-					if (view->hidden && view->suspendState == View::SuspendState::Active) ScheduleViewSuspend(*view);
+					if (view->hidden && view->suspension.Active()) ScheduleViewSuspend(*view);
 				}
 			}
 
@@ -182,14 +191,10 @@
 					log.Warn("openDevTools ignored outside devMode");
 					return;
 				}
-				if (view && view->webView) {
+				if (view) {
+					view->pendingDevTools = true;
 					WakeView(*view, "devtools");
-					const auto hr = view->webView->OpenDevToolsWindow();
-					if (FAILED(hr)) {
-						log.Warn(std::format(
-							"view '{}': OpenDevToolsWindow failed (0x{:08X})",
-							view->id, static_cast<unsigned>(hr)));
-					}
+					DrainQueuedViewWork(*view);
 				}
 			}
 
@@ -238,6 +243,7 @@
 					{ msg::TextInput::kType, &App::HandleTextInput },
 					{ msg::WindowActive::kType, &App::HandleWindowActive },
 					{ msg::GameWindow::kType, &App::HandleGameWindow },
+					{ msg::UseSharedMemory::kType, &App::HandleUseSharedMemory },
 					{ msg::FrameAck::kType, &App::HandleFrameAck },
 					{ msg::PostWeb::kType, &App::HandlePostWeb },
 					{ msg::OpenDevTools::kType, &App::HandleOpenDevTools },

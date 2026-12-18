@@ -35,7 +35,8 @@ namespace OSFUI
 		{
 			kDefault,  // D-pad/A/B plus left-stick navigation and right-stick scrolling
 			kButtons,  // D-pad/A/B only; sticks remain available to the owning native feature
-			kRaw       // publish button/axis changes without injecting default actions
+			kRaw,      // publish button/axis changes without injecting default actions
+			kPrisma    // raw plus Skyrim trigger edges
 		};
 
 		enum class Action : std::uint8_t
@@ -66,7 +67,7 @@ namespace OSFUI
 
 		struct Frame
 		{
-			std::array<ButtonEdge, 14> buttonEdges{};
+			std::array<ButtonEdge, 16> buttonEdges{};
 			std::size_t                buttonEdgeCount{ 0 };
 			Axes                       axes{};
 			bool                       axesChanged{ false };
@@ -84,6 +85,7 @@ namespace OSFUI
 		bool              m_active{ false };
 		Mode              m_mode{ Mode::kDefault };
 		std::uint32_t     m_buttons{ 0 };
+		bool              m_leftTrigger{}, m_rightTrigger{};
 		GamepadNavigation m_navigation;
 		float             m_scrollAccumulator{ 0.0f };
 		double            m_lastSampleTime{ 0.0 };

@@ -76,6 +76,9 @@ namespace OSFUI::API::Papyrus
 		std::string    code;
 		std::string    message;
 		nlohmann::json value;
+#if defined(OSFUI_GAME_SKYRIM)
+		std::uint32_t formId{};
+#endif
 	};
 
 	// Lower-cased mod id; FormIDs serialized in the runtime update.

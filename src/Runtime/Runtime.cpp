@@ -135,23 +135,28 @@ namespace OSFUI
 		m_browserHostRecovery.Reset();
 
 		Paths::Initialize();
+#if defined(OSFUI_GAME_SKYRIM)
+		if (!m_osfSettings.Initialize()) return false;
+		Skyrim::PrismaCompatService::Get().SetEnabled(m_osfSettings.PrismaCompatEnabled());
+#endif
 		LoadStartupContent();
 		InitializeBridge();
 
+#if !defined(OSFUI_GAME_SKYRIM)
 		REX::INFO("Runtime: add-on loaded; waiting for SFSE kPostLoad before acquiring OSF Settings");
+#endif
 		return true;
 	}
 
 	void Runtime::OnPostLoad()
 	{
+#if !defined(OSFUI_GAME_SKYRIM)
 		if (!m_osfSettings.Initialize()) {
 			REX::ERROR("Runtime: OSF Settings dependency unavailable or ABI-incompatible; OSF UI remains inert");
 			return;
 		}
-		m_developerMode = m_osfSettings.DeveloperMode();
-#if defined(OSFUI_GAME_SKYRIM)
-		Skyrim::PrismaCompatService::Get().SetEnabled(m_osfSettings.PrismaCompatEnabled());
 #endif
+		m_developerMode = m_osfSettings.DeveloperMode();
 		Compat::V1::Initialize();
 		Log::SetDebugLogging(m_developerMode);
 		m_osfSettings.RegisterLaunchers(m_views.All());
@@ -725,7 +730,12 @@ namespace OSFUI
 			++reloaded;
 		}
 #if defined(OSFUI_GAME_SKYRIM)
-		Skyrim::PrismaCompatService::Get().RehydrateAll(*m_renderer, m_presentation);
+		for (const auto& manifest : Skyrim::PrismaCompatService::Get().RehydrateAll()) {
+			if (!m_presentation.IsInstantiated(manifest.id)) continue;
+			m_presentation.Close(manifest.id);
+			NavigateView(manifest);
+			++reloaded;
+		}
 #endif
 
 		m_presentation.Invalidate(); // the replacement host needs the complete policy

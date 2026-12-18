@@ -20,13 +20,14 @@
 #include <Windows.h>
 #include <d3d11_4.h>
 #include <dxgi1_4.h>
+#include "Skyrim/Composite/D3D11Submission.h"
 
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstring>
-#include <deque>
 #include <mutex>
+#include <utility>
 
 namespace OSFUI::Skyrim
 {
@@ -124,17 +125,13 @@ namespace OSFUI::Skyrim
 			}
 		};
 
-		struct PendingQuery
-		{
-			std::uint64_t value{ 0 };
-			ID3D11Query*  query{ nullptr };
-		};
 	}
 
 	struct D3D11OverlayRenderer::Impl
 	{
 		std::shared_ptr<SharedFrameConsumer> frames;
 		FallbackCallback onFallback;
+		const char* pendingFallback{};
 
 		ID3D11Device* device{ nullptr };
 		ID3D11Device1* device1{ nullptr };
@@ -149,9 +146,7 @@ namespace OSFUI::Skyrim
 		ID3D11RasterizerState* rasterizer{ nullptr };
 		ID3D11DepthStencilState* depthStencil{ nullptr };
 
-		// GPU read retirement (fence when ID3D11Device5 is available, else event query queue).
-		ID3D11Fence* retireFence{ nullptr };
-		std::deque<PendingQuery> retireQueries;
+		ReadRetirement retirement;
 		std::uint64_t nextSubmitValue{ 0 };
 		std::uint64_t lastCompletedValue{ 0 };
 
@@ -236,33 +231,10 @@ namespace OSFUI::Skyrim
 
 		void DrainRetirementsLocked()
 		{
-			if (retireFence) {
-				const auto completed = retireFence->GetCompletedValue();
-				if (completed != UINT64_MAX && completed > lastCompletedValue) {
-					lastCompletedValue = completed;
-					frames->Completed(kImmediateQueueId, completed);
-				}
-				return;
-			}
-			if (!context) return;
-			while (!retireQueries.empty()) {
-				auto& front = retireQueries.front();
-				BOOL done = FALSE;
-				const HRESULT hr = context->GetData(front.query, &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-				if (hr == S_OK && done) {
-					lastCompletedValue = front.value;
-					SafeRelease(front.query);
-					retireQueries.pop_front();
-					frames->Completed(kImmediateQueueId, lastCompletedValue);
-				} else if (hr == S_FALSE) {
-					break;
-				} else {
-					// Device removed or query error — release conservatively.
-					lastCompletedValue = front.value;
-					SafeRelease(front.query);
-					retireQueries.pop_front();
-					frames->Completed(kImmediateQueueId, lastCompletedValue);
-				}
+			const auto completed = retirement.Poll(device, context);
+			if (completed > lastCompletedValue) {
+				lastCompletedValue = completed;
+				frames->Completed(kImmediateQueueId, completed);
 			}
 		}
 
@@ -366,6 +338,14 @@ namespace OSFUI::Skyrim
 			return true;
 		}
 
+		void RequestFallbackLocked(const char* a_reason)
+		{
+			if (transport != ActiveTransport::SharedMemory) pendingFallback = a_reason;
+			transport = ActiveTransport::SharedMemory;
+			slotCount = 0;  // Stop recording reads. Retain resources until existing reads retire.
+			frames->RequestSharedMemory();
+		}
+
 		void TryAdoptPendingRingLocked()
 		{
 			if (!initialized || !frames || !frames->HasPendingRing()) return;
@@ -379,18 +359,16 @@ namespace OSFUI::Skyrim
 				ok = AdoptSharedMemoryLocked(*pending);
 			} else if (transport == ActiveTransport::DxvkVulkanInterop) {
 				ok = AdoptDxvkVulkanLocked(*pending);
-				if (!ok && onFallback) {
-					onFallback("DXVK Vulkan external-memory ring adoption failed");
-				}
-			} else {
+			} else if (transport == ActiveTransport::NativeD3D11) {
 				ok = AdoptNativeD3D11Locked(*pending);
-				if (!ok && onFallback) {
-					onFallback("D3D11 OpenSharedResource1/OpenSharedFence failed");
-				}
 			}
-
 			if (!ok) {
 				ReleaseRingLocked();
+				if (!pending->IsSharedMemory()) {
+					RequestFallbackLocked(transport == ActiveTransport::DxvkVulkanInterop ?
+						"DXVK Vulkan external-memory ring adoption failed" :
+						"D3D11 OpenSharedResource1/OpenSharedFence failed");
+				}
 			}
 			SharedFrameConsumer::CloseHandles(*pending);
 		}
@@ -425,24 +403,10 @@ namespace OSFUI::Skyrim
 		{
 			const std::uintptr_t listId = kImmediateListId;
 			const std::uint64_t submitVal = ++nextSubmitValue;
-			if (retireFence && context4) {
-				if (SUCCEEDED(context4->Signal(retireFence, submitVal))) {
-					frames->Submitted({ &listId, 1 }, kImmediateQueueId, submitVal);
-					return;
-				}
-			}
-			D3D11_QUERY_DESC qd{ D3D11_QUERY_EVENT, 0 };
-			ID3D11Query* query = nullptr;
-			if (SUCCEEDED(device->CreateQuery(&qd, &query)) && query) {
-				context->End(query);
-				retireQueries.push_back(PendingQuery{ .value = submitVal, .query = query });
-				frames->Submitted({ &listId, 1 }, kImmediateQueueId, submitVal);
-			} else {
-				// Worst case: retire immediately so ring slots cannot deadlock.
-				frames->Submitted({ &listId, 1 }, kImmediateQueueId, submitVal);
-				frames->Completed(kImmediateQueueId, submitVal);
-				lastCompletedValue = submitVal;
-			}
+			frames->Submitted({ &listId, 1 }, kImmediateQueueId, submitVal);
+			retirement.Submit(device, context, submitVal, [this](auto* fence, auto value) {
+				return context4->Signal(fence, value);
+			});
 		}
 	};
 
@@ -476,10 +440,7 @@ namespace OSFUI::Skyrim
 		(void)impl.device->QueryInterface(__uuidof(ID3D11Device5), reinterpret_cast<void**>(&impl.device5));
 		(void)impl.context->QueryInterface(__uuidof(ID3D11DeviceContext4), reinterpret_cast<void**>(&impl.context4));
 
-		if (impl.device5) {
-			(void)impl.device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, __uuidof(ID3D11Fence),
-				reinterpret_cast<void**>(&impl.retireFence));
-		}
+		impl.retirement.Initialize(impl.device5, impl.context4);
 
 		if (FAILED(impl.device->CreateVertexShader(OverlayVS, sizeof(OverlayVS), nullptr, &impl.vs)) || !impl.vs) {
 			REX::ERROR("D3D11OverlayRenderer: CreateVertexShader failed");
@@ -536,7 +497,7 @@ namespace OSFUI::Skyrim
 
 		impl.initialized = true;
 		REX::INFO("D3D11OverlayRenderer: ready (transport={}, retire={})",
-			ActiveTransportName(impl.transport), impl.retireFence ? "ID3D11Fence" : "ID3D11Query");
+			ActiveTransportName(impl.transport), impl.retirement.UsesFence() ? "ID3D11Fence" : "ID3D11Query");
 		return true;
 	}
 
@@ -546,11 +507,8 @@ namespace OSFUI::Skyrim
 		std::scoped_lock lock(impl.drawMutex);
 		impl.initialized = false;
 		impl.ReleaseRingLocked();
-		for (auto& pending : impl.retireQueries) {
-			SafeRelease(pending.query);
-		}
-		impl.retireQueries.clear();
-		SafeRelease(impl.retireFence);
+		impl.retirement = {};
+		impl.pendingFallback = nullptr;
 		SafeRelease(impl.depthStencil);
 		SafeRelease(impl.rasterizer);
 		SafeRelease(impl.blend);
@@ -567,10 +525,16 @@ namespace OSFUI::Skyrim
 	void D3D11OverlayRenderer::Update()
 	{
 		auto& impl = *m_impl;
-		std::scoped_lock lock(impl.drawMutex);
-		if (!impl.initialized) return;
-		impl.DrainRetirementsLocked();
-		impl.TryAdoptPendingRingLocked();
+		const char* reason{};
+		{
+			std::scoped_lock lock(impl.drawMutex);
+			if (!impl.initialized) return;
+			impl.DrainRetirementsLocked();
+			impl.TryAdoptPendingRingLocked();
+			if (impl.ringTransport != ActiveTransport::DxvkVulkanInterop) impl.dxvkImporter.Release();
+			reason = std::exchange(impl.pendingFallback, nullptr);
+		}
+		if (reason && impl.onFallback) impl.onFallback(reason);
 	}
 
 	void D3D11OverlayRenderer::SetVisible(bool a_visible) noexcept
@@ -590,7 +554,10 @@ namespace OSFUI::Skyrim
 		std::scoped_lock lock(impl.drawMutex);
 		if (!impl.initialized || !impl.frames || !impl.RingReadyLocked()) return false;
 		const auto produced = impl.ProducedSerialLocked();
-		if (produced == UINT64_MAX) return false;
+		if (produced == UINT64_MAX) {
+			impl.RequestFallbackLocked("GPU produce fence failed");
+			return false;
+		}
 		return impl.frames->PreparationReady(impl.activeGeneration, produced, a_width, a_height);
 	}
 
@@ -607,7 +574,10 @@ namespace OSFUI::Skyrim
 		if (!impl.RingReadyLocked()) return false;
 
 		const auto produced = impl.ProducedSerialLocked();
-		if (produced == UINT64_MAX) return false;
+		if (produced == UINT64_MAX) {
+			impl.RequestFallbackLocked("GPU produce fence failed");
+			return false;
+		}
 
 		const auto frame = impl.frames->Record(kImmediateListId, impl.activeGeneration, produced);
 		if (!frame) return false;
@@ -620,6 +590,7 @@ namespace OSFUI::Skyrim
 			}
 			if (impl.context4 && impl.produceFence) {
 				if (FAILED(impl.context4->Wait(impl.produceFence, frame->frameIndex))) {
+					impl.RequestFallbackLocked("D3D11 produce fence wait failed");
 					impl.frames->DiscardRecorded(kImmediateListId);
 					return false;
 				}
@@ -627,6 +598,7 @@ namespace OSFUI::Skyrim
 			srv = impl.sharedSrvs[frame->sharedSlot];
 		} else if (impl.ringTransport == ActiveTransport::DxvkVulkanInterop) {
 			if (!impl.dxvkImporter.PrepareSlot(frame->sharedSlot, frame->frameIndex)) {
+				impl.RequestFallbackLocked("DXVK Vulkan copy failed");
 				impl.frames->DiscardRecorded(kImmediateListId);
 				return false;
 			}

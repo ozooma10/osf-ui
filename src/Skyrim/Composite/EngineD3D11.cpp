@@ -5,7 +5,6 @@
 #include "Core/Log.h"
 #include "Win32Util.h"
 
-#include "RE/M/Main.h"
 #include "RE/R/Renderer.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -31,7 +30,7 @@ namespace OSFUI::Skyrim
 		std::mutex g_transportMutex;
 		TransportPreference g_preference{ TransportPreference::Auto };
 		bool g_allowDxvkVulkanInterop{ true };
-		bool g_probed{ false };
+		std::atomic_bool g_probed{ false };
 		bool g_isDxvk{ false };
 		bool g_dxvkInteropReady{ false };
 		std::atomic_bool g_fallbackForced{ false };
@@ -90,7 +89,7 @@ namespace OSFUI::Skyrim
 		if (!rawDevice || !rawContext || !rawSwapChain) {
 			return result;
 		}
-		if (!hwnd) {
+		if (!::IsWindow(hwnd)) {
 			DXGI_SWAP_CHAIN_DESC desc{};
 			if (SUCCEEDED(rawSwapChain->GetDesc(&desc))) {
 				hwnd = desc.OutputWindow;
@@ -113,17 +112,14 @@ namespace OSFUI::Skyrim
 	HWND LocateSkyrimWindow()
 	{
 		if (auto* renderWin = RE::BSGraphics::Renderer::GetCurrentRenderWindow()) {
-			if (renderWin->hWnd) {
+			if (::IsWindow(reinterpret_cast<HWND>(renderWin->hWnd))) {
 				return reinterpret_cast<HWND>(renderWin->hWnd);
 			}
-		}
-		if (auto* main = RE::Main::GetSingleton(); main && main->wnd) {
-			return reinterpret_cast<HWND>(main->wnd);
 		}
 		if (auto engine = LocateEngineD3D11()) {
 			const HWND hwnd = engine.window;
 			engine.Release();
-			return hwnd;
+			return ::IsWindow(hwnd) ? hwnd : nullptr;
 		}
 		return nullptr;
 	}

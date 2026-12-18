@@ -891,6 +891,9 @@ namespace OSFUI
 		}
 		// Tick thread, even while hidden. Release unused frames now; wait for GPU reads on recorded frames.
 		if (m_impl->IsRunning()) {
+			if (m_impl->frames->TakeSharedMemoryRequest()) {
+				m_impl->Send(ToJson(msg::UseSharedMemory{}));
+			}
 			const auto released = m_impl->frames->TakeReleases();
 			for (std::uint32_t slot = 0; slot < released.size(); ++slot) {
 				if (released[slot])

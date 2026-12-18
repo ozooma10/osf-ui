@@ -33,6 +33,8 @@ namespace OSFUI
 				.ly = NormalizeThumb(a_state.Gamepad.sThumbLY),
 				.rx = NormalizeThumb(a_state.Gamepad.sThumbRX),
 				.ry = NormalizeThumb(a_state.Gamepad.sThumbRY),
+				.leftTrigger = a_state.Gamepad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD,
+				.rightTrigger = a_state.Gamepad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD,
 			};
 		}
 

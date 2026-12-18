@@ -61,6 +61,7 @@ namespace osfui::browser
 		// ring is released and nothing is announced.
 		[[nodiscard]] std::optional<Error> Ensure(std::uint32_t a_width, std::uint32_t a_height);
 		void Release();
+		[[nodiscard]] std::optional<Error> SwitchToSharedMemory();
 
 		// A slot the host may draw or copy into, or nullopt while the game holds every slot.
 		[[nodiscard]] std::optional<std::uint32_t> Acquire() const
@@ -100,6 +101,8 @@ namespace osfui::browser
 		std::uint32_t m_rowPitch{ 0 };
 		std::uint64_t m_slotBytes{ 0 };
 		TextureRingSlots m_slots;
+		std::uint64_t m_latestEpoch{};
+		bool m_latestComplete{};
 		HANDLE m_game{ nullptr };
 		LUID m_adapter{};
 		Send m_send;
