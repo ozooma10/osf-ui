@@ -79,7 +79,12 @@ namespace OSFUI
 		const bool menuCapture = menu && menu->capturesInput;
 		const bool fullscreen = m_surfaces.FullscreenActive();
 		const bool capture = menuCapture || surface;
-		const bool wantsFocusMenu = (menuCapture && menu->useFocusMenu) || static_cast<bool>(surface) || fullscreen;
+#if defined(OSFUI_GAME_SKYRIM)
+		const bool holdEscape = !capture && OverlayInputHook::ShouldHoldEscapeBlock();
+#else
+		constexpr bool holdEscape = false;
+#endif
+		const bool wantsFocusMenu = (menuCapture && menu->useFocusMenu) || static_cast<bool>(surface) || fullscreen || holdEscape;
 		// While closed and not requesting FocusMenu, only poll menuArray on a 250 ms watchdog cadence.
 		bool focusMenuInEngine = false;
 		if (wantsFocusMenu || m_inputCapture.FocusMenuRequested()) {
@@ -93,7 +98,7 @@ namespace OSFUI
 		}
 		const bool focusReady = wantsFocusMenu ? focusMenuInEngine : true;
 		m_inputCapture.ReconcileBrowserFocus(surface ? surface.get() : m_renderer.get(), m_visible.load() || surface, menu || surface, focusReady);
-		m_inputCapture.ReconcileControlLayer(capture, IsInputCaptured());
+		m_inputCapture.ReconcileControlLayer(capture || holdEscape, IsInputCaptured());
 		// A fullscreen surface behaves like a pausing menu.
 		SimPause::Apply((menu && menu->pausesGame) || fullscreen);
 		FreeCursor::Apply(menuCapture || fullscreen);

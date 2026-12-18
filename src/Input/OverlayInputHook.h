@@ -23,6 +23,9 @@ namespace OSFUI
 		// Install once from the runtime tick; never un-subclass another overlay's chain.
 		bool Install();
 		void RequestStateRefresh();
+#if defined(OSFUI_GAME_SKYRIM)
+		[[nodiscard]] bool ShouldHoldEscapeBlock() noexcept;
+#endif
 		// Window-thread state; available before Install().
 		[[nodiscard]] std::optional<ClientSize> GameWindowClientSize();
 

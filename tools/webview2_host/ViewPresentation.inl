@@ -260,6 +260,7 @@
 					return;
 				}
 				controller4->put_ShouldDetectMonitorScaleChanges(FALSE);
+				controller4->put_BoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS);
 				if (a_view.logicalHeight == 0) {
 					controller4->put_RasterizationScale(1.0);
 					return;
@@ -281,9 +282,9 @@
 						view->visual.Offset({ offsetX, offsetY, 0.0f });
 					}
 					if (view->controller) {
+						ApplyScale(*view);
 						view->controller->put_Bounds(RECT{ 0, 0,
 							static_cast<LONG>(viewportWidth), static_cast<LONG>(viewportHeight) });
-						ApplyScale(*view);
 					}
 				}
 			}

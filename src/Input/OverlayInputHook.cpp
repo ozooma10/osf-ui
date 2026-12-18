@@ -19,6 +19,7 @@
 #include "BrowserProtocol.h"
 #if defined(OSFUI_GAME_SKYRIM)
 #	include "Skyrim/Composite/EngineD3D11.h"
+#	include "Skyrim/Input/SkyrimMouseSink.h"
 #	include <windowsx.h>
 #endif
 
@@ -43,6 +44,8 @@ namespace OSFUI::OverlayInputHook
 		bool g_sawRawMouse{ false };
 		POINT g_lastLegacyClient{};
 		bool g_hasLastLegacyClient{ false };
+		std::atomic_bool g_escapeCapturedDown{ false };
+		std::atomic<std::uint64_t> g_escapeHoldUntilMs{ 0 };
 #endif
 
 		std::wstring ImeString(HIMC a_context, DWORD a_kind)
@@ -156,10 +159,10 @@ namespace OSFUI::OverlayInputHook
 			switch (a_msg) {
 				case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: runtime.OnGameWindowMouseButton(0, true); break;
 				case WM_LBUTTONUP:   runtime.OnGameWindowMouseButton(0, false); break;
-				case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: runtime.OnGameWindowMouseButton(2, true); break;
-				case WM_RBUTTONUP:   runtime.OnGameWindowMouseButton(2, false); break;
-				case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: runtime.OnGameWindowMouseButton(1, true); break;
-				case WM_MBUTTONUP:   runtime.OnGameWindowMouseButton(1, false); break;
+				case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: runtime.OnGameWindowMouseButton(1, true); break;
+				case WM_RBUTTONUP:   runtime.OnGameWindowMouseButton(1, false); break;
+				case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: runtime.OnGameWindowMouseButton(2, true); break;
+				case WM_MBUTTONUP:   runtime.OnGameWindowMouseButton(2, false); break;
 				case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK: {
 					const int btn = GET_XBUTTON_WPARAM(a_wparam) == XBUTTON1 ? 3 : 4;
 					runtime.OnGameWindowMouseButton(btn, true);
@@ -285,6 +288,16 @@ namespace OSFUI::OverlayInputHook
 				const auto vk = static_cast<std::uint32_t>(a_wparam);
 				const bool down = a_msg == WM_KEYDOWN || a_msg == WM_SYSKEYDOWN;
 				const bool system = a_msg == WM_SYSKEYDOWN || a_msg == WM_SYSKEYUP;
+#if defined(OSFUI_GAME_SKYRIM)
+				if (vk == VK_ESCAPE) {
+					if (down && keyboardCaptured) {
+						g_escapeCapturedDown.store(true, std::memory_order_release);
+						g_escapeHoldUntilMs.store(::GetTickCount64() + 250, std::memory_order_release);
+					} else if (!down && g_escapeCapturedDown.exchange(false, std::memory_order_acq_rel)) {
+						g_escapeHoldUntilMs.store(::GetTickCount64() + 80, std::memory_order_release);
+					}
+				}
+#endif
 				// Build the browser event only while captured; ownership still sees every key.
 				const bool consume = keyboardCaptured &&
 					runtime.OnGameWindowKeyboard(BrowserKeyboardEvent(vk, down, system, a_lparam));
@@ -395,7 +408,7 @@ namespace OSFUI::OverlayInputHook
 			default:
 				if (IsLegacyMouseMessage(a_msg) && runtime.IsInputCaptured()) {
 #if defined(OSFUI_GAME_SKYRIM)
-					if (!g_sawRawMouse && foreground) {
+					if (!g_sawRawMouse && !SkyrimMouseSink::SawDirectInputMouse() && foreground) {
 						RouteLegacyMouse(a_hwnd, a_msg, a_wparam, a_lparam);
 					}
 #endif
@@ -440,8 +453,9 @@ namespace OSFUI::OverlayInputHook
 			g_originalProc.store(original, std::memory_order_release);
 			g_hwnd.store(a_hwnd, std::memory_order_release);
 
-			REX::INFO("OverlayInputHook: subclassed game WndProc (hwnd 0x{:X}, class proc 0x{:X}); overlay can now capture input",
-				reinterpret_cast<std::uintptr_t>(a_hwnd), reinterpret_cast<std::uintptr_t>(gameProc));
+			REX::INFO("OverlayInputHook: subclassed game WndProc (hwnd 0x{:X}, class proc 0x{:X}, callTid {}, wndTid {}, unicode {}); overlay can now capture input",
+				reinterpret_cast<std::uintptr_t>(a_hwnd), reinterpret_cast<std::uintptr_t>(gameProc),
+				::GetCurrentThreadId(), ::GetWindowThreadProcessId(a_hwnd, nullptr), ::IsWindowUnicode(a_hwnd) != FALSE);
 			return true;
 		}
 	}
@@ -504,4 +518,23 @@ namespace OSFUI::OverlayInputHook
 			.height = static_cast<std::uint32_t>(client.bottom - client.top),
 		};
 	}
+
+#if defined(OSFUI_GAME_SKYRIM)
+	bool ShouldHoldEscapeBlock() noexcept
+	{
+		const auto now = ::GetTickCount64();
+		if (g_escapeCapturedDown.load(std::memory_order_acquire) || now < g_escapeHoldUntilMs.load(std::memory_order_acquire)) {
+			if ((::GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) {
+				g_escapeHoldUntilMs.store(now + 80, std::memory_order_release);
+				return true;
+			}
+			if (g_escapeCapturedDown.exchange(false, std::memory_order_acq_rel)) {
+				g_escapeHoldUntilMs.store(now + 80, std::memory_order_release);
+				return true;
+			}
+			return now < g_escapeHoldUntilMs.load(std::memory_order_acquire);
+		}
+		return false;
+	}
+#endif
 }

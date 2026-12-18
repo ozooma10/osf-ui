@@ -239,9 +239,9 @@
 					log.Warn(std::format("view '{}': settings unavailable - the browser "
 						"context menu stays enabled", a_view.id));
 				}
+				ApplyScale(a_view);
 				a_view.controller->put_Bounds(
 					RECT{ 0, 0, static_cast<LONG>(viewportWidth), static_cast<LONG>(viewportHeight) });
-				ApplyScale(a_view);
 				a_view.controller->put_IsVisible(a_view.hidden ? FALSE : TRUE);
 				ComPtr<ICoreWebView2Controller2> controller2;
 				if (SUCCEEDED(a_view.controller.As(&controller2))) {

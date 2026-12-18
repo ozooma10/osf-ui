@@ -31,7 +31,8 @@ namespace OSFUI
 		menuFlags.set(
 			RE::UI_MENU_FLAGS::kUsesMenuContext,
 			RE::UI_MENU_FLAGS::kDisablePauseMenu,
-			RE::UI_MENU_FLAGS::kTopmostRenderedMenu);
+			RE::UI_MENU_FLAGS::kTopmostRenderedMenu,
+			RE::UI_MENU_FLAGS::kUsesCursor);
 		inputContext = Context::kMenuMode;
 	}
 

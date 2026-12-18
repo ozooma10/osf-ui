@@ -7,6 +7,9 @@
 #include "Input/MenuEventSink.h"
 #include "Input/OverlayInputHook.h"
 #include "Render/BrowserHostClient.h"
+#if defined(OSFUI_GAME_SKYRIM)
+#	include "Skyrim/Input/SkyrimMouseSink.h"
+#endif
 
 namespace OSFUI
 {
@@ -17,6 +20,10 @@ namespace OSFUI
 		m_menuEventsAvailable = MenuEventSink::Install();
 		const bool focusMenuRegistered = FocusMenu::Register();
 		const bool inputInstalled = OverlayInputHook::Install();
+#if defined(OSFUI_GAME_SKYRIM)
+		(void)SkyrimMouseSink::Install();
+		ControlLayer::PrepareKeyboardCooperativeLevel();
+#endif
 		if (!m_menuEventsAvailable || !focusMenuRegistered || !inputInstalled) {
 			REX::ERROR("Runtime: required input integration is unavailable; menus that capture input will be refused this session");
 			return false;
