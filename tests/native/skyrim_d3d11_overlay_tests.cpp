@@ -1,0 +1,270 @@
+#include "check.h"
+
+#include "BrowserMessages.h"
+#include "BrowserTextureRing.h"
+#include "Core/Json.h"
+#include "Render/SharedFrameConsumer.h"
+#include "Skyrim/Composite/D3D11OverlayRenderer.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#	define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOGDI
+#	define NOGDI
+#endif
+#ifndef NOMINMAX
+#	define NOMINMAX
+#endif
+#include <Windows.h>
+#include <d3d11_4.h>
+#include <dxgi1_4.h>
+#include <wrl/client.h>
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+using Microsoft::WRL::ComPtr;
+using OSFUI::SharedFrameConsumer;
+using OSFUI::SharedRingDesc;
+using OSFUI::Skyrim::ActiveTransport;
+using OSFUI::Skyrim::D3D11OverlayRenderer;
+using osfui::browser::TextureRing;
+namespace msg = osfui::browser::msg;
+
+namespace
+{
+	struct WarpDevice
+	{
+		ComPtr<ID3D11Device> device;
+		ComPtr<ID3D11Device5> device5;
+		ComPtr<ID3D11DeviceContext> context;
+		ComPtr<ID3D11DeviceContext4> context4;
+		LUID luid{};
+
+		bool Create()
+		{
+			const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+			if (FAILED(::D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
+					D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2, D3D11_SDK_VERSION,
+					&device, nullptr, &context))) {
+				return false;
+			}
+			if (FAILED(device.As(&device5)) || FAILED(context.As(&context4))) return false;
+			ComPtr<IDXGIDevice> dxgi;
+			ComPtr<IDXGIAdapter> adapter;
+			DXGI_ADAPTER_DESC desc{};
+			if (SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc))) {
+				luid = desc.AdapterLuid;
+			}
+			return true;
+		}
+	};
+
+	void FillSolidBgra(ID3D11Device* a_dev, ID3D11DeviceContext* a_ctx, ID3D11Texture2D* a_dst,
+		std::uint32_t a_w, std::uint32_t a_h, std::uint8_t a_b, std::uint8_t a_g, std::uint8_t a_r, std::uint8_t a_a)
+	{
+		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(a_w) * a_h * 4u);
+		for (std::size_t i = 0; i < pixels.size(); i += 4) {
+			pixels[i + 0] = a_b;
+			pixels[i + 1] = a_g;
+			pixels[i + 2] = a_r;
+			pixels[i + 3] = a_a;
+		}
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = a_w;
+		desc.Height = a_h;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		desc.SampleDesc.Count = 1;
+		desc.Usage = D3D11_USAGE_IMMUTABLE;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		D3D11_SUBRESOURCE_DATA init{ pixels.data(), a_w * 4u, 0 };
+		ComPtr<ID3D11Texture2D> src;
+		CHECK(SUCCEEDED(a_dev->CreateTexture2D(&desc, &init, &src)));
+		a_ctx->CopyResource(a_dst, src.Get());
+	}
+
+	std::array<std::uint8_t, 4> ReadBackRgba8Pixel(ID3D11Device* a_dev, ID3D11DeviceContext* a_ctx, ID3D11Texture2D* a_rt)
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		a_rt->GetDesc(&desc);
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		desc.MiscFlags = 0;
+		ComPtr<ID3D11Texture2D> staging;
+		CHECK(SUCCEEDED(a_dev->CreateTexture2D(&desc, nullptr, &staging)));
+		a_ctx->CopyResource(staging.Get(), a_rt);
+		a_ctx->Flush();
+
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		CHECK(SUCCEEDED(a_ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+		const auto* px = static_cast<const std::uint8_t*>(mapped.pData);
+		const std::array<std::uint8_t, 4> out{ px[0], px[1], px[2], px[3] };
+		a_ctx->Unmap(staging.Get(), 0);
+		return out;
+	}
+
+	void WireRingToConsumer(TextureRing& a_ring, WarpDevice& a_producer, SharedFrameConsumer& a_consumer,
+		TextureRing::Transport a_transport, std::uint32_t& a_lastSlot, std::uint64_t& a_lastSerial)
+	{
+		a_ring.Attach(a_producer.device5, a_producer.context4, ::GetCurrentProcess(), a_producer.luid,
+			[&](std::string a_wire, std::unique_ptr<osfui::browser::PipeWriter::HandleBatch> a_handles) {
+				const auto parsed = OSFUI::Json::Parse(a_wire);
+				CHECK(parsed.has_value());
+				const auto type = OSFUI::Json::Get(*parsed, "type", "");
+				if (type == msg::Textures::kType) {
+					const auto t = msg::FromJson<msg::Textures>(*parsed);
+					SharedRingDesc ring{};
+					ring.width = t.width;
+					ring.height = t.height;
+					ring.adapterLuidLow = t.adapterLuidLow;
+					ring.adapterLuidHigh = t.adapterLuidHigh;
+					if (t.sharedMemory != 0) {
+						ring.sharedMemory = reinterpret_cast<void*>(static_cast<std::uintptr_t>(t.sharedMemory));
+						ring.slotCount = t.slotCount;
+						ring.rowPitch = t.rowPitch;
+						ring.slotBytes = t.slotBytes;
+					} else {
+						ring.slotCount = static_cast<std::uint32_t>(t.slots.size());
+						for (std::size_t i = 0; i < t.slots.size(); ++i) {
+							ring.slotHandles[i] = reinterpret_cast<void*>(static_cast<std::uintptr_t>(t.slots[i]));
+						}
+						ring.produceFence = reinterpret_cast<void*>(static_cast<std::uintptr_t>(t.produceFence));
+					}
+					if (a_handles) a_handles->Release();
+					a_consumer.AnnounceRing(ring);
+				} else if (type == msg::Frame::kType) {
+					const auto f = msg::FromJson<msg::Frame>(*parsed);
+					a_lastSlot = f.slot;
+					a_lastSerial = f.serial;
+					(void)a_consumer.Publish(f.slot, f.serial, f.width, f.height, f.presentationEpoch, f.complete);
+				}
+				return true;
+			}, a_transport);
+	}
+
+	void TestCompositeTransport(TextureRing::Transport a_transport, ActiveTransport a_rendererMode)
+	{
+		WarpDevice producer;
+		WarpDevice consumerDev;
+		CHECK(producer.Create());
+		CHECK(consumerDev.Create());
+
+		auto consumer = std::make_shared<SharedFrameConsumer>();
+		consumer->SetPresentation(1, true);
+		D3D11OverlayRenderer renderer(consumer);
+		CHECK(renderer.Initialize(consumerDev.device.Get(), consumerDev.context.Get(), a_rendererMode));
+		renderer.SetVisible(true);
+
+		TextureRing ring;
+		std::uint32_t lastSlot = 0;
+		std::uint64_t lastSerial = 0;
+		WireRingToConsumer(ring, producer, *consumer, a_transport, lastSlot, lastSerial);
+
+		constexpr std::uint32_t kW = 16;
+		constexpr std::uint32_t kH = 16;
+		CHECK(!ring.Ensure(kW, kH).has_value());
+		const auto slot = ring.Acquire();
+		CHECK(slot.has_value());
+
+		// Premultiplied BGRA source: R=120, G=60, B=30, A=128 (~0.502).
+		FillSolidBgra(producer.device.Get(), producer.context.Get(), ring.Texture(*slot), kW, kH, 30, 60, 120, 128);
+		CHECK(!ring.Publish(*slot, 1, true).has_value());
+
+		// Target RGBA8 cleared to (R=100, G=200, B=50, A=255).
+		D3D11_TEXTURE2D_DESC rtDesc{};
+		rtDesc.Width = kW;
+		rtDesc.Height = kH;
+		rtDesc.MipLevels = 1;
+		rtDesc.ArraySize = 1;
+		rtDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		rtDesc.SampleDesc.Count = 1;
+		rtDesc.Usage = D3D11_USAGE_DEFAULT;
+		rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+		ComPtr<ID3D11Texture2D> rtTex;
+		ComPtr<ID3D11RenderTargetView> rtv;
+		CHECK(SUCCEEDED(consumerDev.device->CreateTexture2D(&rtDesc, nullptr, &rtTex)));
+		CHECK(SUCCEEDED(consumerDev.device->CreateRenderTargetView(rtTex.Get(), nullptr, &rtv)));
+
+		const float clearColor[4]{ 100.0f / 255.0f, 200.0f / 255.0f, 50.0f / 255.0f, 1.0f };
+		consumerDev.context->ClearRenderTargetView(rtv.Get(), clearColor);
+
+		// Bind distinctive sentinel viewport + topology to verify D3D11StateGuard restores them.
+		const D3D11_VIEWPORT sentinelVp{ 1.0f, 2.0f, 7.0f, 9.0f, 0.0f, 1.0f };
+		consumerDev.context->RSSetViewports(1, &sentinelVp);
+		consumerDev.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+
+		renderer.Update();
+		CHECK(renderer.Composite(rtv.Get(), kW, kH));
+		CHECK(renderer.ActiveMode() == a_rendererMode);
+
+		// Verify state guard restoration.
+		D3D11_VIEWPORT restoredVp{};
+		UINT vpCount = 1;
+		consumerDev.context->RSGetViewports(&vpCount, &restoredVp);
+		CHECK(vpCount == 1 && restoredVp.TopLeftX == 1.0f && restoredVp.Width == 7.0f);
+		D3D11_PRIMITIVE_TOPOLOGY restoredTopo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+		consumerDev.context->IAGetPrimitiveTopology(&restoredTopo);
+		CHECK(restoredTopo == D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+
+		// Verify exact premultiplied-over blend: out = src + dst * (1 - 128/255).
+		const auto px = ReadBackRgba8Pixel(consumerDev.device.Get(), consumerDev.context.Get(), rtTex.Get());
+		const double invA = 1.0 - (128.0 / 255.0);
+		const int expectR = static_cast<int>(std::lround(120.0 + 100.0 * invA));
+		const int expectG = static_cast<int>(std::lround(60.0 + 200.0 * invA));
+		const int expectB = static_cast<int>(std::lround(30.0 + 50.0 * invA));
+		CHECK(std::abs(static_cast<int>(px[0]) - expectR) <= 2);
+		CHECK(std::abs(static_cast<int>(px[1]) - expectG) <= 2);
+		CHECK(std::abs(static_cast<int>(px[2]) - expectB) <= 2);
+		CHECK(px[3] >= 253);
+
+		// Flush and verify retirement releases ring reads cleanly.
+		consumerDev.context->Flush();
+		for (int i = 0; i < 100 && consumer->HasReads(); ++i) {
+			renderer.Update();
+			::Sleep(1);
+		}
+		CHECK(!consumer->HasReads());
+		ring.Acknowledge(lastSlot, lastSerial);
+		renderer.Shutdown();
+	}
+
+	void TestFallbackSignalOnInvalidSharedHandle()
+	{
+		WarpDevice dev;
+		CHECK(dev.Create());
+
+		auto consumer = std::make_shared<SharedFrameConsumer>();
+		std::string fallbackReason;
+		D3D11OverlayRenderer renderer(consumer, [&](std::string_view a_reason) {
+			fallbackReason = std::string(a_reason);
+		});
+		CHECK(renderer.Initialize(dev.device.Get(), dev.context.Get(), ActiveTransport::NativeD3D11));
+
+		// Announce a ring with invalid handles to trigger automatic SharedMemory fallback notification.
+		SharedRingDesc bogus{};
+		bogus.width = 16;
+		bogus.height = 16;
+		bogus.slotCount = 1;
+		bogus.slotHandles[0] = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1234));
+		bogus.produceFence = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x5678));
+		consumer->AnnounceRing(bogus);
+
+		renderer.Update();
+		CHECK(!fallbackReason.empty());
+		renderer.Shutdown();
+	}
+}
+
+int main()
+{
+	TestCompositeTransport(TextureRing::Transport::SharedMemory, ActiveTransport::SharedMemory);
+	TestCompositeTransport(TextureRing::Transport::SharedGpu, ActiveTransport::NativeD3D11);
+	TestFallbackSignalOnInvalidSharedHandle();
+	return 0;
+}

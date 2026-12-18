@@ -1,0 +1,53 @@
+# OSK UI (Skyrim SE / AE / GOG Port)
+
+OSK UI is the Skyrim target of this dual-game repository, sharing the out-of-process Chromium hosts (`webview2_host` and `cef_host`), shared frame ring transport, message bridge, view cache, live reload, and web SDK with OSF UI while adapting rendering, input, settings, and Papyrus to SKSE + CommonLibSSE-NG (SE 1.5.97, AE 1.6.x, and 1.7.99+/1.7.104).
+
+## Build and Stage
+
+Builds stage into `dist/osk-ui/<backend>/` and never touch live Skyrim `Data/` folders.
+
+```powershell
+# Recommended WebView2 edition (set COMMONLIB_PREBUILT=1 to use the SHA256-verified v9.3.0 static lib):
+$env:COMMONLIB_PREBUILT = "1"
+xmake f -P . -m releasedbg --game=skyrim --browser_backend=webview2
+xmake build
+
+# Bundled CEF edition:
+xmake f -P . -m releasedbg --game=skyrim --browser_backend=cef
+xmake build
+
+# Switch back to Starfield (default):
+xmake f -P . -m releasedbg --game=starfield --browser_backend=webview2
+xmake build
+```
+
+## Staged Mod Layout
+
+```text
+dist/osk-ui/webview2/
+  SKSE/Plugins/OSKUI.dll
+  SKSE/Plugins/OSKUI.pdb
+  SKSE/Plugins/OSKUI.ini
+  SKSE/Plugins/OSK/UI/
+    bin/osfui_webview2_host.exe
+    bin/broker/osfui_browser_broker.exe
+    views/shared/{oskui.js,osfui.js,osfui.css,gamepadnav.js}
+  Scripts/Source/OSKUI.psc
+```
+
+## Rendering & DXVK / Vulkan Interop
+
+Both browser hosts render off-process into a D3D11 shared texture ring + shared fence. OSK UI automatically chooses the best available transport tier:
+
+1. **Native D3D11 zero-copy:** `ID3D11Device1::OpenSharedResource1` + `ID3D11Device5::OpenSharedFence` (`ID3D11DeviceContext4::Wait`).
+2. **DXVK zero-copy Vulkan interop (Windows DXVK / Community Shaders DXVK):** Detects DXVK via `IDXGIVkInteropDevice`, imports the browser host's D3D11 NT texture handles into `VkImage` (`VK_KHR_external_memory_win32`) and shared fence into a Vulkan timeline semaphore (`VK_KHR_external_semaphore_win32`), and copies VRAM→VRAM directly into a DXVK-backed `ID3D11Texture2D` before compositing.
+3. **SharedMemory fallback:** Automatically selected on Wine/Proton or if cross-API handle import fails, using the shared Win32 file-mapping frame ring (`preferSharedMemory=true` in `msg::Init`).
+
+Override transport behavior in `Data/SKSE/Plugins/OSKUI.ini` (`Transport=auto|d3d11|dxvk|shared-memory`, `DxvkVulkanInterop=true|false`).
+
+## Authoring Views
+
+Place view folders under `Data/SKSE/Plugins/OSK/UI/views/<mod-id>/<view-name>/` with the same `manifest.json` format documented in [authoring.md](authoring.md). Load `/shared/oskui.js` (or `/shared/osfui.js` — `window.oskui` and `window.osfui` alias the same bridge).
+
+- **C++ SKSE plugins:** Include [sdk/OSKUI.h](../sdk/OSKUI.h) and call `OSKUI::API::Client::Init()` after SKSE `kPostPostLoad`.
+- **Papyrus scripts:** Import `OSKUI.psc`; because Skyrim Papyrus lacks `Var[]`, callbacks receive JSON payload strings (`OnOSKUISend(string asName, string asPayloadJson, string asSourceViewId)` and `OnOSKUIRequest(..., string asReplyToken)`).
