@@ -36,6 +36,7 @@ namespace OSFUI
 		void SetVisible(bool a_visible);
 		// Tick thread. While set, the UI pass draws this surface letterboxed over black instead of the overlay.
 		void SetFullscreenSource(std::shared_ptr<SurfaceFrames> a_source);
+		bool RevealFrameReady(std::uint32_t a_width, std::uint32_t a_height) const;
 		bool PreparedFrameReady(std::uint32_t a_width, std::uint32_t a_height) const;
 
 	private:

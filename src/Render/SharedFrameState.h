@@ -41,6 +41,16 @@ namespace OSFUI
 			m_generation.reset(); // old reads can finish, but cannot ack a new host
 		}
 
+		// Adoption runs outside the consumer lock. Ignore failures from a ring
+		// superseded by a resize or host restart while its handles were opening.
+		bool RejectRing(std::uint64_t a_generation)
+		{
+			if (!m_generation || m_generation->id != a_generation || m_generation->rejected) return false;
+			m_generation->rejected = true;
+			Invalidate();
+			return true;
+		}
+
 		void SetPresentation(std::uint64_t a_epoch, bool a_acceptFrames)
 		{
 			if (m_epoch != a_epoch || !a_acceptFrames) {
@@ -89,7 +99,7 @@ namespace OSFUI
 		PublishResult Publish(std::uint32_t a_slot, std::uint64_t a_serial, std::uint32_t a_width, std::uint32_t a_height, std::uint64_t a_epoch, bool a_complete = true)
 		{
 			if (!m_generation || a_slot >= m_generation->slotCount || a_slot >= SharedRingDesc::kMaxSlots || !a_serial) return PublishResult::Invalid;
-			if (a_serial <= m_generation->lastSerial) return PublishResult::Discarded;
+			if (m_generation->rejected || a_serial <= m_generation->lastSerial) return PublishResult::Discarded;
 			if (m_generation->references[a_slot]) return PublishResult::Invalid;
 			m_generation->lastSerial = a_serial;
 			if (!m_acceptFrames || a_epoch != m_epoch || a_width != m_generation->width || a_height != m_generation->height ||
@@ -185,6 +195,7 @@ namespace OSFUI
 			std::uint32_t slotCount{ 0 }, width{ 0 }, height{ 0 };
 			std::uint64_t lastSerial{ 0 };
 			Releases released{};
+			bool rejected{ false };
 			// The consumer mutex protects slot counts. An old read keeps its generation alive.
 			std::array<std::size_t, SharedRingDesc::kMaxSlots> references{};
 		};

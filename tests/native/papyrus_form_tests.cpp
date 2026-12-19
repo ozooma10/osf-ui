@@ -1,4 +1,5 @@
 #include "API/PapyrusApi.h"
+#include "Core/GameSession.h"
 #include "Bridge/RetainedStateStore.h"
 #include "Compat/V1/LegacyBridge.h"
 
@@ -306,12 +307,15 @@ int main()
 	// While a world-replacing load is in flight, nothing is dispatched into the VM.
 	RE::SaveLoadEvent::GetEventSource()->Notify(RE::SaveLoadEvent{ RE::SaveLoadEvent::OpType::kQuicksave, RE::SaveLoadEvent::Status::kBegin });
 	CHECK(API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));  // saves do not suspend
+	const auto beforeLoad = OSFUI::GameSession::Current();
 	RE::SaveLoadEvent::GetEventSource()->Notify(RE::SaveLoadEvent{ RE::SaveLoadEvent::OpType::kQuickload, RE::SaveLoadEvent::Status::kBegin });
 	CHECK(!API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
 	CHECK(API::Papyrus::OnViewRequest("t.forms", "choose", {}, "caller/view", 103) == API::Papyrus::StaticDispatchResult::kVmUnavailable);
 	CHECK(API::Papyrus::DispatchStaticFunction("FormSink", "Ping", {}) == API::Papyrus::StaticDispatchResult::kVmUnavailable);
 	RE::SaveLoadEvent::GetEventSource()->Notify(RE::SaveLoadEvent{ RE::SaveLoadEvent::OpType::kQuickload, RE::SaveLoadEvent::Status::kFailed });
 	CHECK(API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));  // a failed load resumes the old session
+
+	CHECK(OSFUI::GameSession::Current() == beforeLoad);
 
 	// A load drops queued form identities and old-session answers before they can leak into a new save.
 	CHECK(setStateForms(*vm, 0, {}, "t.forms", "stale", { &keyword }));
@@ -322,21 +326,21 @@ int main()
 	CHECK(resetBatch.states.empty());
 	CHECK(resetBatch.events.empty());
 	CHECK(resetBatch.replies.empty());
-	CHECK(resetBatch.sessionReset);
+	CHECK(resetBatch.resetGeneration > beforeLoad && resetBatch.resetGeneration == OSFUI::GameSession::Current());
 	CHECK(!API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));  // registrations gone, session resumed
 	CHECK(registerSend(*vm, 0, {}, "FormSink", "T.Forms", "inspect") == 1);
 	CHECK(API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
 
 	// Returning to the main menu ends the session the same way.
 	API::Papyrus::OnMainMenuOpened();
-	CHECK(API::Papyrus::TakePendingBatch().sessionReset);
+	CHECK(API::Papyrus::TakePendingBatch().resetGeneration);
 	CHECK(!API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
 
 	// A GameVM reconstruction without TESLoadGameEvent or MainMenu (e.g. Unity/NG+) also clears the session.
 	CHECK(registerSend(*vm, 0, {}, "FormSink", "T.Forms", "inspect") == 1);
 	CHECK(API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
 	API::Papyrus::BindNatives(*vm);
-	CHECK(API::Papyrus::TakePendingBatch().sessionReset);
+	CHECK(API::Papyrus::TakePendingBatch().resetGeneration);
 	CHECK(!API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
 	CHECK(registerSend(*vm, 0, {}, "FormSink", "T.Forms", "inspect") == 1);
 	CHECK(API::Papyrus::OnViewSend("t.forms", "inspect", {}, "caller/view"));
@@ -344,10 +348,10 @@ int main()
 	// A GameVM reconstruction during a world-replacing SaveLoadEvent::kBegin must not lift suspension early.
 	RE::SaveLoadEvent::GetEventSource()->Notify(RE::SaveLoadEvent{ RE::SaveLoadEvent::OpType::kLoad, RE::SaveLoadEvent::Status::kBegin });
 	API::Papyrus::BindNatives(*vm);
-	CHECK(API::Papyrus::TakePendingBatch().sessionReset);
+	CHECK(API::Papyrus::TakePendingBatch().resetGeneration);
 	CHECK(API::Papyrus::DispatchStaticFunction("FormSink", "Ping", {}) == API::Papyrus::StaticDispatchResult::kVmUnavailable);
 	RE::TESLoadGameEvent::GetEventSource()->Notify(RE::TESLoadGameEvent{});
-	CHECK(API::Papyrus::TakePendingBatch().sessionReset);
+	CHECK(API::Papyrus::TakePendingBatch().resetGeneration);
 	CHECK(API::Papyrus::DispatchStaticFunction("FormSink", "Ping", {}) == API::Papyrus::StaticDispatchResult::kQueued);
 
 	std::fprintf(stderr, "papyrus_form_tests: %d checks, %d failures\n", g_checks, g_failures);

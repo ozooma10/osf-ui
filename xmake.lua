@@ -176,6 +176,9 @@ if is_config("game", "skyrim") then
             local backend = config.get("browser_backend") or "webview2"
             target:set("installdir", path.join(os.projectdir(), "dist", "osk-ui", backend))
         end)
+        before_build(function(target)
+            target:set("installfiles", nil)
+        end)
         on_install(function() end)
     target_end()
 
@@ -209,6 +212,7 @@ if is_config("game", "skyrim") then
             "src/API/PapyrusBindHook.cpp",
             "src/Compat/V1/**.cpp",
             "src/Composite/D3D12Compositor.cpp",
+            "src/Composite/D3D12SharedRing.cpp",
             "src/Composite/EngineD3D12.cpp",
             "src/Composite/UiPass.cpp",
             "src/Dependency/OSFSettingsClient.cpp",
@@ -229,6 +233,9 @@ if is_config("game", "skyrim") then
             import("core.project.config")
             local backend = config.get("browser_backend") or "webview2"
             target:set("installdir", path.join(os.projectdir(), "dist", "osk-ui", backend))
+        end)
+        before_build(function(target)
+            target:set("installfiles", nil)
         end)
         on_install(function() end)
         after_build(function(target)
@@ -389,6 +396,8 @@ for _, suite in ipairs({
     -- Installed consumer mods; skips unless tests/consumers/Test-Consumers.ps1 sets OSFUI_CONSUMER_DATA.
     {"consumer_mods", join({"src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/Compat/V1/LegacyViews.cpp",
         "tools/browser_shared/BrowserPipe.cpp"}, manifest), {rundir = true, syslinks = {"advapi32"}}},
+    {"d3d12_shared_ring", {"src/Composite/D3D12SharedRing.cpp", "src/Render/SharedFrameConsumer.cpp",
+        "src/Views/ViewRevealGate.cpp"}, {syslinks = {"d3d12", "dxgi"}}},
     {"dev_view_files", {"src/Views/Dev/DevViewFiles.cpp", "src/Views/Dev/DevViewReloadWorker.cpp", "src/Views/ViewCache.cpp"}},
     {"gamepad_navigation"},
     {"gamepad_session", {"src/Input/GamepadSession.cpp", "src/Input/ViewInputGrants.cpp"}},
@@ -418,7 +427,7 @@ for _, suite in ipairs({
     {"wv2_bounded_queue"},
     {"wv2_capture_timing", {}, {includes = {"tools/webview2_host"}, syslinks = {"winmm"}}},
     {"wv2_cdp_input", {"src/Core/Json.cpp"}},
-    {"wv2_document_navigation"},
+    {"wv2_document_navigation", {"src/Views/ViewRecoveryTracker.cpp"}},
     {"wv2_messages", {"src/Core/Json.cpp"}},
     {"wv2_pipe", {"tools/browser_shared/BrowserPipe.cpp", "src/Core/Json.cpp"}, {syslinks = {"advapi32"}}},
     {"wv2_lifecycle", {"tools/browser_shared/BrowserPipe.cpp", "src/Core/Json.cpp"}, {syslinks = {"advapi32"}}},
@@ -508,4 +517,4 @@ native_test("oskui-prisma-compat-tests", {
     "src/Skyrim/Prisma/PrismaCompatService.cpp",
     "src/Views/ViewPresentationController.cpp",
     "src/Core/Json.cpp",
-})
+}, {defines = {"OSFUI_GAME_SKYRIM=1"}})

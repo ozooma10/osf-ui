@@ -3,6 +3,7 @@
 #include "Compat/V1/LegacyBridge.h"
 
 #include "API/BridgeApi.h"
+#include "Core/GameSession.h"
 #include "Core/StringUtil.h"
 #include "Core/Version.h"
 #include "Core/Ids.h"
@@ -87,7 +88,7 @@ namespace OSFUI::API::Papyrus
 			std::vector<QueuedEvent>                            events;
 			std::vector<QueuedViewReply>                        replies;
 			// Raised on game load; Runtime::Update purges session-scoped retained state.
-			bool                                                sessionReset{ false };
+			std::uint64_t                                       resetGeneration{ 0 };
 			// Set during a world-replacing load; VM dispatch refused until TESLoadGameEvent or load failure.
 			std::atomic_bool                                    suspended{ false };
 		};
@@ -774,11 +775,11 @@ namespace OSFUI::API::Papyrus
 				BridgeApi::Get().ReleasePapyrusEndpoint(e.modId + "." + e.key);
 			}
 			State().entries.clear();
-			// sessionReset makes the main tick reject every in-flight request.
+			// The runtime retires requests from before this reset on its next tick.
 			State().replies.clear();
 			State().states.clear();
 			State().events.clear();
-			State().sessionReset = true;
+			State().resetGeneration = GameSession::Advance();
 			MarkPending();
 			if (dropped) {
 				REX::INFO("PapyrusApi: cleared {} script registration(s) on {} (session-scoped; scripts re-register)", dropped, a_reason);
@@ -935,8 +936,7 @@ namespace OSFUI::API::Papyrus
 			std::lock_guard l{ State().lock };
 			states.swap(State().states);
 			events.swap(State().events);
-			batch.sessionReset = State().sessionReset;
-			State().sessionReset = false;
+			batch.resetGeneration = std::exchange(State().resetGeneration, 0);
 			completed.swap(State().replies);
 		}
 

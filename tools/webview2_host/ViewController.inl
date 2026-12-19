@@ -155,6 +155,7 @@
 			void CompleteNavigation(View& view, bool succeeded, int error, std::string source)
 			{
 				view.documentNavigation.Complete(succeeded);
+				if (!succeeded) view.queuedPostWeb.Discard();
 				Send(msg::ToJson(msg::LoadEvent{
 					.view = view.id, .failed = !succeeded, .url = std::move(source),
 					.description = succeeded ? "" : "The page could not finish loading. Try reloading.",
@@ -171,6 +172,7 @@
 					? IsHttpsUriForHost(source, kViewHost)
 					: IsAllowedContentDocument(source, view.modId, view.viewName);
 				if (!view.documentNavigation.Cancel(navigationId, allowed)) return;
+				if (!view.documentNavigation.committed || !view.documentNavigation.usable) view.queuedPostWeb.Discard();
 				if (view.documentNavigation.domReady && !view.domSeen) {
 					view.domSeen = true;
 					RevealDocumentWhenReady(view);
@@ -643,7 +645,9 @@
 								BOOL errorPage{};
 								args->get_NavigationId(&navigationId);
 								args->get_IsErrorPage(&errorPage);
-								view->documentNavigation.Commit(navigationId, errorPage == TRUE);
+								if (view->documentNavigation.Commit(navigationId, errorPage == TRUE)) {
+									view->queuedPostWeb.CommitNavigation();
+								}
 								return S_OK;
 							});
 						}).Get(), &token))) {
@@ -691,6 +695,7 @@
 								case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
 									view->domSeen = false;
 									view->documentNavigation = {};
+									view->queuedPostWeb.Discard();
 									view->cdp.Suspend();
 									// A successful in-flight TrySuspend must still be paired
 									// with Resume before the recovery navigation can run.

@@ -4,22 +4,44 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('src/Compat/V1/web/osfui.js', 'utf8');
-const shim = fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8') +
-  fs.readFileSync('tools/webview2_host/scripts/bridge-shim.js', 'utf8');
+const core = fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8');
+const shim = core + fs.readFileSync('tools/webview2_host/scripts/bridge-shim.js', 'utf8');
+const cefShim = core + fs.readFileSync('tools/cef_host/bridge.js', 'utf8');
 const transport = fs.readFileSync('src/Compat/V1/web-transport.js', 'utf8');
 
-function injectedBridge(legacy = true, globals = {}) {
+function injectedBridge(legacy = true, globals = {}, cef = false) {
   const sent = [];
   let receive;
   const chrome = { webview: {
     postMessage: text => sent.push(JSON.parse(text)),
     addEventListener: (name, fn) => { assert.equal(name, 'message'); receive = fn; },
   } };
-  const window = { chrome };
-  const context = vm.createContext({ window, chrome, document: {}, console, setTimeout, clearTimeout, ...globals });
-  vm.runInContext(shim, context);
+  const window = cef ? { __osfCefPost: chrome.webview.postMessage } : { chrome };
+  const context = vm.createContext({ window, chrome, document: {}, console, TextEncoder, setTimeout, clearTimeout, ...globals });
+  vm.runInContext(cef ? cefShim : shim, context);
   if (legacy) vm.runInContext(transport, context);
-  return { context, api: window.osfui, sent, receive: message => receive({ data: message }) };
+  return { context, api: window.osfui, sent, receive: message =>
+    cef ? window.__osfCefReceive(JSON.stringify(message)) : receive({ data: message }) };
+}
+
+for (const cef of [false, true]) {
+  test(`${cef ? 'CEF' : 'WebView2'} bundled helper reusing q1 after reload ignores previous replies and errors`, () => {
+    const open = () => {
+      const { api, sent, receive } = injectedBridge(true, {}, cef);
+      const received = [];
+      api.onMessage = text => received.push(JSON.parse(text));
+      api.postMessage(JSON.stringify({ type: 'ui.command', requestId: 'q1', payload: { command: 'close' } }));
+      return { id: sent.at(-1).id, receive, received };
+    };
+    const old = open(), current = open();
+    assert.notEqual(current.id, old.id);
+    current.receive({ kind: 'reply', id: old.id, payload: { __osfuiV1Reply: true, type: 'closed' } });
+    current.receive({ kind: 'error', id: old.id, payload: { code: 'game-load' } });
+    assert.deepEqual(current.received, []);
+    current.receive({ kind: 'reply', id: current.id, payload: { ok: true } });
+    current.receive({ kind: 'error', id: current.id, payload: {} });
+    assert.deepEqual(current.received, [{ type: 'ui.result', requestId: 'q1', payload: { ok: true } }]);
+  });
 }
 
 test('bundled 1.x wire requests receive their typed close reply and original correlation ID', () => {
@@ -33,13 +55,16 @@ test('bundled 1.x wire requests receive their typed close reply and original cor
   // Console Command Center's bundled helper sends this exact 1.x envelope.
   api.postMessage(JSON.stringify({ type: 'ui.command', requestId: 'q1',
     payload: { command: 'console.command-center.close' } }));
+  const id = sent.at(-1).id;
+  assert.notEqual(id, 'q1');
   assert.deepEqual(sent.at(-1), { kind: 'request', name: 'console.command-center.close',
-    id: 'q1', payload: { command: 'console.command-center.close' } });
-  receive({ kind: 'reply', id: 'q1', payload: { __osfuiV1Reply: true,
+    id, payload: { command: 'console.command-center.close' } });
+  receive({ kind: 'reply', id, payload: { __osfuiV1Reply: true,
     type: 'console.command-center.closeResult', payload: { ok: true } } });
   assert.deepEqual(received.at(-1), { type: 'console.command-center.closeResult',
     requestId: 'q1', payload: { ok: true } });
-  receive({ kind: 'error', id: 'q2', payload: { code: 'unavailable', message: 'close failed' } });
+  api.postMessage(JSON.stringify({ type: 'ui.command', requestId: 'q2', payload: { command: 'close' } }));
+  receive({ kind: 'error', id: sent.at(-1).id, payload: { code: 'unavailable', message: 'close failed' } });
   assert.deepEqual(received.at(-1), { type: 'ui.error', requestId: 'q2',
     payload: { code: 'unavailable', message: 'close failed' } });
 
@@ -47,9 +72,15 @@ test('bundled 1.x wire requests receive their typed close reply and original cor
   assert.equal(sent.at(-1).kind, 'send');
   assert.equal(Object.hasOwn(sent.at(-1), 'id'), false);
   // Preserve malformed IDs so native validation rejects them instead of executing a send.
-  api.postMessage(JSON.stringify({ type: 'ui.command', requestId: null, payload: { command: 'close' } }));
-  assert.equal(sent.at(-1).kind, 'request');
-  assert.equal(sent.at(-1).id, null);
+  for (const requestId of [null, '', 'x'.repeat(65), 'é'.repeat(33)]) {
+    api.postMessage(JSON.stringify({ type: 'ui.command', requestId, payload: { command: 'close' } }));
+    assert.equal(sent.at(-1).kind, 'request');
+    assert.equal(sent.at(-1).id, requestId);
+  }
+  api.postMessage(JSON.stringify({ type: 'ui.command', requestId: 'é'.repeat(32), payload: { command: 'close' } }));
+  assert.ok(Buffer.byteLength(sent.at(-1).id) <= 64);
+  receive({ kind: 'reply', id: sent.at(-1).id, payload: {} });
+  assert.equal(received.at(-1).requestId, 'é'.repeat(32));
 
   api.onMessage = null;
   receive({ kind: 'event', name: 'ui.gamepad', payload: { button: 'back' } });

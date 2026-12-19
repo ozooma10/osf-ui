@@ -26,7 +26,7 @@ function surface(files) {
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
     requestAnimationFrame: () => 0, cancelAnimationFrame() {}, queueMicrotask: () => {},
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
-    Event: class { constructor(type) { this.type = type; } }, EventTarget, performance, Promise, URL, JSON, Symbol });
+    Event: class { constructor(type) { this.type = type; } }, EventTarget, performance, Promise, URL, JSON, Symbol, TextEncoder });
   window.window = window; window.document = document; window.self = window; window.globalThis = window;
   // bridge-core.js is a function expression; the transport file supplies its call arguments.
   const [core, transport, ...rest] = files;

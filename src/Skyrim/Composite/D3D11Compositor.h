@@ -20,6 +20,7 @@ namespace OSFUI
 		void Update();
 		void SetVisible(bool a_visible);
 		void SetFullscreenSource(std::shared_ptr<SurfaceFrames> a_source);
+		[[nodiscard]] bool RevealFrameReady(std::uint32_t a_width, std::uint32_t a_height) const;
 		[[nodiscard]] bool PreparedFrameReady(std::uint32_t a_width, std::uint32_t a_height) const;
 
 		// Installs the IDXGISwapChain::Present/ResizeBuffers hooks early so frame ticks can be pumped.

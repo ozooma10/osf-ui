@@ -56,7 +56,7 @@ test('original AISS sends populated memory requests and renders memory replies',
       constructor(type, options) { super(type); this.detail = options.detail; }
     }
     // The installed page's roster fallback timer can outlive the fixture by ten seconds.
-    const context = vm.createContext({ window, chrome, document, console,
+    const context = vm.createContext({ window, chrome, document, console, TextEncoder,
       setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout, CustomEvent });
     vm.runInContext(fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8') +
       fs.readFileSync('tools/webview2_host/scripts/bridge-shim.js', 'utf8'), context);

@@ -151,6 +151,7 @@ namespace OSFUI
     void D3D12Compositor::Update() {}
     void D3D12Compositor::SetVisible(bool visible) { env.compositorVisible = visible; }
     void D3D12Compositor::SetFullscreenSource(std::shared_ptr<SurfaceFrames> source) { env.compositorFullscreen = source != nullptr; }
+    bool D3D12Compositor::RevealFrameReady(std::uint32_t, std::uint32_t) const { return env.revealFrameReady; }
     bool D3D12Compositor::PreparedFrameReady(std::uint32_t, std::uint32_t) const { return env.preparedFrameReady; }
 
     bool MenuEventSink::Install() { ++env.menuEventInstalls; return env.menuEventsInstall; }

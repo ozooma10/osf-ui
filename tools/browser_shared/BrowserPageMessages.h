@@ -14,6 +14,25 @@ namespace osfui::browser
     class PendingMessages
     {
     public:
+        // An explicit Navigate starts a new queue immediately, even if the
+        // controller is asleep. Keep messages for that document at commit.
+        // A page-initiated navigation has no such command, so rotate at commit.
+        void BeginNavigation()
+        {
+            Discard();
+            awaitingCommit_ = true;
+        }
+        [[nodiscard]] bool AwaitingCommit() const noexcept { return awaitingCommit_; }
+        void CommitNavigation()
+        {
+            if (!std::exchange(awaitingCommit_, false)) Discard();
+        }
+        void Discard()
+        {
+            messages_.clear();
+            bytes_ = 0;
+            dropped_ = awaitingCommit_ = false;
+        }
         static constexpr std::size_t maxCount = 64, maxBytes = 8u * 1024u * 1024u;
         enum class PushResult { Retained, Dropped, FirstDrop };
         // FirstDrop reports the first loss since the last Take(), for a one-time warning.
@@ -30,11 +49,19 @@ namespace osfui::browser
             return std::exchange(dropped_, true) ? PushResult::Dropped : PushResult::FirstDrop;
         }
         [[nodiscard]] bool Empty() const noexcept { return messages_.empty(); }
-        std::deque<std::string> Take() { bytes_ = 0; dropped_ = false; return std::exchange(messages_, {}); }
+        std::deque<std::string> Take()
+        {
+            // A late greeting from the previous page cannot drain startup work.
+            if (awaitingCommit_) return {};
+            bytes_ = 0;
+            dropped_ = false;
+            return std::exchange(messages_, {});
+        }
     private:
         std::deque<std::string> messages_;
         std::size_t bytes_{};
         bool dropped_{};
+        bool awaitingCommit_{};
     };
 
     // Page-to-host admission: 64 KiB per message and 128 accepted messages per

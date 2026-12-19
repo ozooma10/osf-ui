@@ -24,12 +24,13 @@ namespace osfui::webview2
             loading = true;
             committed = errorPage = greeted = false;
         }
-        void Commit(std::uint64_t value, bool isErrorPage)
+        bool Commit(std::uint64_t value, bool isErrorPage)
         {
-            if (!Current(value) || !loading) return;
+            if (!Current(value) || !loading || committed) return false;
             committed = true;
             errorPage = isErrorPage;
             usable = domReady = greeted = false;
+            return true;
         }
         bool DomReady(std::uint64_t value)
         {

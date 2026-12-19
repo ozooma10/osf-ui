@@ -102,7 +102,7 @@ namespace OSFUI::API::Papyrus
 		std::vector<ViewState>         states;
 		std::vector<ViewEvent>         events;
 		std::vector<ViewReply>         replies;
-		bool                           sessionReset{ false };
+		std::uint64_t                  resetGeneration{ 0 };
 	};
 
 	[[nodiscard]] PendingBatch TakePendingBatch();

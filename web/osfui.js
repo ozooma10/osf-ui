@@ -14,6 +14,8 @@
   const stateSubs = new Map();   // local key or "<mod>/<key>" -> Set<fn>
   const stateCache = new Map();  // local key or "<mod>/<key>" -> value
   const pending = new Map();     // request id -> { resolve, reject, timer, name, startedAt }
+  // A reply already in transit during reload must not match a new request.
+  const requestPrefix = "q" + (window.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)) + "-";
   let seq = 0;
   let ownMod = "";              // lower-case mod id from the first ready payload
 
@@ -88,7 +90,7 @@
       return Promise.reject(bridgeError("no-bridge", "no bridge (standalone preview)"));
     }
     const call = requestCall(Array.prototype.slice.call(arguments, 1));
-    const id = "q" + (++seq);
+    const id = requestPrefix + (++seq);
     const timeoutMs = call.opts && "timeoutMs" in call.opts ? call.opts.timeoutMs : 10000;
     return new Promise(function (resolve, reject) {
       let timer = 0;

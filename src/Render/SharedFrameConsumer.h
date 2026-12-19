@@ -17,6 +17,12 @@ namespace OSFUI
 		void Disconnect();
 		void RequestSharedMemory() { m_useSharedMemory.store(true); }
 		bool TakeSharedMemoryRequest() { return m_useSharedMemory.exchange(false); }
+		void ReportRingFailure(std::uint64_t a_generation)
+		{
+			std::scoped_lock lock(m_mutex);
+			if (m_state.RejectRing(a_generation)) m_ringFailed.store(true);
+		}
+		bool TakeRingFailure() { return m_ringFailed.exchange(false); }
 		bool HasPendingRing() const { return m_hasPendingRing.load(std::memory_order_acquire); }
 		std::optional<SharedRingDesc> TakeRingIfIdle();
 		static void CloseHandles(SharedRingDesc& a_ring);
@@ -44,6 +50,13 @@ namespace OSFUI
 			std::scoped_lock lock(m_mutex);
 			m_state.EndPreparation(a_commit);
 			SyncReleasesLocked();
+		}
+		// A publication can arrive before its ring has been adopted.
+		bool RevealReady(std::uint64_t a_generation, std::uint64_t a_produced, std::uint32_t a_width, std::uint32_t a_height) const
+		{
+			const auto frame = Latest();
+			return frame && a_produced != UINT64_MAX && frame->ringGeneration == a_generation &&
+				frame->frameIndex <= a_produced && frame->width == a_width && frame->height == a_height;
 		}
 		bool PreparationReady(std::uint64_t a_generation, std::uint64_t a_produced, std::uint32_t a_width, std::uint32_t a_height) const
 		{
@@ -117,6 +130,7 @@ namespace OSFUI
 		mutable std::mutex m_mutex;
 		SharedFrameState m_state;
 		std::atomic_bool m_useSharedMemory{ false };
+		std::atomic_bool m_ringFailed{ false };
 		std::atomic_bool m_hasRecorded{ false };    // queue-hook fast path; state owns the truth
 		std::atomic_bool m_hasPendingRing{ false }; // tick-thread fast path; m_pendingRing owns the truth
 		std::atomic_bool m_hasReleases{ false };    // tick-thread fast path; m_state owns the truth

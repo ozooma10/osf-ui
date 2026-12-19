@@ -18,7 +18,7 @@ test('installed Stock Exchange receives market state, emits trades and consumes 
     } };
     const window = { chrome };
     const document = { hidden: false, addEventListener() {}, getElementById: () => ({ addEventListener() {} }) };
-    const context = vm.createContext({ window, chrome, document, console, performance,
+    const context = vm.createContext({ window, chrome, document, console, performance, TextEncoder,
       setTimeout: (fn, ms) => { const id = next++; timers.set(id, { fn, ms }); return id; },
       clearTimeout: id => timers.delete(id) });
     vm.runInContext(fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8') +

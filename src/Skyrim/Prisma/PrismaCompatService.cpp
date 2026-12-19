@@ -12,6 +12,18 @@ namespace OSFUI::Skyrim
 {
 	namespace
 	{
+		// The callbacks belong to other plugins. Keep exceptions local so the
+		// rest of the host notification batch (including failures) still runs.
+		void InvokeCallback(std::string_view a_viewId, const char* a_kind, auto a_callback, auto... a_args)
+		{
+			if (!a_callback) return;
+			try {
+				a_callback(a_args...);
+			} catch (...) {
+				REX::WARN("PrismaCompat: {} callback threw for view '{}'", a_kind, a_viewId);
+			}
+		}
+
 		ViewManifest MakePrismaManifest(std::string a_viewId, std::string a_htmlPath, int a_order)
 		{
 			ViewManifest manifest;
@@ -229,21 +241,28 @@ namespace OSFUI::Skyrim
 				REX::WARN("PrismaCompat: Focus({}) refused — view is hidden", view);
 				return false;
 			}
-			if (rec->focused) {
+			if (rec->focused || rec->focusRequested) {
 				return false;
 			}
+			// A cold document may never load. Keep the current owner until
+			// presentation accepts the replacement.
 			for (auto& [_, other] : m_views) {
-				other.focused = false;
+				other.focusRequested = false;
 			}
-			rec->focused = true;
+			rec->focusRequested = true;
 			rec->pauseGame = pauseGame;
 			rec->disableFocusMenu = disableFocusMenu;
-			m_commands.push_back(Command{
-				.kind = Command::Kind::Focus,
-				.viewId = rec->viewId,
-				.pauseGame = pauseGame,
-				.disableFocusMenu = disableFocusMenu,
-			});
+			// Supersede any unpumped transfer. For a cold view OnViewLoad
+			// queues Focus after Show, even if both arrive in this tick.
+			std::erase_if(m_commands, [](const auto& cmd) { return cmd.kind == Command::Kind::Focus; });
+			if (rec->loaded) {
+				m_commands.push_back(Command{
+					.kind = Command::Kind::Focus,
+					.viewId = rec->viewId,
+					.pauseGame = pauseGame,
+					.disableFocusMenu = disableFocusMenu,
+				});
+			}
 			m_commands.push_back(Command{
 				.kind = Command::Kind::RefreshControls,
 				.viewId = rec->viewId,
@@ -259,7 +278,8 @@ namespace OSFUI::Skyrim
 		try {
 			std::scoped_lock lock(m_mutex);
 			auto* rec = FindViewLocked(view);
-			if (!rec || !rec->focused) return;
+			if (!rec || (!rec->focused && !rec->focusRequested)) return;
+			rec->focusRequested = false;
 			rec->focused = false;
 			m_commands.push_back(Command{
 				.kind = Command::Kind::Unfocus,
@@ -290,6 +310,7 @@ namespace OSFUI::Skyrim
 			std::scoped_lock lock(m_mutex);
 			auto* rec = FindViewLocked(view);
 			if (!rec) return;
+			rec->focusRequested = false;
 			if (rec->focused) {
 				rec->focused = false;
 				m_commands.push_back(Command{
@@ -448,7 +469,7 @@ namespace OSFUI::Skyrim
 			if (cmd.kind == Command::Kind::Show || cmd.kind == Command::Kind::Focus) {
 				std::scoped_lock lock(m_mutex);
 				const auto* rec = FindViewLocked(ParsePrismaHandleFromViewId(cmd.viewId).value_or(0));
-				if (!rec || !rec->loaded || rec->hidden || (cmd.kind == Command::Kind::Focus && !rec->focused)) continue;
+				if (!rec || !rec->loaded || rec->hidden || (cmd.kind == Command::Kind::Focus && !rec->focusRequested)) continue;
 			}
 			switch (cmd.kind) {
 				case Command::Kind::Create: {
@@ -462,9 +483,15 @@ namespace OSFUI::Skyrim
 				case Command::Kind::Hide:
 					a_host.SetViewHidden(cmd.viewId, true);
 					break;
-				case Command::Kind::Focus:
-					a_host.FocusPrismaView(cmd.viewId, cmd.pauseGame, cmd.disableFocusMenu);
+				case Command::Kind::Focus: {
+					const bool accepted = a_host.FocusPrismaView(cmd.viewId, cmd.pauseGame, cmd.disableFocusMenu);
+					std::scoped_lock lock(m_mutex);
+					for (auto& [_, rec] : m_views) {
+						if (rec.viewId == cmd.viewId) rec.focusRequested = false;
+						if (accepted) rec.focused = rec.viewId == cmd.viewId;
+					}
 					break;
+				}
 				case Command::Kind::Unfocus:
 					a_host.UnfocusPrismaView(cmd.viewId);
 					break;
@@ -501,13 +528,11 @@ namespace OSFUI::Skyrim
 	bool PrismaCompatService::HandleWebMessage(std::string_view a_viewId, std::string_view a_json)
 	{
 		const auto handle = ParsePrismaHandleFromViewId(a_viewId);
+		if (!handle) return false;
 		const auto parsed = Json::Parse(a_json);
 		const auto kind = parsed && parsed->is_object() ? Json::Get(*parsed, "kind", std::string{}) : std::string{};
 		const bool isPrismaKind = kind.starts_with("prisma.");
-		if (!handle && !isPrismaKind) {
-			return false;
-		}
-		if (!handle || !parsed || !isPrismaKind) {
+		if (!isPrismaKind) {
 			return true;
 		}
 
@@ -554,15 +579,9 @@ namespace OSFUI::Skyrim
 			}
 		}
 
-		if (domReadyCb) {
-			domReadyCb(*handle);
-		}
-		if (listenerCb) {
-			listenerCb(listenerArg.c_str());
-		}
-		if (invokeCb) {
-			invokeCb(invokeResult.c_str());
-		}
+		InvokeCallback(a_viewId, "DOM ready", domReadyCb, *handle);
+		InvokeCallback(a_viewId, "JS listener", listenerCb, listenerArg.c_str());
+		InvokeCallback(a_viewId, "invoke result", invokeCb, invokeResult.c_str());
 		return true;
 	}
 
@@ -588,7 +607,7 @@ namespace OSFUI::Skyrim
 				? static_cast<PRISMA_UI_API::ConsoleMessageLevel>(a_level)
 				: PRISMA_UI_API::ConsoleMessageLevel::Log;
 			const std::string text(a_message);
-			cb(*handle, lvl, text.c_str());
+			InvokeCallback(a_viewId, "console", cb, *handle, lvl, text.c_str());
 		}
 	}
 
@@ -596,6 +615,7 @@ namespace OSFUI::Skyrim
 	{
 		a_rec.domReadyFired = false;
 		a_rec.loaded = false;
+		a_rec.focusRequested = false;
 		const auto prefix = std::format("i{}_", a_rec.handle);
 		std::erase_if(m_pendingInvokes, [&](const auto& pair) { return pair.first.starts_with(prefix); });
 		std::erase_if(m_commands, [&](const auto& cmd) {
@@ -621,7 +641,7 @@ namespace OSFUI::Skyrim
 			}
 			if (!rec->loaded && !rec->hidden) {
 				m_commands.push_back({ .kind = Command::Kind::Show, .viewId = rec->viewId });
-				if (rec->focused) {
+				if (rec->focusRequested) {
 					m_commands.push_back({ .kind = Command::Kind::Focus, .viewId = rec->viewId,
 						.pauseGame = rec->pauseGame, .disableFocusMenu = rec->disableFocusMenu });
 				}
@@ -632,7 +652,7 @@ namespace OSFUI::Skyrim
 				cb = rec->onDomReady;
 			}
 		}
-		if (cb) cb(*handle);
+		InvokeCallback(a_viewId, "DOM ready", cb, *handle);
 	}
 
 	std::optional<ViewManifest> PrismaCompatService::RetryManifest(std::string_view a_viewId)
@@ -693,15 +713,8 @@ namespace OSFUI::Skyrim
 	void PrismaCompatService::SyncActiveFocus(std::optional<std::string_view> a_activeViewId)
 	{
 		std::scoped_lock lock(m_mutex);
-		for (const auto& cmd : m_commands) {
-			if (cmd.kind == Command::Kind::Focus || cmd.kind == Command::Kind::Create) {
-				return;
-			}
-		}
 		for (auto& [_, rec] : m_views) {
-			if (rec.loaded && rec.focused && (!a_activeViewId || rec.viewId != *a_activeViewId)) {
-				rec.focused = false;
-			}
+			rec.focused = rec.loaded && !rec.hidden && a_activeViewId && rec.viewId == *a_activeViewId;
 		}
 	}
 

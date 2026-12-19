@@ -4,6 +4,7 @@
 
 #include "API/BridgeApi.h"
 #include "API/PapyrusNames.h"
+#include "Core/GameSession.h"
 #include "Core/Ids.h"
 #include "Core/Json.h"
 #include "Core/Log.h"
@@ -85,7 +86,6 @@ namespace OSFUI::API::Papyrus
 		ReplyTokens g_pendingTokens;
 		PendingBatch g_pending;
 		std::atomic_bool g_loadSuspended{ false };
-		std::atomic_uint64_t g_sessionId{ 1 };
 
 		[[nodiscard]] bool IsReservedEndpoint(std::string_view a_name) noexcept
 		{
@@ -123,8 +123,7 @@ namespace OSFUI::API::Papyrus
 			g_pending.states.clear();
 			g_pending.events.clear();
 			g_pending.replies.clear();
-			g_pending.sessionReset = true;
-			g_sessionId.fetch_add(1, std::memory_order_acq_rel);
+			g_pending.resetGeneration = GameSession::Advance();
 		}
 
 		std::int32_t RegisterEndpointImpl(
@@ -135,7 +134,7 @@ namespace OSFUI::API::Papyrus
 			std::string_view a_modId,
 			std::string_view a_name)
 		{
-			const auto session = g_sessionId.load(std::memory_order_acquire);
+			const auto session = GameSession::Current();
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 			if (!vm) return -1;
 
@@ -166,7 +165,7 @@ namespace OSFUI::API::Papyrus
 			if (fullName.size() > kMaxEndpointLen) return -3;
 
 			std::scoped_lock lock(g_mutex);
-			if (session != g_sessionId.load(std::memory_order_acquire)) return -1;
+			if (session != GameSession::Current()) return -1;
 			if (const auto it = g_endpoints.find(fullName); it != g_endpoints.end()) {
 				const auto& existing = it->second;
 				const bool sameOwner = existing.kind == a_kind &&
@@ -425,14 +424,14 @@ namespace OSFUI::API::Papyrus
 		auto* tasks = SKSE::GetTaskInterface();
 		if (!tasks) return StaticDispatchResult::kVmUnavailable;
 
-		const auto expectedSession = g_sessionId.load(std::memory_order_acquire);
+		const auto expectedSession = GameSession::Current();
 		std::string script(a_script);
 		std::string func(a_function);
 		auto args = a_args;
 
 		tasks->AddTask([script = std::move(script), func = std::move(func), args = std::move(args), expectedSession]() mutable {
 			if (g_loadSuspended.load(std::memory_order_acquire) ||
-				g_sessionId.load(std::memory_order_acquire) != expectedSession) {
+				GameSession::Current() != expectedSession) {
 				return;
 			}
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
@@ -462,7 +461,7 @@ namespace OSFUI::API::Papyrus
 		if (g_loadSuspended.load(std::memory_order_acquire)) return false;
 		const auto key = std::format("{}.{}", StringUtil::ToLowerAscii(a_modId), a_name);
 
-		const auto expectedSession = g_sessionId.load(std::memory_order_acquire);
+		const auto expectedSession = GameSession::Current();
 		EndpointEntry entry;
 		{
 			std::scoped_lock lock(g_mutex);
@@ -480,7 +479,7 @@ namespace OSFUI::API::Papyrus
 		tasks->AddTask([entry = std::move(entry), payloadJson = std::move(payloadJson),
 						sourceView = std::move(sourceView), expectedSession]() {
 			if (g_loadSuspended.load(std::memory_order_acquire) ||
-				g_sessionId.load(std::memory_order_acquire) != expectedSession) {
+				GameSession::Current() != expectedSession) {
 				return;
 			}
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
@@ -507,7 +506,7 @@ namespace OSFUI::API::Papyrus
 		if (!tasks) return StaticDispatchResult::kVmUnavailable;
 		const auto key = std::format("{}.{}", StringUtil::ToLowerAscii(a_modId), a_name);
 
-		const auto expectedSession = g_sessionId.load(std::memory_order_acquire);
+		const auto expectedSession = GameSession::Current();
 		EndpointEntry entry;
 		{
 			std::scoped_lock lock(g_mutex);
@@ -516,7 +515,7 @@ namespace OSFUI::API::Papyrus
 				return StaticDispatchResult::kTargetRejected;
 			}
 			entry = it->second;
-			if (expectedSession != g_sessionId.load() || !g_pendingTokens.Reserve(a_deferToken, g_pending)) {
+			if (expectedSession != GameSession::Current() || !g_pendingTokens.Reserve(a_deferToken, g_pending)) {
 				return StaticDispatchResult::kVmUnavailable;
 			}
 		}
@@ -528,7 +527,7 @@ namespace OSFUI::API::Papyrus
 						sourceView = std::move(sourceView), tokenStr = std::move(tokenStr), a_deferToken, expectedSession]() {
 			{
 				std::scoped_lock lock(g_mutex);
-				if (g_loadSuspended.load() || g_sessionId.load() != expectedSession ||
+				if (g_loadSuspended.load() || GameSession::Current() != expectedSession ||
 					!g_pendingTokens.Contains(a_deferToken)) return;
 			}
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();

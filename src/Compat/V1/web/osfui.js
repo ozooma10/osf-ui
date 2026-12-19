@@ -34,6 +34,8 @@
   const listeners = new Map();  // type -> Set<fn>
   const pending = new Map();    // requestId -> { resolve, reject, timer, command, pluginRequest }
   const dataState = new Map();  // lower-case key -> { value, payload, message }
+  // A reply already in transit during reload must not match a new request.
+  const requestPrefix = "q" + (window.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)) + "-";
   let seq = 0;
 
 	let strings = Object.create(null);
@@ -94,7 +96,7 @@
       err.code = "no-bridge";
       return Promise.reject(err);
     }
-    const requestId = "q" + (++seq);
+    const requestId = requestPrefix + (++seq);
     const timeoutMs = opts && "timeoutMs" in opts ? opts.timeoutMs : 10000;
     return new Promise((resolve, reject) => {
       let timer = 0;

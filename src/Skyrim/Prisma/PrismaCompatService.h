@@ -30,7 +30,7 @@ namespace OSFUI::Skyrim
 			virtual ~RuntimeHost() = default;
 			virtual void InstantiatePrismaView(const ViewManifest& a_manifest) = 0;
 			virtual void SetViewHidden(std::string_view a_viewId, bool a_hidden) = 0;
-			virtual void FocusPrismaView(std::string_view a_viewId, bool a_pauseGame, bool a_disableFocusMenu) = 0;
+			virtual bool FocusPrismaView(std::string_view a_viewId, bool a_pauseGame, bool a_disableFocusMenu) = 0;
 			virtual void UnfocusPrismaView(std::string_view a_viewId) = 0;
 			virtual void SetViewOrder(std::string_view a_viewId, int a_order) = 0;
 			virtual void DestroyPrismaView(std::string_view a_viewId) = 0;
@@ -129,6 +129,7 @@ namespace OSFUI::Skyrim
 			bool domReadyFired{ false };
 			bool loaded{ false };
 			bool hidden{ false };
+			bool focusRequested{ false };
 			bool focused{ false };
 			bool pauseGame{ false };
 			bool disableFocusMenu{ false };

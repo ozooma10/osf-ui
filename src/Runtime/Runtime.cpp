@@ -822,9 +822,8 @@ namespace OSFUI
 		}
 
 		// The frame belongs to this presentation, including a retained prepared menu frame.
-		const auto frame = m_renderer->Frames()->Latest();
 		const auto expected = m_pointerInput.CaptureSize();
-		const bool frameReady = frame && frame->width == expected.width && frame->height == expected.height;
+		const bool frameReady = m_compositor->RevealFrameReady(expected.width, expected.height);
 
 		const auto decision = m_viewReveal.Observe(frameReady, m_nowSeconds);
 		if (decision.reveal) {

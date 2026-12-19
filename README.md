@@ -25,6 +25,13 @@ Both editions require SFSE, Address Library, and OSF Settings 1.3.1 or a compati
 | **WebView2 - recommended default** | Choose this for most installations: smaller download and lower measured browser CPU and memory overhead. | [Microsoft WebView2 Evergreen Runtime](https://go.microsoft.com/fwlink/p/?LinkId=2124703) |
 | **CEF** | Choose this when you want the browser runtime included with OSF UI. It has a larger download and higher measured CPU and memory overhead. | None (bundled) |
 
+Both editions wait for a usable D3D12 frame before enabling pointer input. If the
+game cannot import the browser's frame buffers, OSF UI closes the overlay, releases
+input and pause, and retries the browser host with shared memory.
+
+Individual views retry failed loads after 2, 5, then 15 seconds. Repeated wake
+failures leave the scheduled retry time unchanged. A successful load resets the
+view's retry budget.
 
 ## Build and test
 

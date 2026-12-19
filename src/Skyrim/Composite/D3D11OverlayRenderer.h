@@ -39,6 +39,7 @@ namespace OSFUI::Skyrim
 		void Update();
 		void SetVisible(bool a_visible) noexcept;
 		[[nodiscard]] bool IsVisible() const noexcept;
+		[[nodiscard]] bool RevealFrameReady(std::uint32_t a_width, std::uint32_t a_height) const;
 		[[nodiscard]] bool PreparedFrameReady(std::uint32_t a_width, std::uint32_t a_height) const;
 
 		// Composites the latest ready frame into a_rtv. Returns true when a quad was drawn.

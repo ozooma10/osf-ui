@@ -12,7 +12,7 @@ const adapter = fs.readFileSync('src/Compat/V1/web-transport.js', 'utf8');
 function fixture() {
   const sent = [], blurred = [];
   const window = { __osfCefPost: text => sent.push(JSON.parse(text)) };
-  const context = vm.createContext({ window, console, setTimeout, clearTimeout,
+  const context = vm.createContext({ window, console, TextEncoder, setTimeout, clearTimeout,
     document: { activeElement: { blur: () => blurred.push(true) } } });
   vm.runInContext(bridge, context);
   return { window, context, sent, blurred, api: window.osfui,
@@ -27,8 +27,9 @@ test('CEF bridge preserves buffered startup, modern requests, state and gamepad 
   assert.equal(sent[0].name, 'osfui.hello');
   assert.equal(api.state.get('count'), 4);
   const reply = api.request('change', { value: 5 });
-  assert.deepEqual(sent.at(-1), { kind: 'request', name: 'change', id: 'q1', payload: { value: 5 } });
-  receive({ kind: 'reply', id: 'q1', payload: { ok: true } });
+  const id = sent.at(-1).id;
+  assert.deepEqual(sent.at(-1), { kind: 'request', name: 'change', id, payload: { value: 5 } });
+  receive({ kind: 'reply', id, payload: { ok: true } });
   assert.equal((await reply).ok, true);
   let button;
   api.on('ui.gamepad', event => { button = event.button; });
@@ -50,6 +51,25 @@ test('CEF injection supports the existing legacy facade and correlation IDs', as
 });
 
 for (const legacyMode of [false, true]) {
+  test(`a late reply cannot settle a replacement ${legacyMode ? 'legacy' : 'modern'} request`, async () => {
+    function request() {
+      const f = fixture();
+      if (legacyMode) vm.runInContext(adapter, f.context);
+      vm.runInContext(legacyMode ? legacy : modern, f.context);
+      const result = legacyMode ? f.api.call('example.read') : f.api.request('example.read');
+      const id = f.sent.at(-1).id;
+      assert.ok(id && id.length <= 64);
+      return { result, id, receive: f.receive };
+    }
+    const old = request(), current = request();
+    assert.notEqual(old.id, current.id);
+    const late = { kind: 'reply', id: old.id, payload: { value: 1 } };
+    old.receive(late);
+    current.receive(late);
+    current.receive({ ...late, id: current.id, payload: { value: 2 } });
+    assert.equal((await old.result).value, 1);
+    assert.equal((await current.result).value, 2);
+  });
   test(`live ${legacyMode ? 'legacy' : 'modern'} SDK state uses one JSON parse and replays buffered state`, () => {
     const { api, context, receive } = fixture();
     if (legacyMode) vm.runInContext(adapter, context);

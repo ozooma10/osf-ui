@@ -12,7 +12,7 @@ namespace osfui::webview2
 		enum class State { Active, Suspending, Suspended };
 
 		bool Active() const { return m_state == State::Active; }
-		bool AcceptsInput(bool a_hidden) const { return !a_hidden && Active(); }
+		bool AcceptsInput(bool a_hidden) const { return !a_hidden && Active() && !m_showPending; }
 		bool Pending() const { return m_state == State::Suspending; }
 
 		std::uint64_t Begin()
@@ -36,7 +36,29 @@ namespace osfui::webview2
 
 		void Resumed() { m_state = State::Active; }
 
+		// A failed or deferred Resume must retain the show intent until a
+		// later wake, including a recovery navigation, restores visibility.
+		void RequestShow() { m_showPending = true; }
+		void Hide() { m_showPending = false; }
+
+		void Wake(auto a_resume, auto a_show, auto a_drain, auto a_reveal)
+		{
+			if (RequestWake()) {
+				if (!a_resume()) return;
+				Resumed();
+			}
+			if (Pending()) return;
+			const bool showing = m_showPending;
+			if (showing) {
+				if (!a_show()) return;
+				m_showPending = false;
+			}
+			a_drain();
+			if (showing) a_reveal();
+		}
+
 	private:
+		bool m_showPending{};
 		State m_state{ State::Active };
 		std::uint64_t m_token{};
 	};

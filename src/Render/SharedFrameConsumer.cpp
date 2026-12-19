@@ -36,6 +36,7 @@ namespace OSFUI
 		}
 		a_ring.generation = ++m_nextGeneration;
 		m_state.BeginRing(a_ring);
+		m_ringFailed.store(false);
 		m_hasReleases.store(false, std::memory_order_release);
 		m_pendingRing = a_ring;
 		m_hasPendingRing.store(true, std::memory_order_release);
@@ -45,6 +46,7 @@ namespace OSFUI
 	{
 		std::scoped_lock lock(m_mutex);
 		m_state.Disconnect();
+		m_ringFailed.store(false);
 		m_hasReleases.store(false, std::memory_order_release);
 		if (m_pendingRing) {
 			CloseHandles(*m_pendingRing);

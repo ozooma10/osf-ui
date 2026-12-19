@@ -1,6 +1,8 @@
 
 #include "LanguageTag.h"
 #include "BrowserMessages.h"
+#include "Core/Ids.h"
+#include "Skyrim/Prisma/PrismaPathUtil.h"
 
 #include <cassert>
 #include <iostream>
@@ -60,7 +62,8 @@ int main()
 			"a malformed greeting cannot enable early replay");
 	}
 	{
-		const auto prisma = RoundTrip(msg::Navigate{ .id = "prisma/v1", .logicalHeight = 0, .prisma = true });
+		const auto prisma = RoundTrip(msg::Navigate{ .id = OSFUI::Skyrim::PrismaViewIdForHandle(1), .logicalHeight = 0, .prisma = true });
+		Check(OSFUI::Ids::IsValidQualifiedViewId(prisma.id), "shared browser hosts accept the internal Prisma ID");
 		Check(prisma.prisma && prisma.logicalHeight == 0, "Prisma native dimensions survive navigation");
 		Check(RoundTrip(msg::Init{ .preferSharedMemory = true }).preferSharedMemory, "startup fallback survives init");
 		Check(msg::ToJson(msg::UseSharedMemory{})["type"] == "useSharedMemory", "live fallback has a distinct command");

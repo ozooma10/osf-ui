@@ -3,6 +3,7 @@
 
 #include "API/PapyrusApi.h"
 #include "Compat/V1/LegacyBridge.h"
+#include "Core/GameSession.h"
 #include "Input/FocusMenu.h"
 #include "Input/FreeCursor.h"
 #include "Input/SimPause.h"
@@ -31,10 +32,6 @@ namespace OSFUI
 	void Runtime::ProcessBackendState(API::Papyrus::PendingBatch& a_papyrus, std::vector<API::BridgeApi::ViewStateOp>& a_bridgeState)
 	{
 		// Save state even before a view exists; replay it when the page connects.
-		if (a_papyrus.sessionReset) {
-			m_retainedState.ClearSessionScoped();
-			m_surfaces.FinishInteraction("game-load");
-		}
 		for (auto& state : a_papyrus.states) {
 			PublishModState(state.mod, state.key, std::move(state.value), true);
 		}
@@ -51,10 +48,6 @@ namespace OSFUI
 	void Runtime::ProcessBackendMessages(const API::Papyrus::PendingBatch& a_papyrus)
 	{
 		if (m_bridge) {
-			// Cancel old requests before processing replies from the previous game session.
-			if (a_papyrus.sessionReset) {
-				m_bridge->RejectAll("game-load", "the request was canceled by a game load");
-			}
 			for (const auto& event : a_papyrus.events) {
 				const auto targets = InstantiatedViewsOfMod(event.mod);
 				if (targets) {
@@ -139,9 +132,9 @@ namespace OSFUI
 					runtime.m_presentation.Open(a_viewId);
 				}
 			}
-			void FocusPrismaView(std::string_view a_viewId, bool a_pauseGame, bool a_disableFocusMenu) override
+			bool FocusPrismaView(std::string_view a_viewId, bool a_pauseGame, bool a_disableFocusMenu) override
 			{
-				runtime.m_presentation.FocusPrismaView(a_viewId, a_pauseGame, a_disableFocusMenu);
+				return runtime.m_presentation.FocusPrismaView(a_viewId, a_pauseGame, a_disableFocusMenu);
 			}
 			void UnfocusPrismaView(std::string_view a_viewId) override
 			{
@@ -272,10 +265,17 @@ namespace OSFUI
 		const auto now = std::chrono::steady_clock::now();
 		m_nowSeconds = std::chrono::duration<double>(now.time_since_epoch()).count();
 		ProcessLifecycleWork();
-		// Drain browser handlers before taking this update's single request batch.
+		// Retire the old session before pumping replies or admitting new page requests.
+		// A greeting in this drain must also see the cleared session state.
+		auto papyrusBatch = API::Papyrus::TakePendingBatch();
+		if (papyrusBatch.resetGeneration) {
+			if (m_bridge) m_bridge->RejectAll("game-load", "the request was canceled by a game load");
+			m_retainedState.ClearSessionScoped();
+			m_surfaces.FinishInteraction("game-load");
+			GameSession::Acknowledge(papyrusBatch.resetGeneration);
+		}
 		ProcessRendererNotifications();
 		auto bridgeBatch = API::BridgeApi::Get().TakePendingBatch();
-		auto papyrusBatch = API::Papyrus::TakePendingBatch();
 		// State before legacy ready callbacks can publish newer values; messages after view registration.
 		ProcessBackendState(papyrusBatch, bridgeBatch.state);
 		DrainViewRegistrations(bridgeBatch.viewRegistrations);

@@ -11,6 +11,51 @@ namespace
 {
 	using Notify = OSFUI::BrowserNotification;
 
+	void CheckSessionBoundary()
+	{
+		using OSFUI::GameSession;
+		OSFUI::BrowserNotifications queue;
+		for (int i = 0; i < 32; ++i) CHECK(queue.Push({ .text = "earlier" }));
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"request","id":"old","name":"change","payload":{}})" }));
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"send","name":"change","payload":{}})" }));
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"send","name":"osfui.hello","payload":{}})" }));
+		CHECK(queue.TakeBatch().size() == 32); // the old command misses this tick's budget
+
+		const auto vm = GameSession::Advance();
+		const auto loaded = GameSession::Advance();
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"request","id":"new","name":"change","payload":{}})" }));
+		GameSession::Acknowledge(vm);
+		CHECK(queue.TakeBatch().empty()); // a second reset raced the first tick
+		GameSession::Acknowledge(loaded);
+		auto batch = queue.TakeBatch();
+		CHECK(batch.size() == 4);
+		int calls = 0, cancellations = 0, greetings = 0;
+		auto deliver = [&](const auto&, const auto& text) {
+			const auto message = OSFUI::Json::Parse(text);
+			CHECK(message.has_value());
+			if (message->at("name") == "osfui.hello") ++greetings;
+			else {
+				CHECK(message->value("id", "") == "new");
+				++calls;
+			}
+		};
+		auto cancel = [&](const auto& view, const auto& text) {
+			const auto message = OSFUI::Json::Parse(text);
+			CHECK(view == "mod/hud" && message && message->at("id") == "old");
+			CHECK(message->at("kind") == "error" && message->at("payload").at("code") == "game-load");
+			++cancellations;
+		};
+		for (auto& item : batch) item.DispatchWeb(deliver, cancel);
+		CHECK(calls == 1 && cancellations == 1 && greetings == 1);
+
+		// Reset after TakeBatch but before dispatch must also retire the request.
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"request","id":"old","name":"change","payload":{}})" }));
+		auto local = queue.TakeBatch();
+		GameSession::Acknowledge(GameSession::Advance());
+		for (auto& item : local) item.DispatchWeb(deliver, cancel);
+		CHECK(calls == 1 && cancellations == 2);
+	}
+
 	void CheckSharedOverlayTraffic(bool burst, int ticksPerSecond)
 	{
 		OSFUI::BrowserNotifications incoming;
@@ -85,6 +130,7 @@ namespace
 
 int main()
 {
+	CheckSessionBoundary();
 	OSFUI::BrowserNotifications incoming;
 	for (int i = 0; i < 80; ++i) CHECK(incoming.Push({ .text = std::to_string(i) }));
 	auto messages = incoming.TakeBatch();

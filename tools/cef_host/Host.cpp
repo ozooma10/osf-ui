@@ -448,11 +448,15 @@ namespace osfui::cefhost
             }
             auto view = found != views.end() ? found->second : CefRefPtr<View>(new View(*this, nav,
                 std::filesystem::path(ToWide((nav.legacy || nav.prisma) ? init.legacyViewsPath : init.viewsPath))));
+            view->pendingWeb.BeginNavigation();
             if (view->browser) {
                 view->ResetDocument(true);
                 if (auto frame = view->browser->GetMainFrame()) frame->LoadURL(url);
-                else Send(msg::ToJson(msg::LoadEvent{ .view = nav.id, .failed = true, .url = url,
-                    .description = "CEF main frame is unavailable for navigation", .code = E_UNEXPECTED }));
+                else {
+                    view->pendingWeb.Discard();
+                    Send(msg::ToJson(msg::LoadEvent{ .view = nav.id, .failed = true, .url = url,
+                        .description = "CEF main frame is unavailable for navigation", .code = E_UNEXPECTED }));
+                }
                 return;
             }
             CefWindowInfo window;
@@ -691,6 +695,7 @@ namespace osfui::cefhost
     {
         browser = nullptr;
         loaded = webMessagesReady = false;
+        pendingWeb.Discard();
         ClearSurfaces();
         if (!closing) {
             // A document can close its own windowless browser. Keep the game's view
@@ -864,7 +869,7 @@ namespace osfui::cefhost
     }
     void View::EnableWebMessages()
     {
-        if (std::exchange(webMessagesReady, true)) return;
+        if (pendingWeb.AwaitingCommit() || std::exchange(webMessagesReady, true)) return;
         auto messages = pendingWeb.Take();
         for (auto& message : messages) Deliver(std::move(message));
     }
@@ -878,6 +883,7 @@ namespace osfui::cefhost
     {
         if (!CurrentMainFrame(frame)) return;
         loadState.Start(frame->GetIdentifier().ToString());
+        pendingWeb.CommitNavigation();
         ResetDocument(false);
     }
     void View::OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status)
@@ -892,7 +898,7 @@ namespace osfui::cefhost
         loaded = *completed;
         owner.Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = !loaded, .url = frame->GetURL().ToString(),
             .description = loaded ? "" : "CEF document load failed", .code = status }));
-        if (!loaded) { webMessagesReady = false; return; }
+        if (!loaded) { webMessagesReady = false; pendingWeb.Discard(); return; }
         EnableWebMessages();
         if (!hidden) Reveal();
         owner.ReconcileFocus();
@@ -905,6 +911,7 @@ namespace osfui::cefhost
         if (owner.init.devMode) owner.Log("CEF navigation error: " + std::to_string(code) +
             "; loading=" + std::to_string(browser && browser->IsLoading()) + "; text=" + text.ToString());
         loadState.Fail(frame->GetIdentifier().ToString());
+        pendingWeb.Discard();
         ResetDocument(false);
         owner.Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = true, .url = url.ToString(),
             .description = DescribeLoadError(code, text.ToString()), .code = code }));
@@ -1001,6 +1008,7 @@ namespace osfui::cefhost
     }
     void View::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus status, int code, const CefString& text)
     {
+        pendingWeb.Discard();
         ResetDocument(true);
         owner.Send(msg::ToJson(msg::LoadEvent{ .view = id, .failed = true,
             .description = "CEF renderer terminated (status " + std::to_string(status) + "): " + text.ToString(), .code = code }));

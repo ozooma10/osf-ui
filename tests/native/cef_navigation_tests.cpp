@@ -1,9 +1,23 @@
 #include "../../tools/cef_host/LoadState.h"
+#include "BrowserPageMessages.h"
 #include "check.h"
 #include <iostream>
 
 int main()
 {
+    osfui::browser::PendingMessages pending;
+    pending.Push("previous reply");
+    pending.BeginNavigation();
+    pending.Push("before OnLoadStart");
+    CHECK(pending.AwaitingCommit() && pending.Take().empty());
+    pending.CommitNavigation();
+    CHECK(pending.Take() == std::deque<std::string>{"before OnLoadStart"});
+    pending.Push("failed document");
+    pending.Discard();
+    CHECK(pending.Empty());
+    pending.Push("before reload");
+    pending.CommitNavigation();
+    CHECK(pending.Empty());
     CHECK(osfui::cefhost::DescribeLoadError(-105, "") == "CEF navigation failed (error -105)");
     CHECK(osfui::cefhost::DescribeLoadError(-105, "Name not resolved") == "Name not resolved");
     osfui::cefhost::LoadState state;

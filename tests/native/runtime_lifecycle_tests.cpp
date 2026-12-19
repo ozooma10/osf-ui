@@ -1,5 +1,6 @@
 #include "Runtime/Runtime.h"
 #include "RuntimeDoubles.h"
+#include "Core/GameSession.h"
 #include "BrowserMessages.h"
 #include "check.h"
 
@@ -282,10 +283,44 @@ namespace
         CHECK(env.settings.releases == 1);
         CHECK(CountLifecycle("acme/second", API::ViewLifecyclePhase::kHidden) == 1);
 
+        // Retire only the requests admitted before the session reset, even if the
+        // old callback has already queued a reply when the new tick starts.
+        API::Request oldRequest{};
+        CHECK(api().RegisterRequest("acme.beforeLoad", [](const API::Request& request, void* context) noexcept {
+            *static_cast<API::Request*>(context) = request;
+        }, &oldRequest));
+        int calls = 0;
+        CHECK(api().RegisterRequest("acme.afterLoad", [](const API::Request& request, void* context) noexcept {
+            ++*static_cast<int*>(context);
+            request.Reply("42");
+        }, &calls));
+        runtime().Update();
+        env.hosts.at(env.viewHosts.at("acme/hud")).message("acme/hud",
+            R"({"kind":"request","name":"beforeLoad","id":"old-request","payload":{}})");
+        CHECK(oldRequest.m_token);
+        oldRequest.Reply("1");
+        env.sent.clear();
+        env.notifications.push_back([] {
+            env.hosts.at(env.viewHosts.at("acme/hud")).message("acme/hud",
+                R"({"kind":"request","name":"afterLoad","id":"new-request","payload":{}})");
+        });
         // Game load drops session-scoped state, preserves native state, and keeps mod ownership.
-        env.papyrus.sessionReset = true;
+        env.papyrus.resetGeneration = GameSession::Advance();
         env.papyrus.states.push_back({ "acme", "new-script", 7 });
         runtime().Update();
+        runtime().Update();
+        CHECK(calls == 1 && !GameSession::ResetPending());
+        int oldReplies = 0, newReplies = 0;
+        for (const auto& message : env.sent) {
+            if (message.body.value("id", "") == "old-request") {
+                ++oldReplies;
+                CHECK(message.body.at("kind") == "error" && message.body.at("payload").at("code") == "game-load");
+            } else if (message.body.value("id", "") == "new-request") {
+                ++newReplies;
+                CHECK(message.body.at("kind") == "reply" && message.body.at("payload") == 42);
+            }
+        }
+        CHECK(oldReplies == 1 && newReplies == 1);
         env.sent.clear();
         QueueHello("acme/menu");
         runtime().Update();
@@ -344,6 +379,9 @@ namespace
         // The doubles have no presentable frame. A prepared-menu commit must not
         // bypass the reveal gate and strand pointer input in its disabled state.
         CHECK(!env.compositorVisible && !env.pointerInput);
+        env.revealFrameReady = true;
+        runtime().Update();
+        CHECK(env.compositorVisible && env.pointerInput);
         runtime().EnqueueCloseView("acme/menu");
         runtime().EnqueueCloseView("acme/hud");
         runtime().Update();

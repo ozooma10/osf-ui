@@ -1,5 +1,7 @@
 #include "Views/ViewRecoveryTracker.h"
 
+#include <algorithm>
+
 namespace OSFUI
 {
     bool ViewRecoveryTracker::Clear(std::string_view a_viewId)
@@ -26,10 +28,13 @@ namespace OSFUI
 
         decision.nextAttempt = state.attempts + 1;
         decision.attemptsRemaining = kMaxAttempts - state.attempts;
-        decision.retryDelay = kBackoffSeconds[state.attempts];
-
-        state.pending = true;
-        state.retryAt = a_now + decision.retryDelay;
+        // A suspended view can report another failed Resume on every post.
+        // Only an actual retry starts a new backoff interval.
+        if(!state.pending) {
+            state.pending = true;
+            state.retryAt = a_now + kBackoffSeconds[state.attempts];
+        }
+        decision.retryDelay = (std::max)(0.0, state.retryAt - a_now);
 
         return decision;
     }

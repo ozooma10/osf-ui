@@ -67,18 +67,27 @@
 			void WakeView(View& a_view, std::string_view a_reason)
 			{
 				a_view.suspendAt = 0;
-				if (!a_view.suspension.RequestWake()) return;
-				ComPtr<ICoreWebView2_3> webView3;
-				const auto hr = a_view.webView && SUCCEEDED(a_view.webView.As(&webView3)) && webView3 ?
-					webView3->Resume() : E_NOINTERFACE;
-				if (FAILED(hr)) {
+				const auto failed = [&](HRESULT hr, const char* description) {
 					Send(msg::ToJson(msg::LoadEvent{ .view = a_view.id, .failed = true,
-						.url = ToUtf8(a_view.currentUrl), .description = "WebView2 Resume failed",
+						.url = ToUtf8(a_view.currentUrl), .description = description,
 						.code = static_cast<std::int32_t>(hr) }));
-					return;
-				}
-				a_view.suspension.Resumed();
-				log.Info(std::format("view '{}': resumed ({})", a_view.id, a_reason));
+					return false;
+				};
+				a_view.suspension.Wake([&] {
+					ComPtr<ICoreWebView2_3> webView3;
+					const auto hr = a_view.webView && SUCCEEDED(a_view.webView.As(&webView3)) && webView3 ?
+						webView3->Resume() : E_NOINTERFACE;
+					if (FAILED(hr)) return failed(hr, "WebView2 Resume failed");
+					log.Info(std::format("view '{}': resumed ({})", a_view.id, a_reason));
+					return true;
+				}, [&] {
+					// A controller being created takes visibility from hidden.
+					const auto hr = a_view.controller ? a_view.controller->put_IsVisible(TRUE) : S_OK;
+					return SUCCEEDED(hr) || failed(hr, "WebView2 show failed");
+				}, [&] { DrainQueuedViewWork(a_view); }, [&] {
+					ReconcileCdpFocus();
+					RevealDocumentWhenReady(a_view);
+				});
 			}
 
 			void TrySuspendView(View& a_view)
@@ -103,15 +112,7 @@
 								const bool suspended = SUCCEEDED(a_hr) && a_isSuccessful;
 								if (view->suspension.Complete(token, suspended, view->hidden)) {
 									WakeView(*view, "deferred wake");
-									if (!view->suspension.Active()) return S_OK;
-									DrainQueuedViewWork(*view);
-									if (!view->hidden) {
-										if (view->controller) view->controller->put_IsVisible(TRUE);
-										ReconcileCdpFocus();
-										RevealDocumentWhenReady(*view);
-									} else {
-										ScheduleViewSuspend(*view);
-									}
+									if (view->hidden) ScheduleViewSuspend(*view);
 									return S_OK;
 								}
 								if (suspended) {
@@ -179,6 +180,7 @@
 				RecoverPressedMouseButtons(a_view, "view hide");
 				a_view.cdp.SetFocus(false);
 				a_view.hidden = true;
+				a_view.suspension.Hide();
 				RefreshCaptureVisibility();
 				a_view.pendingPresentationEpoch = 0;
 				CancelReveal(a_view);
@@ -191,7 +193,7 @@
 
 			void ShowView(View& a_view)
 			{
-				if (!a_view.hidden) {
+				if (a_view.suspension.AcceptsInput(a_view.hidden)) {
 					log.Info(std::format("view '{}': show - already visible (visual={})",
 						a_view.id, a_view.visual && a_view.visual.IsVisible()));
 					if (!a_view.visual || !a_view.visual.IsVisible()) return; // promoted on reveal
@@ -205,17 +207,11 @@
 					}
 					return;
 				}
-				WakeView(a_view, "show");
 				SetViewMemoryLevel(a_view, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
 				a_view.hidden = false;
+				a_view.suspension.RequestShow();
 				RefreshCaptureVisibility();
-				if (quit.load()) return;
-				if (a_view.suspension.Active()) {
-					if (a_view.controller) a_view.controller->put_IsVisible(TRUE);
-					ReconcileCdpFocus();
-					DrainQueuedViewWork(a_view);
-					RevealDocumentWhenReady(a_view);
-				}
+				if (!quit.load()) WakeView(a_view, "show");
 			}
 
 			void RevealDocumentWhenReady(View& a_view)
@@ -346,6 +342,7 @@
 						a_view.id, static_cast<unsigned>(hr)));
 				}
 				if (a_view.pendingNavigate) {
+					ApplyScale(a_view);
 					a_view.domSeen = false;
 					a_view.documentNavigation.greeted = false;
 					a_view.cdp.Suspend();
@@ -353,6 +350,7 @@
 					a_view.pendingNavigate.reset();
 					const auto hr = a_view.webView->Navigate(a_view.currentUrl.c_str());
 					if (FAILED(hr)) {
+						a_view.queuedPostWeb.Discard();
 						Send(msg::ToJson(msg::LoadEvent{ .view = a_view.id,
 							.failed = true,
 							.url = ToUtf8(a_view.currentUrl),

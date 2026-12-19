@@ -11,19 +11,20 @@
 
 namespace OSFUI::Skyrim
 {
-	inline constexpr std::string_view kPrismaViewModPrefix = "prisma";
+	// OSKUI is reserved for the Skyrim plugin. "prisma" is a valid mod folder.
+	inline constexpr std::string_view kPrismaViewModPrefix = "oskui";
+	inline constexpr std::string_view kPrismaViewPrefix = "oskui/prisma-";
 
 	[[nodiscard]] inline std::string PrismaViewIdForHandle(std::uint64_t a_handle)
 	{
-		return std::string(kPrismaViewModPrefix) + "/v" + std::to_string(a_handle);
+		return std::string(kPrismaViewPrefix) + std::to_string(a_handle);
 	}
 
 	[[nodiscard]] inline std::optional<std::uint64_t> ParsePrismaHandleFromViewId(std::string_view a_viewId) noexcept
 	{
-		constexpr std::string_view kPrefix = "prisma/v";
-		if (!a_viewId.starts_with(kPrefix)) return std::nullopt;
-		const auto digits = a_viewId.substr(kPrefix.size());
-		if (digits.empty()) return std::nullopt;
+		if (!a_viewId.starts_with(kPrismaViewPrefix)) return std::nullopt;
+		const auto digits = a_viewId.substr(kPrismaViewPrefix.size());
+		if (digits.empty() || digits.front() == '0') return std::nullopt;
 		std::uint64_t handle = 0;
 		const auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), handle);
 		if (ec != std::errc{} || ptr != digits.data() + digits.size() || handle == 0) {

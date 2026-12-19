@@ -45,6 +45,10 @@ namespace OSFUI::Skyrim
 			ID3D11DeviceContext* ctx{ nullptr };
 			ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
 			ID3D11DepthStencilView* dsv{ nullptr };
+			ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT]{};
+			UINT uavEnd{};
+			ID3D11Predicate* predicate{ nullptr };
+			BOOL predicateValue{};
 			D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
 			UINT numViewports{ D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE };
 			D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
@@ -64,14 +68,26 @@ namespace OSFUI::Skyrim
 			ID3D11ClassInstance* psInstances[256]{};
 			UINT psInstanceCount{ 256 };
 			ID3D11GeometryShader* gs{ nullptr };
+			ID3D11ClassInstance* gsInstances[256]{};
+			UINT gsInstanceCount{ 256 };
 			ID3D11HullShader* hs{ nullptr };
+			ID3D11ClassInstance* hsInstances[256]{};
+			UINT hsInstanceCount{ 256 };
 			ID3D11DomainShader* ds{ nullptr };
+			ID3D11ClassInstance* dsInstances[256]{};
+			UINT dsInstanceCount{ 256 };
 			ID3D11ShaderResourceView* psSrv0{ nullptr };
 			ID3D11SamplerState* psSampler0{ nullptr };
 
-			explicit D3D11StateGuard(ID3D11DeviceContext* a_ctx) : ctx(a_ctx)
+			D3D11StateGuard(ID3D11DeviceContext* a_ctx, UINT a_uavCount) : ctx(a_ctx), uavEnd(a_uavCount)
 			{
 				ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv);
+				if (uavEnd) {
+					ctx->OMGetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, uavEnd, uavs);
+					while (uavEnd && !uavs[uavEnd - 1]) --uavEnd;
+				}
+				ctx->GetPredication(&predicate, &predicateValue);
+				if (predicate) ctx->SetPredication(nullptr, FALSE);
 				ctx->RSGetViewports(&numViewports, viewports);
 				ctx->RSGetScissorRects(&numScissors, scissors);
 				ctx->OMGetBlendState(&blend, blendFactor, &sampleMask);
@@ -81,9 +97,9 @@ namespace OSFUI::Skyrim
 				ctx->IAGetPrimitiveTopology(&topology);
 				ctx->VSGetShader(&vs, vsInstances, &vsInstanceCount);
 				ctx->PSGetShader(&ps, psInstances, &psInstanceCount);
-				ctx->GSGetShader(&gs, nullptr, nullptr);
-				ctx->HSGetShader(&hs, nullptr, nullptr);
-				ctx->DSGetShader(&ds, nullptr, nullptr);
+				ctx->GSGetShader(&gs, gsInstances, &gsInstanceCount);
+				ctx->HSGetShader(&hs, hsInstances, &hsInstanceCount);
+				ctx->DSGetShader(&ds, dsInstances, &dsInstanceCount);
 				ctx->PSGetShaderResources(0, 1, &psSrv0);
 				ctx->PSGetSamplers(0, 1, &psSampler0);
 			}
@@ -91,7 +107,15 @@ namespace OSFUI::Skyrim
 			~D3D11StateGuard()
 			{
 				if (!ctx) return;
-				ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
+				if (uavEnd) {
+					// RTVs and pixel UAVs share slots. Preserve hidden UAV counters.
+					UINT rtCount = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
+					while (rtCount && !rtvs[rtCount - 1]) --rtCount;
+					ctx->OMSetRenderTargetsAndUnorderedAccessViews(
+						rtCount, rtvs, dsv, rtCount, uavEnd - rtCount, uavs + rtCount, nullptr);
+				} else {
+					ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
+				}
 				ctx->RSSetViewports(numViewports, viewports);
 				ctx->RSSetScissorRects(numScissors, scissors);
 				ctx->OMSetBlendState(blend, blendFactor, sampleMask);
@@ -101,12 +125,15 @@ namespace OSFUI::Skyrim
 				ctx->IASetPrimitiveTopology(topology);
 				ctx->VSSetShader(vs, vsInstances, vsInstanceCount);
 				ctx->PSSetShader(ps, psInstances, psInstanceCount);
-				ctx->GSSetShader(gs, nullptr, 0);
-				ctx->HSSetShader(hs, nullptr, 0);
-				ctx->DSSetShader(ds, nullptr, 0);
+				ctx->GSSetShader(gs, gsInstances, gsInstanceCount);
+				ctx->HSSetShader(hs, hsInstances, hsInstanceCount);
+				ctx->DSSetShader(ds, dsInstances, dsInstanceCount);
 				ctx->PSSetShaderResources(0, 1, &psSrv0);
 				ctx->PSSetSamplers(0, 1, &psSampler0);
 
+				if (predicate) ctx->SetPredication(predicate, predicateValue);
+				SafeRelease(predicate);
+				for (UINT i = 0; i < uavEnd; ++i) SafeRelease(uavs[i]);
 				for (auto*& rtv : rtvs) SafeRelease(rtv);
 				SafeRelease(dsv);
 				SafeRelease(blend);
@@ -118,8 +145,11 @@ namespace OSFUI::Skyrim
 				SafeRelease(ps);
 				for (UINT i = 0; i < psInstanceCount; ++i) SafeRelease(psInstances[i]);
 				SafeRelease(gs);
+				for (UINT i = 0; i < gsInstanceCount; ++i) SafeRelease(gsInstances[i]);
 				SafeRelease(hs);
+				for (UINT i = 0; i < hsInstanceCount; ++i) SafeRelease(hsInstances[i]);
 				SafeRelease(ds);
+				for (UINT i = 0; i < dsInstanceCount; ++i) SafeRelease(dsInstances[i]);
 				SafeRelease(psSrv0);
 				SafeRelease(psSampler0);
 			}
@@ -137,6 +167,7 @@ namespace OSFUI::Skyrim
 		ID3D11Device1* device1{ nullptr };
 		ID3D11Device5* device5{ nullptr };
 		ID3D11DeviceContext* context{ nullptr };
+		UINT omUavCount{};
 		ID3D11DeviceContext4* context4{ nullptr };
 
 		ID3D11VertexShader* vs{ nullptr };
@@ -364,7 +395,9 @@ namespace OSFUI::Skyrim
 			}
 			if (!ok) {
 				ReleaseRingLocked();
-				if (!pending->IsSharedMemory()) {
+				if (pending->IsSharedMemory()) {
+					frames->ReportRingFailure(pending->generation);
+				} else {
 					RequestFallbackLocked(transport == ActiveTransport::DxvkVulkanInterop ?
 						"DXVK Vulkan external-memory ring adoption failed" :
 						"D3D11 OpenSharedResource1/OpenSharedFence failed");
@@ -432,6 +465,9 @@ namespace OSFUI::Skyrim
 
 		impl.device = a_device;
 		impl.device->AddRef();
+		const auto level = a_device->GetFeatureLevel();
+		impl.omUavCount = level >= D3D_FEATURE_LEVEL_11_1 ? D3D11_1_UAV_SLOT_COUNT :
+			level >= D3D_FEATURE_LEVEL_11_0 ? D3D11_PS_CS_UAV_REGISTER_COUNT : 0;
 		impl.context = a_context;
 		impl.context->AddRef();
 		impl.transport = a_transport;
@@ -548,6 +584,14 @@ namespace OSFUI::Skyrim
 		return m_impl->visible.load(std::memory_order_acquire);
 	}
 
+	bool D3D11OverlayRenderer::RevealFrameReady(std::uint32_t a_width, std::uint32_t a_height) const
+	{
+		auto& impl = *m_impl;
+		std::scoped_lock lock(impl.drawMutex);
+		if (!impl.initialized || !impl.frames || !impl.RingReadyLocked()) return false;
+		return impl.frames->RevealReady(impl.activeGeneration, impl.ProducedSerialLocked(), a_width, a_height);
+	}
+
 	bool D3D11OverlayRenderer::PreparedFrameReady(std::uint32_t a_width, std::uint32_t a_height) const
 	{
 		auto& impl = *m_impl;
@@ -617,7 +661,7 @@ namespace OSFUI::Skyrim
 		}
 
 		{
-			D3D11StateGuard guard(impl.context);
+			D3D11StateGuard guard(impl.context, impl.omUavCount);
 			const D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(a_width), static_cast<float>(a_height), 0.0f, 1.0f };
 			const FLOAT blendFactor[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
 			impl.context->OMSetRenderTargets(1, &a_rtv, nullptr);
@@ -637,9 +681,8 @@ namespace OSFUI::Skyrim
 			impl.context->Draw(3, 0);
 			ID3D11ShaderResourceView* nullSrv = nullptr;
 			impl.context->PSSetShaderResources(0, 1, &nullSrv);
+			impl.TrackSubmissionLocked();
 		}
-
-		impl.TrackSubmissionLocked();
 
 		if (!impl.firstDrawLogged) {
 			impl.firstDrawLogged = true;

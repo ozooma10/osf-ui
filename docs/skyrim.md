@@ -47,7 +47,9 @@ dist/osk-ui/webview2/
 - Existing compiled SKSE mods built for Prisma UI load HTML views from `Data/PrismaUI/views/` and execute out-of-process in Chromium over OSK UI's D3D11/DXVK shared texture ring (no Ultralight DLLs required).
 - Toggle via `[Compat] PrismaCompat=true|false` in `Data/SKSE/Plugins/OSKUI.ini`.
 
-Prisma views stay hidden until navigation succeeds. A failed view retries after 2, 5 and 15 seconds. Exhausting those attempts invalidates its handle and leaves other views running. Focused Prisma pages receive gamepad button edges including LT and RT without synthetic navigation, Back or wheel events.
+Prisma views stay hidden until navigation succeeds. A failed view retries after 2, 5 and 15 seconds. Exhausting those attempts invalidates its handle and leaves other views running. The current view keeps focus and pause ownership until the replacement has loaded and OSK UI accepts the transfer. Focused Prisma pages receive gamepad button edges including LT and RT without synthetic navigation, Back or wheel events.
+
+OSK UI reserves `oskui/prisma-<handle>` for internal views. A mod named `prisma` can register ordinary views such as `prisma/v1` with compatibility enabled or disabled. If a plugin callback throws a C++ exception, OSK UI logs the callback type and view ID and continues processing notifications.
 
 ## Rendering & DXVK / Vulkan Interop
 
@@ -57,7 +59,7 @@ Both browser hosts render off-process into a D3D11 shared texture ring + shared 
 2. **DXVK zero-copy Vulkan interop (Windows DXVK / Community Shaders DXVK):** Detects DXVK via `IDXGIVkInteropDevice`, imports the browser host's D3D11 NT texture handles into `VkImage` (`VK_KHR_external_memory_win32`) and shared fence into a Vulkan timeline semaphore (`VK_KHR_external_semaphore_win32`), and copies VRAM→VRAM directly into a DXVK-backed `ID3D11Texture2D` before compositing.
 3. **SharedMemory fallback:** Automatically selected on Wine/Proton or if cross-API handle import fails, using the shared Win32 file-mapping frame ring (`preferSharedMemory=true` in `msg::Init`).
 
-If GPU import fails after startup, the game requests a new shared-memory ring from the running host. The host republishes its latest frame and subsequent connections start in shared-memory mode. Keep the plugin and browser host from the same build. The browser protocol is now version 11.
+If GPU import fails after startup, the game requests a new shared-memory ring from the running host. The host republishes its latest frame and subsequent connections start in shared-memory mode. If OSK UI cannot map the replacement or create its D3D11 resources, it discards frames from that ring and requests host recovery. Keep the plugin and browser host from the same build. The browser protocol is now version 11.
 
 Override transport behavior in `Data/SKSE/Plugins/OSKUI.ini` (`Transport=auto|d3d11|dxvk|shared-memory`, `DxvkVulkanInterop=true|false`).
 

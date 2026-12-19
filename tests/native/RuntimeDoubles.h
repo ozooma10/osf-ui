@@ -44,6 +44,7 @@ namespace RuntimeTest
         bool compositorFullscreen = false;
         bool pointerInput = false;
         bool preparedFrameReady = false;
+        bool revealFrameReady = false;
         bool gameDeviceHealthy = true;
         int rendererInitializations = 0;
         std::atomic_uint rendererShutdowns{}, rendererDestructions{};

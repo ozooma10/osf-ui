@@ -8,6 +8,13 @@
   let handler = receiver.get();
   let greeted = false;
 
+  // Bundled helpers can restart at q1 after a page-initiated reload. Keep
+  // their IDs local to this document, including for typed replies and errors.
+  const prefix = 'v1-' + (window.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)) + '-';
+  const requests = new Map();
+  const utf8 = new TextEncoder();
+  let sequence = 0;
+
   const hello = () => {
     if (greeted) return;
     greeted = true;
@@ -23,10 +30,23 @@
         const request = Object.hasOwn(message, 'requestId');
         message = { kind: request ? 'request' : 'send', name: payload.command, payload,
           ...(request ? { id: message.requestId } : {}) };
-        json = JSON.stringify(message);
+        if (!request) json = JSON.stringify(message);
       }
     }
     if (message && message.kind === 'send' && message.name === 'osfui.hello') return hello();
+    if (message?.kind === 'request') {
+      const id = message.id;
+      // Preserve malformed IDs for native rejection.
+      if (typeof id !== 'string' || !id.length || id.length > 64 || utf8.encode(id).length > 64)
+        return post(JSON.stringify(message));
+      const wireId = prefix + (++sequence);
+      // Native allows 64 in flight. Bound extra entries for lost messages.
+      if (requests.size >= 4096) requests.delete(requests.keys().next().value);
+      requests.set(wireId, id);
+      message.id = wireId;
+      try { return post(JSON.stringify(message)); }
+      catch (error) { requests.delete(wireId); throw error; }
+    }
     return post(json);
   };
 
@@ -35,6 +55,12 @@
       try { message = JSON.parse(json); } catch (_) { return handler(json); }
     } else if (message === undefined) return handler(json);
     if (message) {
+      if (message.kind === 'reply' || message.kind === 'error') {
+        const original = requests.get(message.id);
+        if (original === undefined) return;
+        requests.delete(message.id);
+        message.id = original;
+      }
       switch (message.kind) {
         case 'ready': message = { type: 'runtime.ready', payload: message.payload }; break;
         case 'event': message = { type: message.name, payload: message.payload }; break;

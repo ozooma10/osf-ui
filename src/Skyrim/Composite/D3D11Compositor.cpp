@@ -251,6 +251,11 @@ namespace OSFUI
 		// World Screens fullscreen surfaces are Starfield-only (OSFUI_WORLD_VIEWS=0 on Skyrim).
 	}
 
+	bool D3D11Compositor::RevealFrameReady(std::uint32_t a_width, std::uint32_t a_height) const
+	{
+		return m_impl->setupOk && m_impl->renderer.RevealFrameReady(a_width, a_height);
+	}
+
 	bool D3D11Compositor::PreparedFrameReady(std::uint32_t a_width, std::uint32_t a_height) const
 	{
 		return m_impl->setupOk && m_impl->renderer.PreparedFrameReady(a_width, a_height);

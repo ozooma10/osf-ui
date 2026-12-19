@@ -219,7 +219,24 @@ namespace
 		const float clearColor[4]{ 100.0f / 255.0f, 200.0f / 255.0f, 50.0f / 255.0f, 1.0f };
 		consumerDev.context->ClearRenderTargetView(rtv.Get(), clearColor);
 
-		// Bind distinctive sentinel viewport + topology to verify D3D11StateGuard restores them.
+		// A game predicate with no samples would discard the overlay draw. Preserve
+		// the predicate and an output UAV alongside the other game bindings.
+		ComPtr<ID3D11Predicate> predicate;
+		const D3D11_QUERY_DESC query{ D3D11_QUERY_OCCLUSION_PREDICATE, 0 };
+		CHECK(SUCCEEDED(consumerDev.device->CreatePredicate(&query, &predicate)));
+		consumerDev.context->Begin(predicate.Get());
+		consumerDev.context->End(predicate.Get());
+		consumerDev.context->SetPredication(predicate.Get(), FALSE);
+
+		auto uavDesc = rtDesc;
+		uavDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+		ComPtr<ID3D11Texture2D> output;
+		ComPtr<ID3D11UnorderedAccessView> uav;
+		CHECK(SUCCEEDED(consumerDev.device->CreateTexture2D(&uavDesc, nullptr, &output)));
+		CHECK(SUCCEEDED(consumerDev.device->CreateUnorderedAccessView(output.Get(), nullptr, &uav)));
+		const UINT uavSlot = consumerDev.device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_1 ? 12 : 1;
+		consumerDev.context->OMSetRenderTargetsAndUnorderedAccessViews(
+			1, rtv.GetAddressOf(), nullptr, uavSlot, 1, uav.GetAddressOf(), nullptr);
 		const D3D11_VIEWPORT sentinelVp{ 1.0f, 2.0f, 7.0f, 9.0f, 0.0f, 1.0f };
 		consumerDev.context->RSSetViewports(1, &sentinelVp);
 		consumerDev.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
@@ -228,7 +245,18 @@ namespace
 		CHECK(renderer.Composite(rtv.Get(), kW, kH));
 		CHECK(renderer.ActiveMode() == (a_failImport ? ActiveTransport::SharedMemory : a_rendererMode));
 
-		// Verify state guard restoration.
+		// Verify state guard restoration before lifting predication for readback.
+		ComPtr<ID3D11Predicate> restoredPredicate;
+		BOOL predicateValue = TRUE;
+		consumerDev.context->GetPredication(&restoredPredicate, &predicateValue);
+		CHECK(restoredPredicate.Get() == predicate.Get() && predicateValue == FALSE);
+		consumerDev.context->SetPredication(nullptr, FALSE);
+		ComPtr<ID3D11UnorderedAccessView> restoredUav;
+		ComPtr<ID3D11RenderTargetView> restoredRtv;
+		consumerDev.context->OMGetRenderTargetsAndUnorderedAccessViews(
+			1, &restoredRtv, nullptr, uavSlot, 1, &restoredUav);
+		CHECK(restoredRtv.Get() == rtv.Get() && restoredUav.Get() == uav.Get());
+		consumerDev.context->OMSetRenderTargets(0, nullptr, nullptr);
 		D3D11_VIEWPORT restoredVp{};
 		UINT vpCount = 1;
 		consumerDev.context->RSGetViewports(&vpCount, &restoredVp);
@@ -311,6 +339,51 @@ namespace
 
 		renderer.Update();
 		CHECK(!fallbackReason.empty());
+		CHECK(consumer->TakeSharedMemoryRequest());
+		CHECK(!consumer->TakeRingFailure());
+
+		// A valid descriptor can still fail MapViewOfFile. The host already
+		// downgraded, so requesting the same transport again cannot recover.
+		consumer->SetPresentation(1, true);
+		renderer.SetVisible(true);
+		consumer->BeginPreparation();
+		SharedRingDesc replacement{};
+		replacement.width = replacement.height = 16;
+		replacement.slotCount = 3;
+		replacement.slotBytes = 1024;
+		replacement.rowPitch = 64;
+		HANDLE mapping = ::CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 3072, nullptr);
+		CHECK(mapping);
+		CHECK(::DuplicateHandle(::GetCurrentProcess(), mapping, ::GetCurrentProcess(),
+			&replacement.sharedMemory, SECTION_QUERY, FALSE, 0));
+		CHECK(replacement.HasValidSharedMemoryLayout());
+		consumer->AnnounceRing(replacement);
+		using Result = OSFUI::SharedFrameState::PublishResult;
+		CHECK(consumer->Publish(0, 42, 16, 16, 1) == Result::Accepted);
+		const auto failed = consumer->Latest();
+		CHECK(failed.has_value());
+		const auto failedGeneration = failed.value_or(OSFUI::FrameBufferView{}).ringGeneration;
+		renderer.Update();
+		CHECK(!consumer->Latest() && !renderer.PreparedFrameReady(16, 16));
+		CHECK(!renderer.RevealFrameReady(16, 16));
+		CHECK(!consumer->TakeSharedMemoryRequest());
+		CHECK(consumer->TakeRingFailure());
+		CHECK(consumer->Publish(1, 43, 16, 16, 1) == Result::Discarded);
+		renderer.Update();
+		CHECK(!consumer->TakeRingFailure());
+
+		// A fresh host can present again. A late failure for the old ring must
+		// never invalidate a replacement or restart the new host.
+		consumer->Disconnect();
+		replacement.sharedMemory = mapping;
+		consumer->AnnounceRing(replacement);
+		CHECK(consumer->Publish(0, 1, 16, 16, 1) == Result::Accepted);
+		consumer->ReportRingFailure(failedGeneration);
+		renderer.Update();
+		CHECK(consumer->Latest() && renderer.PreparedFrameReady(16, 16));
+		CHECK(renderer.RevealFrameReady(16, 16));
+		CHECK(!consumer->TakeRingFailure());
+		consumer->EndPreparation(true);
 		renderer.Shutdown();
 	}
 }

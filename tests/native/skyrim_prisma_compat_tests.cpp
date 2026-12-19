@@ -4,6 +4,8 @@
 #include <optional>
 #include <string>
 
+#include "Core/Ids.h"
+#include "Render/BrowserNotifications.h"
 #include "Skyrim/Prisma/PrismaAPI.h"
 #include "Skyrim/Prisma/PrismaCompatService.h"
 #include "Skyrim/Prisma/PrismaControlMap.h"
@@ -26,16 +28,26 @@ namespace
 		std::string id;
 		std::string invokeId;
 		int shown{}, focused{};
-		void InstantiatePrismaView(const OSFUI::ViewManifest& manifest) override { id = manifest.id; }
-		void SetViewHidden(std::string_view, bool hidden) override { if (!hidden) ++shown; }
-		void FocusPrismaView(std::string_view, bool pause, bool disable) override
+		OSFUI::ViewPresentationController policy;
+		void InstantiatePrismaView(const OSFUI::ViewManifest& manifest) override
+		{
+			id = manifest.id;
+			policy.AddInstantiated({ .id = id, .kind = manifest.kind, .capturesInput = false, .prisma = manifest.prisma });
+		}
+		void SetViewHidden(std::string_view view, bool hidden) override
+		{
+			if (hidden) policy.Close(view);
+			else { ++shown; policy.Open(view); }
+		}
+		bool FocusPrismaView(std::string_view view, bool pause, bool disable) override
 		{
 			assert(pause && disable);
 			++focused;
+			return policy.FocusPrismaView(view, pause, disable);
 		}
-		void UnfocusPrismaView(std::string_view) override {}
+		void UnfocusPrismaView(std::string_view view) override { policy.UnfocusPrismaView(view); }
 		void SetViewOrder(std::string_view, int) override {}
-		void DestroyPrismaView(std::string_view) override {}
+		void DestroyPrismaView(std::string_view view) override { policy.RemoveInstantiated(view); }
 		void PostToWeb(std::string_view, std::string_view payload) override
 		{
 			const auto msg = nlohmann::json::parse(payload);
@@ -53,6 +65,8 @@ namespace
 		auto& service = PrismaCompatService::Get();
 		Host host;
 		assert(!service.Interface(PRISMA_UI_API::InterfaceVersion::V2));
+		assert(OSFUI::Ids::IsValidQualifiedViewId("prisma/v1"));
+		assert(!service.HandleWebMessage("prisma/v1", R"({"kind":"send","name":"osfui.hello"})"));
 		assert(!service.CreateView("mod/main.html", nullptr));
 		service.SetEnabled(true);
 		static int ready = 0;
@@ -62,6 +76,11 @@ namespace
 		service.SyncActiveFocus(std::nullopt);
 		assert(!host.id.empty() && !host.shown && !host.focused);
 		const auto id = host.id;
+		assert(!OSFUI::Ids::IsValidQualifiedViewId(id)); // reserved in Skyrim manifests
+		assert(!service.HandleWebMessage("prisma/v1", R"({"kind":"prisma.ready"})"));
+		assert(!service.RetryManifest("prisma/v1"));
+		service.ForgetFailedView("prisma/v1");
+		assert(service.IsValid(view) && ready == 0);
 		service.HandleWebMessage(id, R"({"kind":"prisma.ready"})");
 		service.Pump(host);
 		assert(ready == 1 && !host.shown);
@@ -172,6 +191,97 @@ namespace
 		assert(vft[21] != vft[22]);
 	}
 
+	void TestFocusTransfer()
+	{
+		using namespace OSFUI::Skyrim;
+		auto& service = PrismaCompatService::Get();
+		Host host;
+		const auto tick = [&] {
+			service.Pump(host);
+			service.SyncActiveFocus(host.policy.ActiveMenu());
+		};
+		const auto first = service.CreateView("first/index.html", nullptr);
+		const auto firstId = PrismaViewIdForHandle(first);
+		tick();
+		service.OnViewLoad(firstId, false);
+		assert(service.Focus(first, true, true));
+		tick();
+		assert(service.HasFocus(first) && host.policy.DesiredPause());
+
+		const auto second = service.CreateView("second/index.html", nullptr);
+		const auto secondId = PrismaViewIdForHandle(second);
+		assert(service.Focus(second, true, true));
+		tick();
+		assert(service.HasFocus(first) && !service.HasFocus(second));
+		service.OnViewLoad(secondId, true);
+		host.policy.Close(secondId);
+		tick();
+		assert(service.HasFocus(first) && host.policy.ActiveMenu() == firstId);
+		service.Unfocus(first);
+		tick();
+		assert(!host.policy.DesiredCapture() && !host.policy.DesiredPause() && !service.HasAnyActiveFocus());
+
+		assert(service.Focus(first, true, true));
+		tick();
+		assert(service.RetryManifest(secondId));
+		assert(service.Focus(second, true, true));
+		service.OnViewLoad(secondId, false); // same tick, Show must precede Focus
+		tick();
+		assert(!service.HasFocus(first) && service.HasFocus(second));
+		assert(host.policy.ActiveMenu() == secondId);
+
+		// Presentation can refuse an otherwise loaded view. A failed
+		// transfer leaves the owner unchanged and the target retryable.
+		host.policy.Close(firstId);
+		assert(service.Focus(first, true, true));
+		service.Pump(host);
+		assert(!service.HasFocus(first) && service.HasFocus(second));
+		assert(host.policy.ActiveMenu() == secondId);
+		assert(host.policy.Open(firstId) && service.Focus(first, true, true));
+		tick();
+		assert(service.HasFocus(first) && !service.HasFocus(second));
+		service.Destroy(first);
+		service.Destroy(second);
+		tick();
+		assert(!host.policy.DesiredCapture() && !host.policy.DesiredPause());
+	}
+
+	void TestCallbackIsolation()
+	{
+		using namespace OSFUI::Skyrim;
+		auto& service = PrismaCompatService::Get();
+		Host host;
+		static int calls = 0;
+		const auto view = service.CreateView("throws/index.html", [](std::uint64_t) { ++calls; throw 1; });
+		service.RegisterJSListener(view, "fail", [](const char*) { ++calls; throw 2; });
+		service.RegisterConsoleCallback(view, [](std::uint64_t, PRISMA_UI_API::ConsoleMessageLevel, const char*) { ++calls; throw 3; });
+		service.Invoke(view, "42", [](const char*) { ++calls; throw 4; });
+		service.Pump(host);
+		const auto id = host.id;
+		OSFUI::BrowserNotifications queue;
+		using Kind = OSFUI::BrowserNotification::Kind;
+		assert(queue.Push({ .kind = Kind::Web, .view = id, .text = R"({"kind":"prisma.ready"})" }));
+		assert(queue.Push({ .kind = Kind::Web, .view = id, .text = R"({"kind":"prisma.call","name":"fail"})" }));
+		assert(queue.Push({ .kind = Kind::Console, .view = id, .text = "test" }));
+		const auto result = nlohmann::json{ { "kind", "prisma.invokeResult" }, { "id", host.invokeId } }.dump();
+		assert(queue.Push({ .kind = Kind::Web, .view = id, .text = result }));
+		assert(queue.Push({ .kind = Kind::Load, .view = "other/hud" }));
+		assert(queue.Push({ .kind = Kind::Dead }));
+		int lifecycle = 0;
+		for (const auto& event : queue.TakeBatch()) {
+			if (event.kind == Kind::Web) assert(service.HandleWebMessage(event.view, event.text));
+			else if (event.kind == Kind::Console) service.HandleConsole(event.view, 0, event.text, false);
+			else ++lifecycle;
+		}
+		assert(lifecycle == 2 && calls == 4);
+		assert(service.HandleWebMessage(id, result) && calls == 4); // one-shot even on exception
+		service.OnViewLoad(id, true);
+		service.OnViewLoad(id, false); // fallback DOM ready callback
+		assert(calls == 5);
+		service.Destroy(view);
+		service.Pump(host);
+	}
+
 	void TestPathNormalization()
 	{
 		using namespace OSFUI::Skyrim;
@@ -187,48 +297,50 @@ namespace
 		assert(!NormalizePrismaHtmlPath("../escape.html").has_value());
 		assert(!NormalizePrismaHtmlPath("mod/%2e%2e/escape.html").has_value());
 
-		assert(PrismaViewIdForHandle(42) == "prisma/v42");
-		assert(ParsePrismaHandleFromViewId("prisma/v42") == std::optional<std::uint64_t>(42u));
-		assert(!ParsePrismaHandleFromViewId("prisma/v0").has_value());
+		assert(PrismaViewIdForHandle(42) == "oskui/prisma-42");
+		assert(ParsePrismaHandleFromViewId("oskui/prisma-42") == std::optional<std::uint64_t>(42u));
+		assert(!ParsePrismaHandleFromViewId("oskui/prisma-0"));
+		assert(!ParsePrismaHandleFromViewId("oskui/prisma-042"));
+		assert(!ParsePrismaHandleFromViewId("prisma/v42"));
 		assert(!ParsePrismaHandleFromViewId("mymod/hud").has_value());
 	}
 
 	void TestPresentationVisibilityFocusAndOrder()
 	{
 		OSFUI::ViewPresentationController ctrl;
-		ctrl.AddInstantiated({ .id = "prisma/v1", .kind = OSFUI::ViewKind::Hud, .capturesInput = false, .pausesGame = false, .order = 5, .prisma = true });
-		ctrl.AddInstantiated({ .id = "prisma/v2", .kind = OSFUI::ViewKind::Hud, .capturesInput = false, .pausesGame = false, .order = 2, .prisma = true });
+		ctrl.AddInstantiated({ .id = "oskui/prisma-1", .kind = OSFUI::ViewKind::Hud, .capturesInput = false, .pausesGame = false, .order = 5, .prisma = true });
+		ctrl.AddInstantiated({ .id = "oskui/prisma-2", .kind = OSFUI::ViewKind::Hud, .capturesInput = false, .pausesGame = false, .order = 2, .prisma = true });
 
-		assert(ctrl.Open("prisma/v1"));
-		assert(ctrl.Open("prisma/v2"));
-		assert(ctrl.SetOrder("prisma/v2", 12));
+		assert(ctrl.Open("oskui/prisma-1"));
+		assert(ctrl.Open("oskui/prisma-2"));
+		assert(ctrl.SetOrder("oskui/prisma-2", 12));
 
 		// Cannot focus a hidden Prisma view
-		ctrl.Close("prisma/v2");
-		assert(!ctrl.FocusPrismaView("prisma/v2", true, false));
-		assert(ctrl.Open("prisma/v2"));
+		ctrl.Close("oskui/prisma-2");
+		assert(!ctrl.FocusPrismaView("oskui/prisma-2", true, false));
+		assert(ctrl.Open("oskui/prisma-2"));
 
 		// Focus with disableFocusMenu=true still captures input without OSKUI_FocusMenu
-		assert(ctrl.FocusPrismaView("prisma/v1", true, true));
+		assert(ctrl.FocusPrismaView("oskui/prisma-1", true, true));
 		assert(ctrl.ActiveView() != nullptr);
-		assert(ctrl.ActiveView()->id == "prisma/v1");
+		assert(ctrl.ActiveView()->id == "oskui/prisma-1");
 		assert(ctrl.DesiredCapture());
 		assert(ctrl.DesiredPause());
 		assert(!ctrl.ActiveView()->useFocusMenu);
 
-		// Unfocus releases capture/pause but keeps prisma/v1 visible as a HUD layer
-		assert(ctrl.UnfocusPrismaView("prisma/v1"));
+		// Unfocus releases capture/pause but keeps oskui/prisma-1 visible as a HUD layer
+		assert(ctrl.UnfocusPrismaView("oskui/prisma-1"));
 		assert(ctrl.ActiveView() == nullptr);
 		assert(!ctrl.DesiredCapture());
 		assert(!ctrl.DesiredPause());
-		assert(ctrl.IsOpen("prisma/v1"));
-		assert(ctrl.IsOpen("prisma/v2"));
+		assert(ctrl.IsOpen("oskui/prisma-1"));
+		assert(ctrl.IsOpen("oskui/prisma-2"));
 
 		const auto layers = ctrl.DesiredLayers();
 		assert(layers.size() == 2u);
 		for (const auto& layer : layers) {
 			assert(!layer.hidden);
-			if (layer.id == "prisma/v2") assert(layer.z == 12);
+			if (layer.id == "oskui/prisma-2") assert(layer.z == 12);
 		}
 	}
 
@@ -248,6 +360,8 @@ namespace
 int main()
 {
 	TestColdOpenAndRecovery();
+	TestFocusTransfer();
+	TestCallbackIsolation();
 	TestVtableSlotsMatchPrismaUi151Abi();
 	TestPathNormalization();
 	TestPresentationVisibilityFocusAndOrder();

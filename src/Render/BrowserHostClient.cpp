@@ -52,6 +52,7 @@ namespace OSFUI
 		std::string            language;  // Resolved before Start; immutable while the worker runs.
 		std::uint32_t          adapterLuidLow{ 0 }, adapterLuidHigh{ 0 };
 		bool                   adapterLuidKnown{ false };
+		bool                   retryWithSharedMemory{ false };  // Set before the replacement worker starts.
 
 		WebMessageHandler       onWebMessage;
 		LoadHandler             onLoad;
@@ -405,7 +406,7 @@ namespace OSFUI
 					.language = language,
 					.adapterLuidLow = adapterLuidLow,
 					.adapterLuidHigh = adapterLuidHigh,
-					.preferSharedMemory = PrefersSharedMemoryTransport(),
+					.preferSharedMemory = retryWithSharedMemory || PrefersSharedMemoryTransport(),
 				}));
 				addBootstrap(ToJson(msg::Viewport{
 					.width = viewportWidth,
@@ -592,7 +593,7 @@ namespace OSFUI
 					value.kind != Notify::Kind::Log && !IsRunning()) continue;
 				switch (value.kind) {
 				case Notify::Kind::Back:
-					if (onBack) onBack(value.view, value.presentationEpoch);
+					if (onBack && value.session == GameSession::Current()) onBack(value.view, value.presentationEpoch);
 					break;
 				case Notify::Kind::Web:
 					{
@@ -601,7 +602,11 @@ namespace OSFUI
 							std::scoped_lock lock(stateMutex);
 							knownView = FindView(value.view) != nullptr;
 						}
-						if (onWebMessage && knownView) onWebMessage(value.view, value.text);
+						if (onWebMessage && knownView) {
+							value.DispatchWeb(onWebMessage, [this](std::string_view view, std::string_view reply) {
+								EnqueueWire(msg::EncodePostWeb(view, reply), {}, false);
+							});
+						}
 					}
 					break;
 				case Notify::Kind::Load:
@@ -891,6 +896,13 @@ namespace OSFUI
 		}
 		// Tick thread, even while hidden. Release unused frames now; wait for GPU reads on recorded frames.
 		if (m_impl->IsRunning()) {
+			if (m_impl->frames->TakeRingFailure()) {
+				// Release capture and pause via bounded recovery. Avoid repeating
+				// a failed GPU import on the replacement host.
+				m_impl->retryWithSharedMemory = true;
+				m_impl->SignalDead("failed to adopt the browser frame ring");
+				return;
+			}
 			if (m_impl->frames->TakeSharedMemoryRequest()) {
 				m_impl->Send(ToJson(msg::UseSharedMemory{}));
 			}

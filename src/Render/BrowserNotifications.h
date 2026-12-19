@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Core/GameSession.h"
+#include "Core/Json.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <deque>
@@ -20,6 +23,30 @@ namespace OSFUI
 		int            code{};
 		std::uint32_t  unsignedCode{};
 		std::uint64_t  presentationEpoch{};
+		std::uint64_t  session{ GameSession::Current() };
+
+		void DispatchWeb(auto&& a_deliver, auto&& a_reply) const
+		{
+			if (session != GameSession::Current()) {
+				// A surviving page still needs its handshake. Never run an old
+				// command against the replacement world, even in a local batch.
+				const auto message = Json::Parse(text);
+				if (!message || !message->is_object()) return;
+				const auto type = Json::Get(*message, "kind", "");
+				if (type == "request") {
+					const auto id = Json::Get(*message, "id", "");
+					if (!id.empty() && id.size() <= 64) {
+						a_reply(view, Json::Dump({ { "kind", "error" }, { "id", id },
+							{ "payload", { { "code", "game-load" }, { "message", "the request was canceled by a game load" } } } }));
+					}
+					return;
+				}
+				const bool hello = type == "send" && Json::Get(*message, "name", "") == "osfui.hello";
+				if (!hello && type != "prisma.created" && type != "prisma.ready") return;
+			}
+			a_deliver(view, text);
+		}
+
 		std::size_t Bytes() const { return view.size() + text.size() + detail.size(); }
 		bool Terminal() const { return kind == Kind::Fatal || kind == Kind::Dead; }
 		bool Diagnostic() const { return kind == Kind::Console || kind == Kind::Log; }
@@ -48,7 +75,7 @@ namespace OSFUI
 		{
 			std::scoped_lock lock(mutex);
 			std::deque<BrowserNotification> local;
-			if (notifications.empty()) return local;
+			if (notifications.empty() || GameSession::ResetPending()) return local;
 			const auto notificationBytes = functional.bytes + diagnostic.bytes + terminal.bytes;
 			// Under pressure consume a quarter of the pending work, within a hard per-tick
 			// limit. Several overlay views share one host but have independent admission rates.

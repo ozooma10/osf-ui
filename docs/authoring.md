@@ -144,6 +144,10 @@ osfui.state.on("credits", (v) => render(v));                // replays the curre
 counts, lists, flags. Each new or reloaded page gets the latest value replayed, so
 it's never missing. Use events only for momentary things like "play a sound" or
 "flash this row". An event that arrives while no page is open is lost.
+A reload discards events queued for the previous document. A late reply to a
+request from that document cannot resolve a request from its replacement.
+This also applies to bundled 1.x helpers that reuse request IDs after a reload.
+The browser bridge restores the helper's original ID when it delivers a reply.
 
 **Names.** A page's call to `"equip"` looks up `"<your-mod>.equip"` first, then
 `"equip"` as written. Register endpoints under your mod and call them with the short
@@ -154,8 +158,10 @@ are reserved.
 
 **Errors.** A failed `request` rejects with an `Error` that has a `code`. The codes
 are your own `Reject` codes, or `timeout` (10 s by default; `{ timeoutMs: 0 }`
-disables it), `game-load` (a save loaded while the request was in flight),
+disables it), `game-load` (a save loaded while the request was queued or in flight),
 `no-bridge`, `wrong-endpoint-kind`, `invalid-payload`, or `papyrus-unavailable`. Failures are also printed to the page console.
+On a game load, the runtime discards queued commands from the old session.
+It still accepts the page's startup greeting so a surviving view can reconnect.
 
 **Limits.** Each page message can be at most 64 KiB, and a page can send at most 128
 messages per second. Native events and state can be up to 1 MiB each.
