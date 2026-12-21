@@ -16,14 +16,14 @@ namespace
 		using OSFUI::GameSession;
 		OSFUI::BrowserNotifications queue;
 		for (int i = 0; i < 32; ++i) CHECK(queue.Push({ .text = "earlier" }));
-		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"request","id":"old","name":"change","payload":{}})" }));
-		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"send","name":"change","payload":{}})" }));
-		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"send","name":"osfui.hello","payload":{}})" }));
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"request","id":"old","name":"change","payload":{}})", .session = GameSession::Current() }));
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"send","name":"change","payload":{}})", .session = GameSession::Current() }));
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"send","name":"osfui.hello","payload":{}})", .session = GameSession::Current() }));
 		CHECK(queue.TakeBatch().size() == 32); // the old command misses this tick's budget
 
 		const auto vm = GameSession::Advance();
 		const auto loaded = GameSession::Advance();
-		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"request","id":"new","name":"change","payload":{}})" }));
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"request","id":"new","name":"change","payload":{}})", .session = GameSession::Current() }));
 		GameSession::Acknowledge(vm);
 		CHECK(queue.TakeBatch().empty()); // a second reset raced the first tick
 		GameSession::Acknowledge(loaded);
@@ -49,10 +49,18 @@ namespace
 		CHECK(calls == 1 && cancellations == 1 && greetings == 1);
 
 		// Reset after TakeBatch but before dispatch must also retire the request.
-		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"request","id":"old","name":"change","payload":{}})" }));
+		CHECK(queue.Push({ .view = "mod/hud", .text = R"({"kind":"request","id":"old","name":"change","payload":{}})", .session = GameSession::Current() }));
 		auto local = queue.TakeBatch();
-		GameSession::Acknowledge(GameSession::Advance());
-		for (auto& item : local) item.DispatchWeb(deliver, cancel);
+		const auto next = GameSession::Advance();
+		CHECK(!local.front().DispatchWeb(deliver, cancel));
+		CHECK(cancellations == 1);
+		queue.DeferBatch(std::move(local));
+		CHECK(queue.Push({ .kind = Notify::Kind::Load, .view = "mod/hud" }));
+		CHECK(queue.TakeBatch().empty());
+		GameSession::Acknowledge(next);
+		for (auto& item : queue.TakeBatch()) CHECK(item.DispatchWeb(deliver, cancel));
+		const auto remaining = queue.TakeBatch();
+		CHECK(remaining.size() == 1 && remaining.front().kind == Notify::Kind::Load);
 		CHECK(calls == 1 && cancellations == 2);
 	}
 

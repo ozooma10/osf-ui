@@ -18,6 +18,8 @@ OSF UI **2.1.1** supports 2 different backends, WebView2 and CEF. See [Runtime](
 
 There are 2 different backend editions for OSFUI: Webview2 (recommended), and CEF.
 
+Install the plugin, browser host and shared web helper together. Browser protocol 13 waits for each surviving page to acknowledge a game load before accepting commands for the new save.
+
 Both editions require SFSE, Address Library, and OSF Settings 1.3.1 or a compatible newer release.
 
 | Edition | Recommendation | Browser requirement |

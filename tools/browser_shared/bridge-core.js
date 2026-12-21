@@ -15,6 +15,23 @@
   });
   bridge.postMessage = json => post(String(json));
   listen(json => {
+    // This callback runs after the previous JS task and its microtasks.
+    // Acknowledge on the same ordered channel as page commands. The reset
+    // itself is synchronous, so its subscribers can immediately send fresh work.
+    if (typeof json === 'string' && json.startsWith('__osfui.session:')) {
+      post(json);
+      json = '{"kind":"sessionReset"}';
+      if (typeof handler !== 'function') {
+        // The SDK has no cache yet. Do not replay retired state when it attaches.
+        for (let i = pending.length - 1; i >= 0; --i) {
+          try {
+            const old = JSON.parse(pending[i]);
+            if (old?.kind === 'event' || (old?.kind === 'state' && old.sessionScoped)) pending.splice(i, 1);
+          } catch (_) {}
+        }
+        return;
+      }
+    }
     let m;
     try {
       m = JSON.parse(json);

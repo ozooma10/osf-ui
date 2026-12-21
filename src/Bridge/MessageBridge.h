@@ -72,22 +72,24 @@ namespace OSFUI
 		void RespondTo(DeferToken a_token, const nlohmann::json& a_payload);
 		void RespondJsonTo(DeferToken a_token, std::string_view a_payloadJson);
 		void RejectTo(DeferToken a_token, std::string_view a_code, std::string_view a_message = {});
-		// Settles every deferred request with the same error (e.g. game load).
+		// Retire outstanding requests, queued script events after page invalidation.
+		void ResetSession();
+		// Settles every deferred request with the same error.
 		void RejectAll(std::string_view a_code, std::string_view a_message = {});
 
 		// Queued until hello, so events sent before first paint still arrive.
 		void Emit(std::string_view a_viewId, std::string_view a_name, const nlohmann::json& a_payload);
 		void EmitJson(std::string_view a_viewId, std::string_view a_name, std::string_view a_payloadJson);
-		void Emit(const std::unordered_set<std::string>& a_viewIds, std::string_view a_name, const nlohmann::json& a_payload);
-		void EmitJson(const std::unordered_set<std::string>& a_viewIds, std::string_view a_name, std::string_view a_payloadJson);
+		void Emit(const std::unordered_set<std::string>& a_viewIds, std::string_view a_name, const nlohmann::json& a_payload, bool a_sessionScoped = false);
+		void EmitJson(const std::unordered_set<std::string>& a_viewIds, std::string_view a_name, std::string_view a_payloadJson, bool a_sessionScoped = false);
 
 		// Keep the latest value; pages receive it through replay after hello.
 		void PublishState(std::string_view a_viewId, std::string_view a_mod, std::string_view a_key,
-			const nlohmann::json& a_value);
+			const nlohmann::json& a_value, bool a_sessionScoped = false);
 		void PublishJsonState(std::string_view a_viewId, std::string_view a_mod, std::string_view a_key,
 			std::string_view a_valueJson);
 		void PublishState(const std::unordered_set<std::string>& a_viewIds, std::string_view a_mod,
-			std::string_view a_key, const nlohmann::json& a_value);
+			std::string_view a_key, const nlohmann::json& a_value, bool a_sessionScoped = false);
 
 		// Hold events until the document says hello.
 		void OnViewCreated(std::string_view a_viewId);
@@ -114,16 +116,22 @@ namespace OSFUI
 			std::string                           name;
 			std::chrono::steady_clock::time_point deadline;
 		};
+		struct QueuedEvent
+		{
+			std::string encoded;
+			bool sessionScoped;
+		};
+
 		struct Gate
 		{
 			// State opens during replay, events after, so replay cannot overtake the backlog.
 			bool                    greeted{ false };     // state may flow
 			bool                    eventsOpen{ false };  // events may flow
-			std::deque<std::string> queued;               // encoded event envelopes
+			std::deque<QueuedEvent> queued;
 		};
 
 		[[nodiscard]] static std::string EncodeEvent(std::string_view a_name, std::string_view a_payloadJson);
-		[[nodiscard]] static std::string EncodeState(std::string_view a_mod, std::string_view a_key, std::string_view a_valueJson);
+		[[nodiscard]] static std::string EncodeState(std::string_view a_mod, std::string_view a_key, std::string_view a_valueJson, bool a_sessionScoped = false);
 		[[nodiscard]] static std::string EncodeReply(std::string_view a_requestId, std::string_view a_payloadJson);
 		[[nodiscard]] static std::string EncodeError(std::string_view a_requestId, std::string_view a_code, std::string_view a_message);
 
@@ -139,7 +147,7 @@ namespace OSFUI
 		void DispatchRequest(const std::string& a_name, const std::string& a_id, const nlohmann::json& a_payload);
 		void DeliverState(std::string_view a_viewId, std::string_view a_mod, std::string_view a_key, std::string_view a_encoded);
 		void SendReady(std::string_view a_viewId);
-		void DeliverEvent(std::string_view a_viewId, const std::string& a_encoded, std::string_view a_name);
+		void DeliverEvent(std::string_view a_viewId, const std::string& a_encoded, std::string_view a_name, bool a_sessionScoped = false);
 		void NoteTracedReply(std::string_view a_what);
 		// No reply channel: logged, reported and traced.
 		void RejectInvalid(std::string_view a_viewId, std::string_view a_message, const nlohmann::json& a_detail = {});

@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const modern = fs.readFileSync('web/osfui.js', 'utf8');
 const source = fs.readFileSync('src/Compat/V1/web/osfui.js', 'utf8');
 const core = fs.readFileSync('tools/browser_shared/bridge-core.js', 'utf8');
 const shim = core + fs.readFileSync('tools/webview2_host/scripts/bridge-shim.js', 'utf8');
@@ -25,6 +26,34 @@ function injectedBridge(legacy = true, globals = {}, cef = false) {
 }
 
 for (const cef of [false, true]) {
+  for (const legacy of [false, true]) {
+    test(`${cef ? 'CEF' : 'WebView2'} ${legacy ? 'legacy' : 'modern'} page retires only script state on load`, () => {
+      const { context, api, receive } = injectedBridge(legacy, {}, cef);
+      vm.runInContext(legacy ? source : modern, context);
+      receive({ kind: 'ready', payload: { mod: 'acme' } });
+      const state = legacy ? api.data : api.state;
+      const publish = (key, value, sessionScoped) =>
+        receive({ kind: 'state', mod: 'acme', key, value, sessionScoped });
+      publish('formId', 42, true);
+      publish('shared', 1, true);
+      publish('SHARED', 2, false);
+      publish('native', 3, false);
+      const seen = [];
+      state.on('formid', value => seen.push([value, state.get('acme/formid')]));
+      receive({ kind: 'sessionReset' });
+      receive({ kind: 'sessionReset' });
+      assert.deepEqual(seen, [[42, legacy ? undefined : 42], [null, undefined]]);
+      assert.equal(state.get('FORMID'), undefined);
+      assert.equal(state.get('shared'), 2);
+      assert.equal(state.get('native'), 3);
+      const replay = [];
+      state.on('formId', value => replay.push(value));
+      assert.deepEqual(replay, []);
+      publish('formId', 84, true);
+      assert.deepEqual(replay, [84]);
+    });
+  }
+
   test(`${cef ? 'CEF' : 'WebView2'} bundled helper reusing q1 after reload ignores previous replies and errors`, () => {
     const open = () => {
       const { api, sent, receive } = injectedBridge(true, {}, cef);

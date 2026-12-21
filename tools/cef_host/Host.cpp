@@ -542,6 +542,14 @@ namespace osfui::cefhost
         {
             const auto type = Json::Get(raw, "type", "");
             if (type == msg::Init::kType) return; // consumed before CefInitialize
+            if (type == msg::SetSession::kType) {
+                init.session = msg::FromJson<msg::SetSession>(raw).session;
+                for (auto& [id, view] : views) {
+                    auto marker = view->pendingWeb.BeginSession(init.session);
+                    if (!view->pendingWeb.AwaitingCommit()) view->Deliver(std::move(marker));
+                }
+                return;
+            }
             if (type == msg::Navigate::kType) { Navigate(msg::FromJson<msg::Navigate>(raw)); return; }
             if (type == msg::Resize::kType) {
                 const auto value = msg::FromJson<msg::Resize>(raw);
@@ -605,11 +613,12 @@ namespace osfui::cefhost
             else if (type == msg::PostWeb::kType) view->Deliver(msg::FromJson<msg::PostWeb>(raw).json);
             else if (type == msg::Back::kType) {
                 const auto value = msg::FromJson<msg::Back>(raw);
+                if (value.session != init.session) return;
                 if (view->popupShown && view->browser) {
                     CefKeyEvent escape; escape.windows_key_code = VK_ESCAPE;
                     escape.type = KEYEVENT_RAWKEYDOWN; view->browser->GetHost()->SendKeyEvent(escape);
                     escape.type = KEYEVENT_KEYUP; view->browser->GetHost()->SendKeyEvent(escape);
-                } else Send(msg::ToJson(msg::BackUnhandled{ .view = view->id, .presentationEpoch = value.presentationEpoch }));
+                } else Send(msg::ToJson(msg::BackUnhandled{ .view = view->id, .presentationEpoch = value.presentationEpoch, .session = value.session }));
             } else if (type == msg::DestroyView::kType) {
                 view->ReleaseInput(); view->closing = true; view->hidden = true;
                 view->ClearSurfaces();
@@ -1024,12 +1033,13 @@ namespace osfui::cefhost
         };
         if (!admitted(pageGate.AdmitSize(payload.size()))) return true;
         if (message->GetName() == "osfui.post") {
+            if (pendingWeb.ConsumeSessionAck(payload)) return true;
             // Reveal replies stay outside the rate window: CEF has no reveal
             // timeout, so a chatty page must not starve its own reveal sentinel.
             if (!admitted(pageGate.AdmitRate(GetTickCount64()))) return true;
             // A trusted document can greet and receive its replay before OnLoadEnd.
             if (!webMessagesReady && msg::IsPageGreeting(payload)) EnableWebMessages();
-            owner.SendWire(msg::EncodeWebMessage(id, payload), {});
+            owner.SendWire(msg::EncodeWebMessage(id, payload, pendingWeb.Session(owner.init.session)), {});
         } else if (message->GetName() == "osfui.reveal") {
             if (!hidden && loaded && payload == std::to_string(reveal.Token()) && reveal.Sentinel())
                 InvalidateForReveal();

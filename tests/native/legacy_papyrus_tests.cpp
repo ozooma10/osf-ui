@@ -4,6 +4,7 @@
 #include "Compat/V1/PapyrusAdapter.h"
 #include "Compat/V1/LegacyBridge.h"
 #include "Compat/V1/SettingsCodec.h"
+#include "Core/GameSession.h"
 #include "Core/Paths.h"
 #include "RE/B/BSScriptUtil.h"
 #include "RE/E/Events.h"
@@ -142,6 +143,12 @@ int main()
     auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
     API::Papyrus::Install();
     API::Papyrus::BindNatives(*vm);
+    const auto applySession = [] {
+        const auto generation = API::Papyrus::TakePendingBatch().resetGeneration;
+        CHECK(generation && generation == GameSession::Current());
+        GameSession::Acknowledge(generation);
+    };
+    applySession();
     // any_cast verifies the exact compiled native signatures, including void vs bool.
     const auto setFloats = vm->GetNative<void (*)(IVM&, std::uint32_t, std::monostate, Str, Str, std::vector<float>)>("SetViewFloats");
     const auto setInts = vm->GetNative<void (*)(IVM&, std::uint32_t, std::monostate, Str, Str, std::vector<std::int32_t>)>("SetViewInts");
@@ -189,6 +196,8 @@ int main()
     send(view, "osfui.hello"); send(other, "osfui.hello");
     CHECK(std::ranges::count_if(wire, [&](const auto& m) { return m.first == view && m.second["kind"] == "state"; }) == 3);
     CHECK(std::ranges::none_of(wire, [&](const auto& m) { return m.first == other && m.second["kind"] == "state"; }));
+    for (const auto& [_, message] : wire)
+        if (message["kind"] == "state") CHECK(message.value("sessionScoped", false)); // greeting replay
     CHECK(providers.registrations == 0); // The adapter never invents a Settings schema.
     CHECK(providers.subscriptions == 1);
     wire.clear(); pump(); CHECK(wire.empty());
@@ -296,6 +305,10 @@ int main()
     CHECK(providers.observers.empty());
 
     // Save-load lifecycle enters through the real modern SessionSink wired to the adapter.
+    wire.clear();
+    setInts(*vm, 0, {}, "x2357.ssse", "stableIds", {42});
+    pump();
+    CHECK(wire.size() == 1 && wire.front().second["key"] == "stableids" && wire.front().second.value("sessionScoped", false));
     const auto loading = ask("candles", {3, 7}, "q7");
     RE::SaveLoadEvent::GetEventSource()->Notify({RE::SaveLoadEvent::OpType::kLoad, RE::SaveLoadEvent::Status::kBegin});
     const auto callsBeforeLoad = vm->calls.size();
@@ -306,8 +319,11 @@ int main()
     send(view, "ui.action", {{"action", "refresh"}}); CHECK(vm->calls.size() == callsBeforeLoad + 1);
     RE::TESLoadGameEvent::GetEventSource()->Notify({});
     CHECK(!unregister(*vm, 0, {}, action)); CHECK(!unregister(*vm, 0, {}, request));
-    wire.clear(); pump();
-    CHECK(wire[0].second["name"] == "data.reset");
+    wire.clear();
+    applySession();
+    bridge.ResetSession();
+    pump();
+    CHECK(wire.size() == 1 && wire.front().second["id"] == "q7" && wire.front().second["payload"]["code"] == "game-load");
     CHECK(!replyFloats(*vm, 0, {}, loading, {99}));
     wire.clear(); Legacy::ReplayState(bridge, view); CHECK(wire.empty());
     // The original Arm() pattern must work repeatedly after invalid saved tokens.
@@ -319,7 +335,16 @@ int main()
     CHECK(!unregister(*vm, 0, {}, hotkey)); // stale token cannot remove the new observer
     // A session reset before hello must not enqueue a reset after the fresh replay.
     bridge.OnViewCreated("x2357.ssse/chart");
+    const auto interrupted = ask("candles", {3, 7}, "q8");
+    wire.clear();
     Legacy::ResetSession();
+    // The runtime may pump between the adapter reset and the generation
+    // advance in ClearRegistrations. Only the bridge can order cancellation.
+    pump();
+    CHECK(wire.empty() && !replyFloats(*vm, 0, {}, interrupted, {99}));
+    GameSession::Acknowledge(GameSession::Advance());
+    bridge.ResetSession();
+    CHECK(wire.size() == 1 && wire.front().second["id"] == "q8" && wire.front().second["payload"]["code"] == "game-load");
     setFloats(*vm, 0, {}, "x2357.ssse", "market", market);
     Legacy::Pump(bridge, {view, "x2357.ssse/chart"}, true);
     wire.clear(); send("x2357.ssse/chart", "osfui.hello");
@@ -355,18 +380,25 @@ int main()
     CHECK(!unregister(*vm, 0, {}, dying));
     vm->handlePolicy.unavailable.clear();
     CHECK(listenRequests(*vm, 0, {}, receiver, "x2357.ssse") > 0);
-    API::Papyrus::OnMainMenuOpened(); pump(); CHECK(providers.observers.empty());
+    API::Papyrus::OnMainMenuOpened(); applySession(); pump(); CHECK(providers.observers.empty());
     CHECK(providers.registrations == 0);
 
     // Models the legacy helper's per-document cache: a reset must never be the last delivery for a republished key.
     const std::string chartView = "x2357.ssse/chart";
     std::map<std::string, Json> pageData;
+    const auto resetPages = [&] {
+        // Model the browser marker applied before any new publication.
+        GameSession::Acknowledge(GameSession::Advance());
+        for (auto& [_, cached] : pageData) cached.clear();
+    };
     const auto consumeState = [&] {
         for (const auto& [target, message] : wire) {
             auto [cached, _] = pageData.try_emplace(target, Json::object());
-            if (message["kind"] == "state") cached->second[message["key"].get<std::string>()] = message["value"];
-            else if (message["kind"] == "event" && message["name"] == "data.reset")
-                for (const auto& key : message["payload"]["keys"]) cached->second.erase(key.get<std::string>());
+            CHECK(message["kind"] != "event" || message["name"] != "data.reset");
+            if (message["kind"] == "state") {
+                CHECK(message.value("sessionScoped", false));
+                cached->second[message["key"].get<std::string>()] = message["value"];
+            }
         }
         wire.clear();
     };
@@ -387,6 +419,7 @@ int main()
             Legacy::ResetSession(); // Consecutive loads coalesce; only the latest value survives.
             setInts(*vm, 0, {}, "x2357.ssse", "replay", {latest});
             setInts(*vm, 0, {}, "other.mod", "independent", {7});
+            resetPages();
             Legacy::ReplayState(bridge, other); consumeState();
             if (greetBeforePump) {
                 send(chartView, "osfui.hello"); consumeState();
@@ -407,7 +440,13 @@ int main()
     // A load after replay can invalidate while suspended; values stay dirty so resume restores the cleared cache.
     Legacy::ResetSession();
     setInts(*vm, 0, {}, "x2357.ssse", "replay", {42});
-    Legacy::ReplayState(bridge, view); consumeState();
+    Legacy::ReplayState(bridge, view);
+    CHECK(wire.empty()); // Generation not advanced yet.
+    const auto nextSession = GameSession::Advance();
+    Legacy::Pump(bridge, {view}, true);
+    CHECK(wire.empty()); // Generation advanced but not yet applied.
+    GameSession::Acknowledge(nextSession);
+    pageData[view].clear();
     Legacy::SetSuspended(true);
     Legacy::Pump(bridge, {view}, true); consumeState();
     CHECK(!pageData[view].contains("replay"));

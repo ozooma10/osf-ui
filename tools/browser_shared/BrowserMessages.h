@@ -51,12 +51,14 @@ namespace osfui::browser::msg
 			}
 		}
 
-		inline std::string EncodeWebEnvelope(std::string_view a_type, std::string_view a_view, std::string_view a_json)
+		inline std::string EncodeWebEnvelope(std::string_view a_type, std::string_view a_view, std::string_view a_json,
+			std::uint64_t a_session = 0)
 		{
 			std::string out;
 			out.reserve(a_type.size() + a_view.size() + a_json.size() + a_json.size() / 8 + 32);
 			out.append(R"({"json":)");
 			OSFUI::Json::AppendEscapedString(out, a_json);
+			if (a_session) out.append(std::format(R"(,"session":{})", a_session));
 			out.append(R"(,"type":")");
 			out.append(a_type);
 			out.append(R"(","view":)");
@@ -104,6 +106,7 @@ namespace osfui::browser::msg
 		std::uint32_t adapterLuidLow{ 0 };
 		std::uint32_t adapterLuidHigh{ 0 };
 		bool          preferSharedMemory{ false };
+		std::uint64_t session{};
 
 		static constexpr auto kFields = std::tuple{
 			F("topLevelHwnd", &Init::topLevelHwnd),
@@ -117,7 +120,17 @@ namespace osfui::browser::msg
 			F("adapterLuidLow", &Init::adapterLuidLow),
 			F("adapterLuidHigh", &Init::adapterLuidHigh),
 			F("preferSharedMemory", &Init::preferSharedMemory),
+			F("session", &Init::session),
 		};
+	};
+
+	// Ordered with game-to-page traffic. The host stamps messages before
+	// they enter its writer queue, even if the game reads them after a load.
+	struct SetSession
+	{
+		static constexpr std::string_view kType = "setSession";
+		std::uint64_t session{};
+		static constexpr auto kFields = std::tuple{ F("session", &SetSession::session) };
 	};
 
 	struct Navigate
@@ -194,8 +207,9 @@ namespace osfui::browser::msg
 		static constexpr std::string_view kType = "back";
 		std::string view;
 		std::uint64_t presentationEpoch{};
+		std::uint64_t session{};
 		static constexpr auto kFields = std::tuple{
-			F("view", &Back::view), F("presentationEpoch", &Back::presentationEpoch)
+			F("view", &Back::view), F("presentationEpoch", &Back::presentationEpoch), F("session", &Back::session)
 		};
 	};
 	struct BackUnhandled
@@ -203,8 +217,9 @@ namespace osfui::browser::msg
 		static constexpr std::string_view kType = "backUnhandled";
 		std::string view;
 		std::uint64_t presentationEpoch{};
+		std::uint64_t session{};
 		static constexpr auto kFields = std::tuple{
-			F("view", &BackUnhandled::view), F("presentationEpoch", &BackUnhandled::presentationEpoch)
+			F("view", &BackUnhandled::view), F("presentationEpoch", &BackUnhandled::presentationEpoch), F("session", &BackUnhandled::session)
 		};
 	};
 
@@ -441,9 +456,9 @@ namespace osfui::browser::msg
 	{
 		return detail::EncodeWebEnvelope("postWeb", a_view, a_json);
 	}
-	inline std::string EncodeWebMessage(std::string_view a_view, std::string_view a_json)
+	inline std::string EncodeWebMessage(std::string_view a_view, std::string_view a_json, std::uint64_t a_session)
 	{
-		return detail::EncodeWebEnvelope("webMessage", a_view, a_json);
+		return detail::EncodeWebEnvelope("webMessage", a_view, a_json, a_session);
 	}
 
 	struct LoadEvent
@@ -485,10 +500,12 @@ namespace osfui::browser::msg
 		static constexpr std::string_view kType = "webMessage";
 		std::string view;
 		std::string json;
+		std::uint64_t session{};
 
 		static constexpr auto kFields = std::tuple{
 			F("view", &WebMessage::view),
 			F("json", &WebMessage::json),
+			F("session", &WebMessage::session),
 		};
 	};
 

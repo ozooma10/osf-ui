@@ -21,8 +21,8 @@ export interface PapyrusEndpointPayload extends JsonObject {
 export interface OSFUIState {
   /** Return the latest retained value, or undefined when none has arrived. */
   get<T extends JsonValue = JsonValue>(key: string): T | undefined;
-  /** Subscribe and synchronously replay the current value when available. */
-  on<T extends JsonValue = JsonValue>(key: string, handler: (value: T) => void): () => void;
+  /** Replay the current value when available. A game load sends null for expired Papyrus state. */
+  on<T extends JsonValue = JsonValue>(key: string, handler: (value: T | null) => void): () => void;
 }
 
 export interface OSFUIBridge {
@@ -68,9 +68,14 @@ export interface ReadyEnvelope {
 }
 export interface StateEnvelope {
   kind: "state";
+  /** The most recent writer was Papyrus. Drop this value on sessionReset. */
+  sessionScoped?: boolean;
   mod: string;
   key: string;
   value: JsonValue;
+}
+export interface SessionResetEnvelope {
+  kind: "sessionReset";
 }
 export interface EventEnvelope {
   kind: "event";
@@ -87,7 +92,7 @@ export interface ErrorEnvelope {
   id: string;
   payload: { code: string; message?: string; [key: string]: JsonValue | undefined };
 }
-export type InboundEnvelope = ReadyEnvelope | StateEnvelope | EventEnvelope | ReplyEnvelope | ErrorEnvelope;
+export type InboundEnvelope = ReadyEnvelope | StateEnvelope | SessionResetEnvelope | EventEnvelope | ReplyEnvelope | ErrorEnvelope;
 
 export interface SendEnvelope {
   kind: "send";

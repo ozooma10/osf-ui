@@ -43,7 +43,7 @@ int main()
 		const std::string tricky = std::string("{\"quote\":\"a\\\"b\\\\c\b\f\n\r\t") + std::string(1, '\x01') + std::string(1, '\x1f') + "\xC3\xA9\"}";
 		Check(msg::EncodePostWeb("acme/panel", tricky) == msg::ToJson(msg::PostWeb{ .view = "acme/panel", .json = tricky }).dump(),
 			"direct postWeb encoding matches generic JSON encoding for escapes and UTF-8");
-		Check(msg::EncodeWebMessage("acme/panel", tricky) == msg::ToJson(msg::WebMessage{ .view = "acme/panel", .json = tricky }).dump(),
+		Check(msg::EncodeWebMessage("acme/panel", tricky, UINT64_MAX) == msg::ToJson(msg::WebMessage{ .view = "acme/panel", .json = tricky, .session = UINT64_MAX }).dump(),
 			"direct webMessage encoding matches generic JSON encoding for escapes and UTF-8");
 		Check(msg::EncodePostWeb("", "") == msg::ToJson(msg::PostWeb{}).dump(),
 			"direct postWeb encoding matches empty payload");
@@ -65,6 +65,8 @@ int main()
 		const auto prisma = RoundTrip(msg::Navigate{ .id = OSFUI::Skyrim::PrismaViewIdForHandle(1), .logicalHeight = 0, .prisma = true });
 		Check(OSFUI::Ids::IsValidQualifiedViewId(prisma.id), "shared browser hosts accept the internal Prisma ID");
 		Check(prisma.prisma && prisma.logicalHeight == 0, "Prisma native dimensions survive navigation");
+		Check(RoundTrip(msg::Init{ .session = 7 }).session == 7, "startup session survives init");
+		Check(RoundTrip(msg::SetSession{ .session = 8 }).session == 8, "load advances the host session");
 		Check(RoundTrip(msg::Init{ .preferSharedMemory = true }).preferSharedMemory, "startup fallback survives init");
 		Check(msg::ToJson(msg::UseSharedMemory{})["type"] == "useSharedMemory", "live fallback has a distinct command");
 		const auto view = RoundTrip(msg::Navigate{ .id = "test/local", .entry = "page.html", .logicalHeight = 720, .legacy = true });
@@ -80,9 +82,9 @@ int main()
 			"normal HUD visibility does not request cold-open settling");
 	}
 	{
-		const auto request = RoundTrip(msg::Back{ .view = "starcade.arcade/launcher", .presentationEpoch = 0xFFFFFFFFFFFFull });
-		const auto reply = RoundTrip(msg::BackUnhandled{ .view = request.view, .presentationEpoch = request.presentationEpoch });
-		Check(reply.view == request.view && reply.presentationEpoch == 0xFFFFFFFFFFFFull,
+		const auto request = RoundTrip(msg::Back{ .view = "starcade.arcade/launcher", .presentationEpoch = 0xFFFFFFFFFFFFull, .session = 9 });
+		const auto reply = RoundTrip(msg::BackUnhandled{ .view = request.view, .presentationEpoch = request.presentationEpoch, .session = request.session });
+		Check(reply.session == 9 && reply.view == request.view && reply.presentationEpoch == 0xFFFFFFFFFFFFull,
 			"Back request and reply retain view and presentation identity");
 	}
 	{

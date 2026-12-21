@@ -12,6 +12,7 @@
 
   const events = new Map();      // event name -> Set<fn>
   const stateSubs = new Map();   // local key or "<mod>/<key>" -> Set<fn>
+  const sessionKeys = new Set();
   const stateCache = new Map();  // local key or "<mod>/<key>" -> value
   const pending = new Map();     // request id -> { resolve, reject, timer, name, startedAt }
   // A reply already in transit during reload must not match a new request.
@@ -144,8 +145,7 @@
     },
   };
 
-  function publishState(address, value) {
-    stateCache.set(address, value);
+  function notifyState(address, value) {
     const set = stateSubs.get(address);
     if (!set) return;
     for (const fn of Array.from(set)) {
@@ -154,10 +154,19 @@
     }
   }
 
-  function deliverState(mod, key, value) {
-    const composite = stateKey(mod + "/" + key);
-    publishState(composite, value);
-    if (ownMod && stateKey(mod) === ownMod) publishState(stateKey(key), value);
+  function publishState(address, value, sessionScoped) {
+    stateCache.set(address, value);
+    if (sessionScoped) sessionKeys.add(address);
+    else sessionKeys.delete(address);
+    notifyState(address, value);
+  }
+
+  function resetSession() {
+    const expired = Array.from(sessionKeys);
+    sessionKeys.clear();
+    // Clear all aliases before a subscriber can read another expired value.
+    for (const address of expired) stateCache.delete(address);
+    for (const address of expired) notifyState(address, null);
   }
 
   function deliverEvent(name, payload) {
@@ -214,9 +223,14 @@
           ownMod = info && typeof info.mod === "string" ? stateKey(info.mod) : "";
         }
         break;
+      case "sessionReset":
+        resetSession();
+        break;
       case "state":
         if (typeof message.mod === "string" && typeof message.key === "string") {
-          deliverState(message.mod, message.key, message.value);
+          const scoped = message.sessionScoped === true;
+          publishState(stateKey(message.mod + "/" + message.key), message.value, scoped);
+          if (ownMod && stateKey(message.mod) === ownMod) publishState(stateKey(message.key), message.value, scoped);
         }
         break;
       case "event":

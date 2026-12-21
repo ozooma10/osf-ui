@@ -254,12 +254,18 @@ namespace OSFUI
 	{
 		for (const auto& operation : a_requests) {
 			if (const auto* pointer = std::get_if<ViewRequestQueue::RelativePointerRequest>(&operation)) {
+				if (pointer->session != GameSession::Current()) continue;
 				// Apply earlier open/close requests before changing pointer capture.
 				CommitPresentation();
 				ApplyRelativePointerRequest(*pointer);
 				continue;
 			}
 			if (const auto* view = std::get_if<ViewRequestQueue::ViewRequest>(&operation)) {
+				if (view->session != GameSession::Current()) {
+					// Startup HUD requests can precede VM construction.
+					const auto* manifest = m_views.Find(view->view);
+					if (!manifest || manifest->kind != ViewKind::Hud) continue;
+				}
 				if (view->open) {
 					if (view->requestId) OpenPreparedMenu(view->view, view->requestId);
 					else PrepareViewOpen(view->view);
@@ -272,12 +278,14 @@ namespace OSFUI
 				continue;
 			}
 			if (const auto* launch = std::get_if<ViewRequestQueue::LauncherRequest>(&operation)) {
-				if (!PrepareViewOpen(launch->view, "for launcher open", launch->requestId)) {
+				if (launch->session != GameSession::Current() ||
+					!PrepareViewOpen(launch->view, "for launcher open", launch->requestId)) {
 					m_osfSettings.CompleteLaunch(launch->requestId, false, "The interface cannot open right now.");
 				}
 				continue;
 			}
 			if (const auto* back = std::get_if<ViewRequestQueue::BackUnhandled>(&operation)) {
+				if (back->session != GameSession::Current()) continue;
 				CommitPresentation();
 				const auto active = m_presentation.ActiveMenu();
 				if (m_viewOpens.PendingMenu() || !active || *active != back->view || !m_renderer ||
@@ -438,6 +446,7 @@ namespace OSFUI
 
 	void Runtime::UpdatePendingOpen()
 	{
+		if (GameSession::ResetPending()) return;
 		auto* pending = m_viewOpens.PendingMenu();
 		if (!pending) return;
 		const auto readiness = ViewOpenReadiness(pending->view);
@@ -471,6 +480,7 @@ namespace OSFUI
 
 	void Runtime::OpenPreparedMenu(std::string_view a_view, std::uint64_t a_requestId)
 	{
+		if (GameSession::ResetPending()) return;
 		if (a_requestId) {
 			auto* pending = m_viewOpens.PendingMenu();
 			if (!pending || pending->requestId != a_requestId || pending->view != a_view || !pending->launcherNotified) return;

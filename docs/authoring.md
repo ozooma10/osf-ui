@@ -144,6 +144,11 @@ osfui.state.on("credits", (v) => render(v));                // replays the curre
 counts, lists, flags. Each new or reloaded page gets the latest value replayed, so
 it's never missing. Use events only for momentary things like "play a sound" or
 "flash this row". An event that arrives while no page is open is lost.
+When a game loads, open pages drop Papyrus state and queued Papyrus events.
+Existing state subscribers receive `null` for each expired key. Calling
+`state.get` then returns `undefined` until the key is published again.
+Values last published by a native plugin survive the load.
+
 A reload discards events queued for the previous document. A late reply to a
 request from that document cannot resolve a request from its replacement.
 This also applies to bundled 1.x helpers that reuse request IDs after a reload.
@@ -160,8 +165,12 @@ are reserved.
 are your own `Reject` codes, or `timeout` (10 s by default; `{ timeoutMs: 0 }`
 disables it), `game-load` (a save loaded while the request was queued or in flight),
 `no-bridge`, `wrong-endpoint-kind`, `invalid-payload`, or `papyrus-unavailable`. Failures are also printed to the page console.
-On a game load, the runtime discards queued commands from the old session.
-It still accepts the page's startup greeting so a surviving view can reconnect.
+On a game load, both the current helper and the legacy v1 helper clear
+session-scoped state before delivering `game-load` rejections. The runtime
+closes the old menu and cancels relative pointer input, discarding any
+undelivered motion. The host discards commands from the previous session,
+including those sent by a callback still running when the load started.
+A surviving view can still send its startup greeting and reconnect.
 
 **Limits.** Each page message can be at most 64 KiB, and a page can send at most 128
 messages per second. Native events and state can be up to 1 MiB each.

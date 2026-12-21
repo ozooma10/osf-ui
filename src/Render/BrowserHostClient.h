@@ -76,6 +76,8 @@ namespace OSFUI
 		void ResetPresentation();
 		void SetPointerInputEnabled(bool a_enabled);
 		// Runtime update: callbacks run only here, before Runtime snapshots requests.
+		// Publish the new session to every document before any canceled requests settle.
+		void SyncSession();
 		void DrainNotifications();
 		// Start a demanded host and acknowledge retired frames; does not dispatch callbacks.
 		void Update();

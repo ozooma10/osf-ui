@@ -121,6 +121,12 @@ namespace OSFUI
         });
         Navigate(*entry);
     }
+    void SurfaceService::SyncSession()
+    {
+        if constexpr (kWorldViewsEnabled) {
+            for (const auto& entry : m_entries) if (entry->host) entry->host->SyncSession();
+        }
+    }
     void SurfaceService::Update(bool dataLoaded)
     {
         // Release cores export no Surfaces API and parse no world views: no tick, no entries.

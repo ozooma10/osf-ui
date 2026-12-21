@@ -12,6 +12,7 @@
   // their IDs local to this document, including for typed replies and errors.
   const prefix = 'v1-' + (window.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)) + '-';
   const requests = new Map();
+  const sessionKeys = new Set();
   const utf8 = new TextEncoder();
   let sequence = 0;
 
@@ -64,8 +65,19 @@
       switch (message.kind) {
         case 'ready': message = { type: 'runtime.ready', payload: message.payload }; break;
         case 'event': message = { type: message.name, payload: message.payload }; break;
-        case 'state': message = { type: 'data.state', payload: {
-          mod: message.mod, key: message.key, value: message.value } }; break;
+        case 'state': {
+          const key = String(message.key).toLowerCase();
+          if (message.sessionScoped === true) sessionKeys.add(key);
+          else sessionKeys.delete(key);
+          message = { type: 'data.state', payload: {
+            mod: message.mod, key: message.key, value: message.value } };
+          break;
+        }
+        case 'sessionReset':
+          if (!sessionKeys.size) return;
+          message = { type: 'data.reset', payload: { keys: Array.from(sessionKeys) } };
+          sessionKeys.clear();
+          break;
         case 'reply':
           message = message.payload && message.payload.__osfuiV1Reply === true
             ? { type: message.payload.type, payload: message.payload.payload, requestId: message.id }

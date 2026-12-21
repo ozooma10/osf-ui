@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Core/GameSession.h"
+
 #include <atomic>
 #include <vector>
 #include <string>
@@ -22,24 +24,28 @@ namespace OSFUI
             std::string view;
             bool        open;
             std::uint64_t requestId{}; // Nonzero activates only this launcher's retained frame.
+            std::uint64_t session{ GameSession::Current() };
         };
 
         struct LauncherRequest
         {
             std::string view;
             std::uint64_t requestId;
+            std::uint64_t session{ GameSession::Current() };
         };
 
         struct RelativePointerRequest
         {
             std::string view;
             bool        active{ false };
+            std::uint64_t session{ GameSession::Current() };
         };
 
         struct BackUnhandled
         {
             std::string view;
             std::uint64_t presentationEpoch{};
+            std::uint64_t session{ GameSession::Current() };
         };
 
         using Operation = std::variant<ViewPresentationRequest, ViewRequest, LauncherRequest, RelativePointerRequest, BackUnhandled>;

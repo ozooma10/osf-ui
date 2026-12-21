@@ -33,6 +33,7 @@ namespace OSFUI
 	{
 		// Save state even before a view exists; replay it when the page connects.
 		for (auto& state : a_papyrus.states) {
+			if (GameSession::ResetPending()) break;
 			PublishModState(state.mod, state.key, std::move(state.value), true);
 		}
 		ApplyNativeState(a_bridgeState);
@@ -49,13 +50,15 @@ namespace OSFUI
 	{
 		if (m_bridge) {
 			for (const auto& event : a_papyrus.events) {
+				if (GameSession::ResetPending()) break;
 				const auto targets = InstantiatedViewsOfMod(event.mod);
 				if (targets) {
 					m_bridge->Emit(*targets, std::format("{}.{}", event.mod, event.name),
-						nlohmann::json{ { "args", event.args } });
+						nlohmann::json{ { "args", event.args } }, true);
 				}
 			}
 			for (const auto& reply : a_papyrus.replies) {
+				if (GameSession::ResetPending()) break;
 				if (reply.rejected) {
 					m_bridge->RejectTo(reply.token, reply.code, reply.message);
 				} else {
@@ -284,13 +287,25 @@ namespace OSFUI
 		// A greeting in this drain must also see the cleared session state.
 		auto papyrusBatch = API::Papyrus::TakePendingBatch();
 		if (papyrusBatch.resetGeneration) {
-			if (m_bridge) m_bridge->RejectAll("game-load", "the request was canceled by a game load");
 			m_retainedState.ClearSessionScoped();
-			m_surfaces.FinishInteraction("game-load");
 			GameSession::Acknowledge(papyrusBatch.resetGeneration);
+			// Queue cache invalidation on each browser pipe before any cancellation
+			// can run a rejection handler in a surviving page.
+			if (m_renderer) m_renderer->SyncSession();
+			m_surfaces.SyncSession();
+			if (m_bridge) m_bridge->ResetSession();
+			// A fast load can complete between two transition samples. Retire
+			// old owners before admitting any opens queued for the new session.
+			FailPendingOpen("The game session changed.");
+			m_relativePointer.ResetSession();
+			m_surfaces.FinishInteraction("game-load");
+			if (m_presentation.CloseActiveMenu()) ApplyViewPresentationPolicy();
 		}
 		ProcessRendererNotifications();
-		auto bridgeBatch = API::BridgeApi::Get().TakePendingBatch();
+		// A load can start during notification drain. Leave new presentation work
+		// queued until the matching reset is applied. Papyrus loops recheck before delivery.
+		auto bridgeBatch = GameSession::ResetPending() ? API::BridgeApi::PendingBatch{} :
+			API::BridgeApi::Get().TakePendingBatch();
 		// State before legacy ready callbacks can publish newer values; messages after view registration.
 		ProcessBackendState(papyrusBatch, bridgeBatch.state);
 		DrainViewRegistrations(bridgeBatch.viewRegistrations);
@@ -317,7 +332,7 @@ namespace OSFUI
 			API::Papyrus::PruneRequests(*m_bridge);
 #endif
 		}
-		m_relativePointer.Drain();
+		if (!GameSession::ResetPending()) m_relativePointer.Drain();
 		if (!m_lastShownView.empty()) {
 			API::BridgeApi::Get().DispatchViewLifecycle(
 				m_lastShownView, API::ViewLifecyclePhase::kFrame);

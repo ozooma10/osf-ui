@@ -1,6 +1,7 @@
 #include "Runtime/Runtime.h"
 #include "RuntimeDoubles.h"
 #include "Core/GameSession.h"
+#include "Render/BrowserNotifications.h"
 #include "BrowserMessages.h"
 #include "check.h"
 
@@ -204,6 +205,81 @@ namespace
         CHECK(CountLifecycle(view, API::ViewLifecyclePhase::kShown) == shownBefore + 1);
     }
 
+    void SessionIsolation()
+    {
+        PluginLoad();
+        PostLoad();
+        DataReady();
+        LoadHud();
+        env.revealFrameReady = true;
+        runtime().EnqueueOpenView("acme/menu");
+        runtime().Update(); // HUD greeted, menu still waiting for hello
+        CHECK(env.hidden.contains("acme/menu"));
+
+        int calls = 0, canceled = 0;
+        CHECK(api().RegisterRequest("acme.change", [](const API::Request& request, void* context) noexcept {
+            ++*static_cast<int*>(context);
+            request.Reply("42");
+        }, &calls));
+        env.papyrus.states.push_back({ "acme", "sessionForm", { { "formId", 42 } } });
+        env.papyrus.events.push_back({ "acme", "itemadded", nlohmann::json::array({ 42 }) });
+        CHECK(api().SetState("acme", "native", "123"));
+        CHECK(api().EmitEvent("acme/menu", "native-event", "{}"));
+        runtime().Update();
+        CHECK(StateFor("acme/hud", "sessionForm").has_value());
+        const auto tagged = [](std::string_view view, std::string_view key) {
+            return std::ranges::any_of(env.sent, [&](const auto& s) {
+                return s.view == view && s.body.value("key", "") == key && s.body.value("sessionScoped", false);
+            });
+        };
+        CHECK(tagged("acme/hud", "sessionForm") && !tagged("acme/hud", "native"));
+
+        // Hold one request in the host pipe until after the load, another in the game queue.
+        namespace msg = osfui::browser::msg;
+        BrowserNotifications pending;
+        auto read = [&](const std::string& wire) {
+            auto web = msg::FromJson<msg::WebMessage>(*OSFUI::Json::Parse(wire));
+            CHECK(pending.Push(BrowserNotification::FromWeb(std::move(web))));
+        };
+        read(msg::EncodeWebMessage("acme/hud", R"({"kind":"request","name":"change","id":"queued","payload":{}})", GameSession::Current()));
+        const auto delayed = msg::EncodeWebMessage("acme/hud", R"({"kind":"request","name":"change","id":"delayed","payload":{}})", GameSession::Current());
+        env.sent.clear();
+        env.papyrus.resetGeneration = GameSession::Advance();
+        read(delayed);
+        read(msg::EncodeWebMessage("acme/hud", R"({"kind":"request","name":"change","id":"fresh","payload":{}})", GameSession::Current()));
+        env.notifications.push_back([&] {
+            for (const auto& item : pending.TakeBatch()) {
+                item.DispatchWeb(env.message, [&](const auto&, const auto& json) {
+                    const auto error = OSFUI::Json::Parse(json);
+                    CHECK(error && error->at("id") != "fresh" && error->at("payload").at("code") == "game-load");
+                    ++canceled;
+                });
+            }
+        });
+        env.papyrus.events.push_back({ "acme", "current", nlohmann::json::array({ 84 }) });
+        env.papyrus.states.push_back({ "acme", "newForm", 84 });
+        runtime().Update();
+        CHECK(calls == 1 && canceled == 2);
+        const auto reset = std::ranges::find_if(env.sent, [](const auto& s) {
+            return s.view == "acme/hud" && s.body.value("kind", "") == "sessionReset";
+        });
+        const auto fresh = std::ranges::find_if(env.sent, [](const auto& s) {
+            return s.view == "acme/hud" && s.body.value("key", "") == "newForm";
+        });
+        CHECK(reset < fresh && fresh != env.sent.end());
+
+        QueueLoad("acme/menu");
+        QueueHello("acme/menu");
+        runtime().Update();
+        CHECK(!StateFor("acme/menu", "sessionForm") && StateFor("acme/menu", "native") == 123);
+        CHECK(tagged("acme/menu", "newForm"));
+        std::vector<std::string> events;
+        for (const auto& s : env.sent) {
+            if (s.view == "acme/menu" && s.body.value("kind", "") == "event") events.push_back(s.body.at("name"));
+        }
+        CHECK(events == std::vector<std::string>({ "native-event", "acme.current" }));
+    }
+
     void RetryExhaustion()
     {
         PluginLoad();
@@ -347,8 +423,11 @@ namespace
         runtime().Update();
         CHECK(calls == 1 && !GameSession::ResetPending());
         int oldReplies = 0, newReplies = 0;
+        bool resetSent = false;
         for (const auto& message : env.sent) {
+            if (message.view == "acme/hud" && message.body.value("kind", "") == "sessionReset") resetSent = true;
             if (message.body.value("id", "") == "old-request") {
+                CHECK(resetSent);
                 ++oldReplies;
                 CHECK(message.body.at("kind") == "error" && message.body.at("payload").at("code") == "game-load");
             } else if (message.body.value("id", "") == "new-request") {
@@ -385,6 +464,150 @@ namespace
         env.transition = false;
         runtime().Update();
         CHECK(!runtime().IsVisible() && env.hidden.at("acme/hud")); // Explicit close survives suspension.
+    }
+
+    void LoadDuringDrain()
+    {
+        PluginLoad();
+        PostLoad();
+        DataReady();
+        LoadHud();
+        env.sent.clear();
+        env.papyrus.events.push_back({ "acme", "useform", nlohmann::json::array({ 42 }) });
+        env.papyrus.states.push_back({ "acme", "form", 42 });
+        // The batch has already been taken by the time browser work runs.
+        env.notifications.push_back([] {
+            env.papyrus.resetGeneration = GameSession::Advance();
+            env.papyrus.states.push_back({ "acme", "fresh", 84 });
+        });
+        runtime().Update();
+        CHECK(GameSession::ResetPending());
+        runtime().Update();
+        CHECK(!GameSession::ResetPending());
+        CHECK(StateFor("acme/hud", "fresh") == 84);
+        CHECK(!StateFor("acme/hud", "form"));
+        for (const auto& sent : env.sent) CHECK(sent.body.value("name", "") != "acme.useform");
+    }
+
+    void ResetDuringSettlement()
+    {
+        PluginLoad();
+        PostLoad();
+        DataReady();
+        LoadHud();
+        API::Request held{};
+        CHECK(api().RegisterRequest("acme.lookup", [](const API::Request& request, void* context) noexcept {
+            *static_cast<API::Request*>(context) = request;
+        }, &held));
+        runtime().Update();
+        const auto ask = [&](const char* id) {
+            held = {};
+            env.message("acme/hud", nlohmann::json{
+                { "kind", "request" }, { "name", "lookup" }, { "id", id }, { "payload", nlohmann::json::object() }
+            }.dump());
+            CHECK(held.m_token);
+            return held;
+        };
+        const auto success = ask("success");
+        const auto failure = ask("failure");
+        (void)ask("expired");
+        env.sent.clear();
+        env.notifications.push_back([&] {
+            env.papyrus.resetGeneration = GameSession::Advance();
+            success.Reply(R"({"formId":42})");
+            failure.Reject("old-error");
+        });
+        // The second native callback pump and the deadline check both run
+        // before the runtime can apply the new session on the next tick.
+        const auto now = std::chrono::steady_clock::now() + std::chrono::seconds(31);
+        runtime().Update(now);
+        CHECK(GameSession::ResetPending());
+        for (const auto& item : env.sent) CHECK(!item.body.contains("id"));
+        runtime().Update(now);
+        success.Reply("123");
+        runtime().Update(now);
+        bool reset = false;
+        std::vector<std::string> canceled;
+        for (const auto& item : env.sent) {
+            if (item.view != "acme/hud") continue;
+            if (item.body.value("kind", "") == "sessionReset") reset = true;
+            if (!item.body.contains("id")) continue;
+            CHECK(reset && item.body.at("kind") == "error" && item.body.at("payload").at("code") == "game-load");
+            canceled.push_back(item.body.at("id").get<std::string>());
+        }
+        std::ranges::sort(canceled);
+        CHECK((canceled == std::vector<std::string>{ "expired", "failure", "success" }));
+    }
+
+    void ResetActiveInput()
+    {
+        PluginLoad();
+        PostLoad();
+        DataReady();
+        LoadHud();
+        env.revealFrameReady = true;
+        OpenMenu();
+        env.message("acme/menu", R"({"kind":"send","name":"osfui.relativePointer","payload":{"active":true}})");
+        runtime().Update();
+        CHECK((pointer == std::vector{ API::RelativePointerPhase::kBegin }));
+        CHECK(runtime().OnGameWindowMouseRelative(12, 4));
+
+        // These requests are stale by the next tick. No transition was sampled.
+        env.message("acme/menu", R"({"kind":"send","name":"osfui.relativePointer","payload":{"active":false}})");
+        CHECK(api().RequestMenu("acme/menu", false));
+        env.papyrus.resetGeneration = GameSession::Advance();
+        runtime().Update();
+        CheckReleased();
+        CHECK(!runtime().OnGameWindowMouseRelative(1, 1));
+        runtime().Update();
+        CHECK((pointer == std::vector{ API::RelativePointerPhase::kBegin, API::RelativePointerPhase::kCancel }));
+        CHECK(env.hidden.at("acme/menu") && !env.hidden.at("acme/hud"));
+        CHECK(CountLifecycle("acme/menu", API::ViewLifecyclePhase::kHidden) == 1);
+
+        // Even without a close request the active owner expires. A request
+        // made after the load can reopen that same view as a new owner.
+        CHECK(api().RequestMenu("acme/menu", true));
+        runtime().Update();
+        CHECK(runtime().IsInputCaptured());
+        env.papyrus.resetGeneration = GameSession::Advance();
+        CHECK(api().RequestMenu("acme/menu", true));
+        runtime().Update();
+        CHECK(CountLifecycle("acme/menu", API::ViewLifecyclePhase::kHidden) == 2);
+        CHECK(CountLifecycle("acme/menu", API::ViewLifecyclePhase::kShown) == 3);
+        CHECK(runtime().IsInputCaptured() && env.paused);
+    }
+
+    void MenuSession()
+    {
+        PluginLoad();
+        PostLoad();
+        DataReady();
+        LoadHud();
+        env.revealFrameReady = true;
+        env.preparedFrameReady = false;
+        CHECK(api().RequestMenu("acme/menu", true));
+        env.papyrus.resetGeneration = GameSession::Advance();
+        runtime().Update();
+        CHECK(!env.hidden.contains("acme/menu"));
+
+        env.message("acme/hud", R"({"kind":"request","id":"old","name":"menu.open","payload":{"view":"acme/menu"}})");
+        runtime().Update();
+        CHECK(env.hidden.contains("acme/menu") && !runtime().IsInputCaptured());
+        env.papyrus.resetGeneration = GameSession::Advance();
+        runtime().Update();
+        QueueLoad("acme/menu");
+        QueueHello("acme/menu");
+        runtime().Update();
+        env.preparedFrameReady = true;
+        runtime().Update();
+        CheckReleased();
+
+        // A new request made after the load but before the reset tick survives.
+        env.papyrus.resetGeneration = GameSession::Advance();
+        CHECK(api().RequestMenu("acme/menu", true));
+        runtime().Update();
+        runtime().Update();
+        CHECK(env.paused && runtime().IsInputCaptured());
     }
 
     void HudMenuReopen()
@@ -1171,6 +1394,11 @@ int main(int argc, char** argv)
         NormalLifecycle();
     }
     else if (scenario == "hud-menu-reopen") HudMenuReopen();
+    else if (scenario == "session-isolation") SessionIsolation();
+    else if (scenario == "load-during-drain") LoadDuringDrain();
+    else if (scenario == "menu-session") MenuSession();
+    else if (scenario == "reset-input") ResetActiveInput();
+    else if (scenario == "reset-settlement") ResetDuringSettlement();
     else if (scenario == "retry-exhaustion") RetryExhaustion();
     else if (scenario == "pipeline-failure") {
         PluginLoad();

@@ -3,7 +3,6 @@
 #include "Render/BrowserHostEnvironment.h"
 #include "Render/BrowserHostRetirement.h"
 #include "Render/BrowserHostRuntime.h"
-#include "Render/BrowserNotifications.h"
 #include "Render/SharedFrameConsumer.h"
 
 #include <atomic>
@@ -28,6 +27,7 @@
 #include "BrowserBoundedQueue.h"
 #include "BrowserBrokerLaunch.h"
 #include "BrowserMessages.h"
+#include "Render/BrowserNotifications.h"
 #include "BrowserPipe.h"
 #include "BrowserProtocol.h"
 #include "Win32Util.h"
@@ -76,6 +76,7 @@ namespace OSFUI
 			std::uint32_t logicalHeight{ kDefaultViewHeight };
 		};
 		std::mutex           stateMutex;
+		std::uint64_t        hostSession{};
 		std::vector<ViewRec> views;
 		std::string          inputTargetId;
 		bool                 allHidden{ true };  // no visible view => incoming frames are released
@@ -395,6 +396,7 @@ namespace OSFUI
 			bool connected = false;
 			{
 				std::scoped_lock lock(stateMutex);
+				hostSession = GameSession::Applied();
 				addBootstrap(ToJson(msg::Init{
 					.topLevelHwnd = reinterpret_cast<std::uint64_t>(OverlayInputHook::GameWindow()),
 					.viewsPath = ToUtf8(env.MappedViewsRoot().native()),
@@ -407,6 +409,7 @@ namespace OSFUI
 					.adapterLuidLow = adapterLuidLow,
 					.adapterLuidHigh = adapterLuidHigh,
 					.preferSharedMemory = retryWithSharedMemory || PrefersSharedMemoryTransport(),
+					.session = hostSession,
 				}));
 				addBootstrap(ToJson(msg::Viewport{
 					.width = viewportWidth,
@@ -477,12 +480,10 @@ namespace OSFUI
 				} else if (type == msg::Textures::kType) {
 					OnTexturesMessage(msg::FromJson<msg::Textures>(message));
 				} else if (type == msg::WebMessage::kType) {
-					auto web = msg::FromJson<msg::WebMessage>(message);
-					Push(Notify{ .kind = Notify::Kind::Web,
-						.view = std::move(web.view), .text = std::move(web.json) });
+					Push(Notify::FromWeb(msg::FromJson<msg::WebMessage>(message)));
 				} else if (type == msg::BackUnhandled::kType) {
 					const auto back = msg::FromJson<msg::BackUnhandled>(message);
-					Push(Notify{ .kind = Notify::Kind::Back, .view = back.view, .presentationEpoch = back.presentationEpoch });
+					Push(Notify{ .kind = Notify::Kind::Back, .view = back.view, .presentationEpoch = back.presentationEpoch, .session = back.session });
 				} else if (type == msg::LoadEvent::kType) {
 					const auto load = msg::FromJson<msg::LoadEvent>(message);
 					Push(Notify{ .kind = Notify::Kind::Load,
@@ -588,7 +589,8 @@ namespace OSFUI
 			// Old callbacks can arrive while the background worker closes its pipe.
 			// They must not restore a page/input grant belonging to that document.
 			if (lifecycle.load(std::memory_order_acquire) == Lifecycle::Stopping) return;
-			for (auto& value : local) {
+			for (; !local.empty(); local.pop_front()) {
+				auto& value = local.front();
 				if (value.kind != Notify::Kind::Fatal && value.kind != Notify::Kind::Dead &&
 					value.kind != Notify::Kind::Log && !IsRunning()) continue;
 				switch (value.kind) {
@@ -603,9 +605,13 @@ namespace OSFUI
 							knownView = FindView(value.view) != nullptr;
 						}
 						if (onWebMessage && knownView) {
-							value.DispatchWeb(onWebMessage, [this](std::string_view view, std::string_view reply) {
+							const bool handled = value.DispatchWeb(onWebMessage, [this](std::string_view view, std::string_view reply) {
 								EnqueueWire(msg::EncodePostWeb(view, reply), {}, false);
 							});
+							if (!handled) {
+								notifications.DeferBatch(std::move(local));
+								return;
+							}
 						}
 					}
 					break;
@@ -870,6 +876,16 @@ namespace OSFUI
 		m_impl->SendViewport();
 	}
 
+	void BrowserHostClient::SyncSession()
+	{
+		// The bootstrap takes the same lock and reads the applied generation.
+		std::scoped_lock lock(m_impl->stateMutex);
+		const auto current = GameSession::Applied();
+		if (!m_impl->IsRunning() || m_impl->hostSession == current) return;
+		m_impl->Send(ToJson(msg::SetSession{ .session = current }));
+		m_impl->hostSession = current;
+	}
+
 	void BrowserHostClient::DrainNotifications()
 	{
 		m_impl->DrainNotifications();
@@ -960,7 +976,8 @@ namespace OSFUI
 	void BrowserHostClient::RequestBack(std::string_view a_viewId)
 	{
 		std::scoped_lock lock(m_impl->stateMutex);
-		m_impl->Send(ToJson(msg::Back{ .view = std::string(a_viewId), .presentationEpoch = m_impl->presentationEpoch }));
+		m_impl->Send(ToJson(msg::Back{ .view = std::string(a_viewId),
+			.presentationEpoch = m_impl->presentationEpoch, .session = m_impl->hostSession }));
 	}
 
 	bool BrowserHostClient::IsCurrentInputPresentation(std::string_view a_viewId, std::uint64_t a_epoch) const

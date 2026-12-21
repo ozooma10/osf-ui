@@ -546,6 +546,8 @@
 								auto text = ToUtf8(value);
 								::CoTaskMemFree(value);
 								if (!admitted(view->pageGate.AdmitSize(text.size()))) return S_OK;
+								// A saturated page must not lose its session acknowledgment.
+								if (view->queuedPostWeb.ConsumeSessionAck(text)) return S_OK;
 								// Reveal sentinels count too; WebView2 reveals also have a deadline.
 								if (!admitted(view->pageGate.AdmitRate(::GetTickCount64()))) return S_OK;
 								if (text.starts_with(kRevealSentinelPrefix)) {
@@ -568,7 +570,7 @@
 									bridgeTrace->Page(BridgeTrace::Enqueue, text, BridgeTrace::Tick());
 								}
 #endif
-								SendWire(msg::EncodeWebMessage(view->id, text), {});
+								SendWire(msg::EncodeWebMessage(view->id, text, view->queuedPostWeb.Session(gameSession)), {});
 								return S_OK;
 							});
 						}).Get(), &token);

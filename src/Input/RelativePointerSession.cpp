@@ -56,6 +56,16 @@ namespace OSFUI
 		if (!m_view.empty() && (a_viewId.empty() || m_view == a_viewId)) Finish(API::RelativePointerPhase::kCancel);
 	}
 
+	void RelativePointerSession::ResetSession()
+	{
+		if (m_view.empty()) return;
+		// A load retires the owner and any undelivered motion together. A
+		// normal drag ending flushes that motion, which is unsafe here.
+		TakeInput(true);
+		const auto view = std::exchange(m_view, {});
+		API::BridgeApi::Get().DispatchRelativePointer(view, API::RelativePointerPhase::kCancel);
+	}
+
 	bool RelativePointerSession::DispatchMotion(const Input& a_input)
 	{
 		return (a_input.dx == 0.0f && a_input.dy == 0.0f && a_input.wheel == 0.0f) ||

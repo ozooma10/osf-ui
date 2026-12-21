@@ -6,11 +6,25 @@
 int main()
 {
     osfui::browser::PendingMessages pending;
+    const auto first = pending.BeginSession(2);
+    const auto second = pending.BeginSession(3);
+    CHECK(pending.ConsumeSessionAck(first) && pending.Session(3) == 0);
+    CHECK(!pending.ConsumeSessionAck("ordinary command"));
+    pending.Push(second);
+    for (std::size_t i = 0; i < pending.maxCount; ++i) pending.Push("state");
+    const auto queued = pending.Take();
+    CHECK(queued.size() == pending.maxCount && queued.front() == second);
+    CHECK(pending.Session(3) == 0);
+    CHECK(pending.ConsumeSessionAck(second) && pending.Session(3) == 3);
     pending.Push("previous reply");
     pending.BeginNavigation();
+    CHECK(pending.Session(3) == 0);
+    pending.BeginSession(4);
+    CHECK(pending.Session(4) == 0);
     pending.Push("before OnLoadStart");
     CHECK(pending.AwaitingCommit() && pending.Take().empty());
     pending.CommitNavigation();
+    CHECK(pending.Session(4) == 4);
     CHECK(pending.Take() == std::deque<std::string>{"before OnLoadStart"});
     pending.Push("failed document");
     pending.Discard();

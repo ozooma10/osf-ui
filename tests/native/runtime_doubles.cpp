@@ -109,6 +109,12 @@ namespace OSFUI
         if (m_impl->name.empty()) env.pointerInput = enabled;
         else env.surfacePointerInput = enabled;
     }
+    void BrowserHostClient::SyncSession()
+    {
+        for (const auto& [view, host] : env.viewHosts)
+            if (host == m_impl->name && env.hidden.contains(view))
+                SendMessageToWeb(view, R"({"kind":"sessionReset"})");
+    }
     void BrowserHostClient::DrainNotifications()
     {
         auto pending = std::exchange(env.notifications, {});

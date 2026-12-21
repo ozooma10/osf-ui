@@ -18,6 +18,7 @@ namespace OSFUI
 		bool Begin(std::string_view a_viewId);
 		void End(std::string_view a_viewId);
 		void Cancel(std::string_view a_viewId = {});
+		void ResetSession();
 		void ReconcileOwner(std::string_view a_allowedView);
 		void Drain();
 

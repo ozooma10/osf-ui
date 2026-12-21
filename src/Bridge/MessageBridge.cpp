@@ -2,6 +2,7 @@
 
 #include <atomic>
 
+#include "Core/GameSession.h"
 #include "Core/StringUtil.h"
 #include "Core/Version.h"
 #include "Core/Ids.h"
@@ -274,8 +275,8 @@ namespace OSFUI
 		auto queued = std::move(live.queued);
 		live.queued.clear();
 		live.eventsOpen = true;
-		for (const auto& encoded : queued) {
-			m_send(a_viewId, encoded);
+		for (const auto& event : queued) {
+			m_send(a_viewId, event.encoded);
 		}
 		REX::DEBUG("MessageBridge: view '{}' greeted — ready, state replay, {} queued event(s), events open", a_viewId, queued.size());
 	}
@@ -341,6 +342,9 @@ namespace OSFUI
 
 	std::optional<MessageBridge::Pending> MessageBridge::TakePending(DeferToken a_token)
 	{
+		// A load can interrupt either callback pump. Leave the request in
+		// m_pending so ResetSession rejects it after the page cache reset.
+		if (GameSession::ResetPending()) return std::nullopt;
 		const auto it = m_pending.find(a_token);
 		if (it == m_pending.end()) {
 			REX::DEBUG("MessageBridge: dropped a settlement for '{}' — already settled, expired, or its view is gone", a_token);
@@ -384,12 +388,12 @@ namespace OSFUI
 		DeliverEvent(a_viewId, EncodeEvent(a_name, a_payloadJson), a_name);
 	}
 
-	void MessageBridge::Emit(const std::unordered_set<std::string>& a_viewIds, std::string_view a_name, const nlohmann::json& a_payload)
+	void MessageBridge::Emit(const std::unordered_set<std::string>& a_viewIds, std::string_view a_name, const nlohmann::json& a_payload, bool a_sessionScoped)
 	{
-		EmitJson(a_viewIds, a_name, Json::Dump(a_payload));
+		EmitJson(a_viewIds, a_name, Json::Dump(a_payload), a_sessionScoped);
 	}
 
-	void MessageBridge::EmitJson(const std::unordered_set<std::string>& a_viewIds, std::string_view a_name, std::string_view a_payloadJson)
+	void MessageBridge::EmitJson(const std::unordered_set<std::string>& a_viewIds, std::string_view a_name, std::string_view a_payloadJson, bool a_sessionScoped)
 	{
 		if (a_viewIds.empty()) {
 			return;
@@ -397,12 +401,12 @@ namespace OSFUI
 		const auto encoded = EncodeEvent(a_name, a_payloadJson);
 		for (const auto& id : a_viewIds) {
 			if (!id.empty()) {
-				DeliverEvent(id, encoded, a_name);
+				DeliverEvent(id, encoded, a_name, a_sessionScoped);
 			}
 		}
 	}
 
-	void MessageBridge::DeliverEvent(std::string_view a_viewId, const std::string& a_encoded, std::string_view a_name)
+	void MessageBridge::DeliverEvent(std::string_view a_viewId, const std::string& a_encoded, std::string_view a_name, bool a_sessionScoped)
 	{
 		const auto found = m_gates.find(a_viewId);
 		auto& gate = found != m_gates.end() ? found->second : m_gates[std::string(a_viewId)];
@@ -412,7 +416,7 @@ namespace OSFUI
 				REX::WARN("MessageBridge: view '{}' has not greeted yet — dropped the oldest queued event "
 						  "to make room for '{}'", a_viewId, a_name);
 			}
-			gate.queued.push_back(a_encoded);
+			gate.queued.push_back({ a_encoded, a_sessionScoped });
 			return;
 		}
 		NoteTracedReply(a_name);
@@ -420,9 +424,9 @@ namespace OSFUI
 	}
 
 	void MessageBridge::PublishState(std::string_view a_viewId, std::string_view a_mod, std::string_view a_key,
-		const nlohmann::json& a_value)
+		const nlohmann::json& a_value, bool a_sessionScoped)
 	{
-		if (IsGreeted(a_viewId)) DeliverState(a_viewId, a_mod, a_key, EncodeState(a_mod, a_key, Json::Dump(a_value)));
+		if (IsGreeted(a_viewId)) DeliverState(a_viewId, a_mod, a_key, EncodeState(a_mod, a_key, Json::Dump(a_value), a_sessionScoped));
 	}
 
 	void MessageBridge::PublishJsonState(std::string_view a_viewId, std::string_view a_mod, std::string_view a_key,
@@ -443,12 +447,12 @@ namespace OSFUI
 	}
 
 	void MessageBridge::PublishState(const std::unordered_set<std::string>& a_viewIds, std::string_view a_mod,
-		std::string_view a_key, const nlohmann::json& a_value)
+		std::string_view a_key, const nlohmann::json& a_value, bool a_sessionScoped)
 	{
 		std::string encoded;
 		for (const auto& id : a_viewIds) {
 			if (!IsGreeted(id)) continue;
-			if (encoded.empty()) encoded = EncodeState(a_mod, a_key, Json::Dump(a_value));
+			if (encoded.empty()) encoded = EncodeState(a_mod, a_key, Json::Dump(a_value), a_sessionScoped);
 			DeliverState(id, a_mod, a_key, encoded);
 		}
 	}
@@ -500,6 +504,15 @@ namespace OSFUI
 		}
 	}
 
+	void MessageBridge::ResetSession()
+	{
+		for (auto& [_, gate] : m_gates) {
+			std::erase_if(gate.queued, [](const QueuedEvent& event) { return event.sessionScoped; });
+		}
+		// The host has already queued cache invalidation on every surviving page.
+		RejectAll("game-load", "the request was canceled by a game load");
+	}
+
 	void MessageBridge::RejectAll(std::string_view a_code, std::string_view a_message)
 	{
 		if (m_pending.empty()) return;
@@ -514,19 +527,16 @@ namespace OSFUI
 
 	void MessageBridge::Tick(std::chrono::steady_clock::time_point a_now)
 	{
-		if (m_pending.empty()) {
-			return;
+		if (m_pending.empty() || GameSession::ResetPending()) return;
+		std::vector<DeferToken> expired;
+		for (const auto& [token, request] : m_pending) {
+			if (a_now >= request.deadline) expired.push_back(token);
 		}
-		std::vector<Pending> expired;
-		for (auto it = m_pending.begin(); it != m_pending.end();) {
-			if (a_now >= it->second.deadline) {
-				expired.emplace_back(it->second);
-				it = m_pending.erase(it);
-			} else {
-				++it;
-			}
-		}
-		for (const auto& req : expired) {
+		// A fault callback can start a load or retire another request.
+		for (const auto token : expired) {
+			const auto pending = TakePending(token);
+			if (!pending) continue;
+			const auto& req = *pending;
 			// Settle with the page's correlation id, not the runtime map token.
 			if (!req.view.empty()) {
 				m_send(req.view, EncodeError(req.requestId, "no-response", "the endpoint handler never answered"));
@@ -595,7 +605,7 @@ namespace OSFUI
 		return message;
 	}
 
-	std::string MessageBridge::EncodeState(std::string_view a_mod, std::string_view a_key, std::string_view a_valueJson)
+	std::string MessageBridge::EncodeState(std::string_view a_mod, std::string_view a_key, std::string_view a_valueJson, bool a_sessionScoped)
 	{
 		const auto mod = BoundedEchoView(a_mod);
 		const auto key = BoundedEchoView(a_key);
@@ -605,6 +615,7 @@ namespace OSFUI
 		Json::AppendEscapedString(message, mod);
 		message += R"(,"key":)";
 		Json::AppendEscapedString(message, key);
+		if (a_sessionScoped) message += R"(,"sessionScoped":true)";
 		message += R"(,"value":)";
 		message += a_valueJson.empty() ? std::string_view{ "null" } : a_valueJson;
 		message += '}';

@@ -3,6 +3,7 @@
 				if (initialized) return;
 				initialized = true;
 				const auto a_msg = msg::FromJson<msg::Init>(a_raw);
+				gameSession = a_msg.session;
 				gameTopLevel = reinterpret_cast<HWND>(
 					static_cast<std::uintptr_t>(a_msg.topLevelHwnd));
 				viewsRoot = std::filesystem::path(ToWide(a_msg.viewsPath));
@@ -30,6 +31,15 @@
 				rootVisual.Size({ static_cast<float>(width), static_cast<float>(height) });
 				log.Info(std::format("init: views='{}' {}x{} language='{}' topLevel=0x{:X}", ToUtf8(viewsRoot.native()), width, height, language, reinterpret_cast<std::uintptr_t>(gameTopLevel)));
 				BeginEnvironment();
+			}
+
+			void HandleSession(const json& a_raw)
+			{
+				gameSession = msg::FromJson<msg::SetSession>(a_raw).session;
+				for (const auto& view : views) {
+					auto marker = view->queuedPostWeb.BeginSession(gameSession);
+					if (!view->queuedPostWeb.AwaitingCommit()) PostToPage(*view, std::move(marker));
+				}
 			}
 
 			void HandleGameWindow(const json& a_raw)
@@ -174,12 +184,17 @@
 					if (bridgeTrace && view->id == "bench/main" && a_msg.contains("json") && a_msg["json"].is_string())
 						bridgeTrace->Page(BridgeTrace::Dispatch, a_msg["json"].get_ref<const std::string&>(), BridgeTrace::Tick());
 #endif
-					if (view->queuedPostWeb.Push(msg::FromJson<msg::PostWeb>(a_msg).json) == PendingMessages::PushResult::FirstDrop)
-						log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest",
-							view->id, PendingMessages::maxCount, PendingMessages::maxBytes));
-					WakeView(*view, "post-web");
-					if (view->hidden && view->suspension.Active()) ScheduleViewSuspend(*view);
+					PostToPage(*view, msg::FromJson<msg::PostWeb>(a_msg).json);
 				}
+			}
+
+			void PostToPage(View& view, std::string text)
+			{
+				if (view.queuedPostWeb.Push(std::move(text)) == PendingMessages::PushResult::FirstDrop)
+					log.Warn(std::format("view '{}': pending web messages exceeded the {}-message/{}-byte cap; dropping oldest",
+						view.id, PendingMessages::maxCount, PendingMessages::maxBytes));
+				WakeView(view, "post-web");
+				if (view.hidden && view.suspension.Active()) ScheduleViewSuspend(view);
 			}
 
 			void HandleOpenDevTools(const json& a_msg)
@@ -226,6 +241,7 @@
 				using Handler = void (App::*)(const json&);
 				static constexpr std::pair<std::string_view, Handler> handlers[]{
 					{ msg::Init::kType, &App::HandleInit },
+					{ msg::SetSession::kType, &App::HandleSession },
 					{ msg::Navigate::kType, &App::HandleNavigate },
 					{ msg::Resize::kType, &App::HandleResize },
 					{ msg::Viewport::kType, &App::HandleViewport },

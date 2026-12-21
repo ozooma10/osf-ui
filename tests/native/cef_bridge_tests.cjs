@@ -11,13 +11,26 @@ const adapter = fs.readFileSync('src/Compat/V1/web-transport.js', 'utf8');
 
 function fixture() {
   const sent = [], blurred = [];
-  const window = { __osfCefPost: text => sent.push(JSON.parse(text)) };
+  const window = { __osfCefPost: text => sent.push(text.startsWith('__osfui.session:') ? text : JSON.parse(text)) };
   const context = vm.createContext({ window, console, TextEncoder, setTimeout, clearTimeout,
     document: { activeElement: { blur: () => blurred.push(true) } } });
   vm.runInContext(bridge, context);
   return { window, context, sent, blurred, api: window.osfui,
     receive: message => window.__osfCefReceive(JSON.stringify(message)) };
 }
+
+test('a load before SDK attachment drops retired state and acknowledges on the page channel', () => {
+  const { window, api, context, sent, receive } = fixture();
+  receive({ kind: 'ready', payload: { mod: 'acme' } });
+  receive({ kind: 'state', mod: 'acme', key: 'form', value: 42, sessionScoped: true });
+  receive({ kind: 'state', mod: 'acme', key: 'native', value: 1 });
+  window.__osfCefReceive('__osfui.session:18');
+  vm.runInContext(modern, context);
+  assert.equal(sent[0], '__osfui.session:18');
+  assert.equal(sent[1].name, 'osfui.hello');
+  assert.equal(api.state.get('form'), undefined);
+  assert.equal(api.state.get('native'), 1);
+});
 
 test('CEF bridge preserves buffered startup, modern requests, state and gamepad events', async () => {
   const { api, context, sent, receive } = fixture();

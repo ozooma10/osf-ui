@@ -175,6 +175,7 @@ namespace osfui::webview2
 			std::uint64_t nextHeartbeatAt{ 0 };  // STA thread only
 
 			bool                  initialized{ false };
+			std::uint64_t         gameSession{};
 			HWND                  gameTopLevel{ nullptr };
 			std::filesystem::path viewsRoot, legacyViewsRoot, userData;
 			std::uint32_t         width{ 1 }, height{ 1 };

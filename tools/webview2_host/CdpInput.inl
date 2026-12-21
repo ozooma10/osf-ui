@@ -76,7 +76,7 @@
 			{
 				const auto request = msg::FromJson<msg::Back>(a_msg);
 				auto* view = CdpInputTarget();
-				if (!view || !view->domSeen || view->id != request.view) return;
+				if (!view || !view->domSeen || view->id != request.view || request.session != gameSession) return;
 				const auto input = view->cdp.queue;
 				const auto epoch = presentationEpoch;
 				input->PushTask([this, request, input, epoch, web = view->webView](CdpInputQueue::Completion done) {
@@ -86,7 +86,7 @@
 								return GuardComCallback("cdp-back", request.view, [&]() -> HRESULT {
 									auto* current = CdpInputTarget();
 									// Navigation, hide, target change and focus loss invalidate a pending browser decision.
-									if (quit.load() || !current || !current->domSeen || current->id != request.view || current->cdp.queue != input || presentationEpoch != epoch) {
+									if (quit.load() || request.session != gameSession || !current || !current->domSeen || current->id != request.view || current->cdp.queue != input || presentationEpoch != epoch) {
 										done(true);
 										return S_OK;
 									}
@@ -96,7 +96,7 @@
 										// Queue the check and Escape together so later keys cannot run between them.
 										DispatchBackKey(current->webView.Get(), true, done);
 									} else {
-										Send(msg::ToJson(msg::BackUnhandled{ .view = request.view, .presentationEpoch = request.presentationEpoch }));
+										Send(msg::ToJson(msg::BackUnhandled{ .view = request.view, .presentationEpoch = request.presentationEpoch, .session = request.session }));
 										done(true);
 									}
 									return S_OK;

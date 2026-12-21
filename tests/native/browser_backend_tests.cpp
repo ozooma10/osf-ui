@@ -28,6 +28,10 @@ int main()
             .backend = std::string(BackendName(backend)) }));
         CHECK(msg::IsCompatibleHello(hello, backend));
         CHECK(!msg::IsCompatibleHello(hello, backend == Backend::Cef ? Backend::WebView2 : Backend::Cef));
+        hello.protocolVersion = 12; // does not reset surviving pages on SetSession
+        CHECK(!msg::IsCompatibleHello(hello, backend));
+        hello.protocolVersion = 11; // no session identity on delayed commands
+        CHECK(!msg::IsCompatibleHello(hello, backend));
         hello.protocolVersion = 10; // predates preferSharedMemory and Prisma navigation
         CHECK(!msg::IsCompatibleHello(hello, backend));
 

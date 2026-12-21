@@ -3,6 +3,7 @@
 #include "API/PapyrusNames.h"
 #include "Bridge/MessageBridge.h"
 #include "Compat/V1/SettingsCodec.h"
+#include "Core/GameSession.h"
 #include "Core/Ids.h"
 #include "Core/StringUtil.h"
 #include "RE/B/BSScriptUtil.h"
@@ -82,7 +83,7 @@ namespace OSFUI::Compat::V1::Papyrus
             std::map<std::string, Request> requests;
             std::uint32_t nextRegistration{1}; // never reuse, even across save loads
             bool suspended{};
-            std::set<std::pair<std::string, std::string>> resetKeys;
+            std::uint64_t retiredSession{};
             std::set<std::pair<std::string, std::string>> dirtyValues;
             std::atomic_bool active{};
             std::atomic_bool hotkeysPending{};
@@ -476,15 +477,14 @@ namespace OSFUI::Compat::V1::Papyrus
         std::lock_guard lock(S().lock);
         for (auto& [_, entry] : S().entries) Retire(entry);
         S().entries.clear();
-        for (const auto& [address, _] : S().values) S().resetKeys.insert(address);
+        // ClearRegistrations advances the generation after this adapter
+        // returns. Hold any new values until the host reset has been queued.
+        S().retiredSession = GameSession::Current();
         S().values.clear();
         S().dirtyValues.clear();
-        // Keep cancellation records until the runtime can retire bridge tokens.
-        for (auto& [_, request] : S().requests) {
-            request.answered = request.rejected = true;
-            request.code = "game-load";
-            request.message = "the request was canceled by a session change";
-        }
+        // Drop the script reply tokens immediately. The bridge still owns
+        // the page requests and cancels them after the cache reset is queued.
+        S().requests.clear();
     }
     void SetSuspended(bool suspended)
     {
@@ -543,6 +543,12 @@ namespace OSFUI::Compat::V1::Papyrus
             b.Reject("papyrus-unavailable", "no Papyrus request listener is available");
         });
     }
+    // S().lock held. Both a greeting and the regular pump can publish.
+    static bool CanPublishState()
+    {
+        return !S().suspended && S().retiredSession != GameSession::Applied() && !GameSession::ResetPending();
+    }
+
     void Pump(MessageBridge& bridge, const std::vector<std::string>& views, bool allowHotkeys, Clock::time_point now)
     {
         if (!S().active.load(std::memory_order_acquire)) return;
@@ -562,31 +568,16 @@ namespace OSFUI::Compat::V1::Papyrus
                 }
             }
         }
-        if (!S().resetKeys.empty()) {
-            for (const auto& view : views) {
-                // Pre-hello pages have no old cache; a reset would erase their post-hello replay.
-                if (!bridge.IsGreeted(view)) continue;
-                auto keys = Json::array();
-                for (const auto& address : S().resetKeys) {
-                    if (!Ids::EqualsCaseInsensitiveAscii(address.first, Ids::ModOf(view))) continue;
-                    keys.push_back(address.second);
-                    // Invalidate any greeting replay so fresh state follows this reset.
-                    if (auto current = S().values.find(address); current != S().values.end()) {
-                        current->second.delivered.erase(view);
-                        S().dirtyValues.insert(address);
-                    }
-                }
-                if (!keys.empty()) bridge.Emit(view, "data.reset", {{"keys", keys}});
-            }
-            S().resetKeys.clear();
-        }
-        if (!S().suspended) {
+        // The injected adapter translates the ordered session reset to
+        // data.reset before game-load rejections. Never send a second, late
+        // reset here that could erase a fresh replay or a native overwrite.
+        if (CanPublishState()) {
             for (const auto& address : S().dirtyValues) {
                 auto& state = S().values.at(address);
                 const auto& value = Serialize(state.value);
                 for (const auto& view : views) {
                     if (!Ids::EqualsCaseInsensitiveAscii(Ids::ModOf(view), address.first) || !bridge.IsGreeted(view) || state.delivered.contains(view)) continue;
-                    bridge.PublishState(view, address.first, address.second, value);
+                    bridge.PublishState(view, address.first, address.second, value, true);
                     state.delivered.insert(view);
                 }
             }
@@ -606,10 +597,10 @@ namespace OSFUI::Compat::V1::Papyrus
     void ReplayState(MessageBridge& bridge, std::string_view view)
     {
         std::lock_guard lock(S().lock);
-        if (S().suspended) return;
+        if (!CanPublishState()) return;
         for (auto& [address, state] : S().values)
             if (Ids::EqualsCaseInsensitiveAscii(address.first, Ids::ModOf(view))) {
-                bridge.PublishState(view, address.first, address.second, Serialize(state.value));
+                bridge.PublishState(view, address.first, address.second, Serialize(state.value), true);
                 state.delivered.insert(std::string(view));
             }
     }

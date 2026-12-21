@@ -14,6 +14,26 @@ namespace osfui::browser
     class PendingMessages
     {
     public:
+        // The browser UI thread can receive SetSession while the renderer is
+        // still in an old JS task. Only an ordered reply from that document
+        // opens the new session. Zero always fails the game's dispatch check.
+        std::string BeginSession(std::uint64_t session)
+        {
+            marker_ = std::string(kSessionPrefix) + std::to_string(session);
+            return marker_;
+        }
+        [[nodiscard]] std::uint64_t Session(std::uint64_t current) const noexcept
+        {
+            // The outgoing document can still post between Navigate and commit.
+            return !awaitingCommit_ && marker_.empty() ? current : 0;
+        }
+        bool ConsumeSessionAck(std::string_view text)
+        {
+            if (!text.starts_with(kSessionPrefix)) return false;
+            if (text == marker_) marker_.clear();
+            return true;
+        }
+
         // An explicit Navigate starts a new queue immediately, even if the
         // controller is asleep. Keep messages for that document at commit.
         // A page-initiated navigation has no such command, so rotate at commit.
@@ -26,10 +46,13 @@ namespace osfui::browser
         void CommitNavigation()
         {
             if (!std::exchange(awaitingCommit_, false)) Discard();
+            // An explicitly requested new document has no previous session.
+            marker_.clear();
         }
         void Discard()
         {
             messages_.clear();
+            marker_.clear();
             bytes_ = 0;
             dropped_ = awaitingCommit_ = false;
         }
@@ -41,7 +64,16 @@ namespace osfui::browser
             bool retainedAll = payload.size() <= maxBytes;
             if (retainedAll) {
                 while (!messages_.empty() && (messages_.size() >= maxCount || bytes_ + payload.size() > maxBytes)) {
-                    bytes_ -= messages_.front().size(); messages_.pop_front(); retainedAll = false;
+                    // Never evict a pending reset when a suspended page receives a burst.
+                    auto victim = messages_.begin();
+                    if (!marker_.empty() && *victim == marker_) {
+                        ++victim;
+                        if (victim == messages_.end())
+                            return std::exchange(dropped_, true) ? PushResult::Dropped : PushResult::FirstDrop;
+                    }
+                    bytes_ -= victim->size();
+                    messages_.erase(victim);
+                    retainedAll = false;
                 }
                 bytes_ += payload.size(); messages_.push_back(std::move(payload));
             }
@@ -58,6 +90,8 @@ namespace osfui::browser
             return std::exchange(messages_, {});
         }
     private:
+        static constexpr std::string_view kSessionPrefix = "__osfui.session:";
+        std::string marker_;
         std::deque<std::string> messages_;
         std::size_t bytes_{};
         bool dropped_{};

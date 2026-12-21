@@ -15,6 +15,7 @@ import type {
   RequestEnvelope,
   RequestOptions,
   SendEnvelope,
+  SessionResetEnvelope,
   StateEnvelope,
   ViewManifestV1,
 } from "./osfui";
@@ -32,6 +33,7 @@ export type {
   RequestEnvelope,
   RequestOptions,
   SendEnvelope,
+  SessionResetEnvelope,
   StateEnvelope,
   ViewManifestV1,
 };

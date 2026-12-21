@@ -114,7 +114,7 @@ namespace OSFUI
 	{
 		const auto* retained = m_retainedState.Set(a_mod, a_key, std::move(a_value), a_sessionScoped);
 		if (const auto* targets = InstantiatedViewsOfMod(a_mod); m_bridge && targets) {
-			m_bridge->PublishState(*targets, a_mod, a_key, retained ? *retained : a_value);
+			m_bridge->PublishState(*targets, a_mod, a_key, retained ? *retained : a_value, a_sessionScoped);
 		}
 	}
 
@@ -157,7 +157,7 @@ namespace OSFUI
 		const std::string mod{ Ids::ModOf(a_viewId) };
 		if (const auto* entries = m_retainedState.Find(mod)) {
 			for (const auto& entry : *entries) {
-				m_bridge->PublishState(a_viewId, mod, entry.key, entry.value);
+				m_bridge->PublishState(a_viewId, mod, entry.key, entry.value, entry.sessionScoped);
 			}
 		}
 		m_viewInputGrants.ResetPage(a_viewId);

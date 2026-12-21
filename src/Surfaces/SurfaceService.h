@@ -16,6 +16,7 @@ namespace OSFUI
         void Configure(const std::vector<ViewManifest>&);
         void Initialize(MessageBridge&, bool developerMode, std::function<std::optional<std::string>()> language,
             std::function<void(std::string_view)> resetPage);
+        void SyncSession();
         void Update(bool dataLoaded);
         bool WantsInteraction() const;
         // fullscreenAvailable: the overlay compositor can draw a fullscreen surface.

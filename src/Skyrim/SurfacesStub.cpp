@@ -7,6 +7,7 @@ namespace OSFUI
 	void SurfaceService::Configure(const std::vector<ViewManifest>&) {}
 	void SurfaceService::Initialize(MessageBridge&, bool, std::function<std::optional<std::string>()>,
 		std::function<void(std::string_view)>) {}
+	void SurfaceService::SyncSession() {}
 	void SurfaceService::Update(bool) {}
 	bool SurfaceService::WantsInteraction() const { return false; }
 	void SurfaceService::UpdateInteraction(bool, bool, bool, const std::function<bool()>&) {}
