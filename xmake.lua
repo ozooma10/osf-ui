@@ -491,25 +491,29 @@ native_test("oskui-transport-config-tests", {
     "src/Core/Json.cpp",
 })
 
-target("oskui-d3d11-overlay-tests")
-    set_kind("binary")
-    set_default(false)
-    add_forceincludes(path.join(os.projectdir(), "tests/native/stubs/test_assertions.h"))
-    add_files(
-        "tests/native/skyrim_d3d11_overlay_tests.cpp",
-        "src/Skyrim/Composite/D3D11OverlayRenderer.cpp",
-        "src/Skyrim/Composite/DxvkVulkanImporter.cpp",
-        "src/Render/SharedFrameConsumer.cpp",
-        "tools/browser_shared/BrowserTextureRing.cpp",
-        "src/Core/Json.cpp")
-    add_rules("osfui.overlay-shader")
-    add_files("src/Composite/*.hlsl")
-    add_includedirs("tests/native/stubs", "tests/native", "src", "sdk", "tools/browser_shared")
-    set_pcxxheader("tests/native/stubs/pch.h")
-    add_packages("nlohmann_json")
-    add_syslinks("d3d11", "dxgi")
-    add_tests("default")
-target_end()
+for _, failedFence in ipairs({false, true}) do
+    target(failedFence and "oskui-d3d11-fence-tests" or "oskui-d3d11-overlay-tests")
+        set_kind("binary")
+        set_default(false)
+        add_forceincludes(path.join(os.projectdir(), "tests/native/stubs/test_assertions.h"))
+        add_files(
+            failedFence and "tests/native/skyrim_d3d11_fence_tests.cpp" or "tests/native/skyrim_d3d11_overlay_tests.cpp",
+            "src/Skyrim/Composite/D3D11OverlayRenderer.cpp",
+            "src/Render/SharedFrameConsumer.cpp",
+            "tools/browser_shared/BrowserTextureRing.cpp",
+            "src/Core/Json.cpp")
+        if not failedFence then
+            add_files("src/Skyrim/Composite/DxvkVulkanImporter.cpp")
+        end
+        add_rules("osfui.overlay-shader")
+        add_files("src/Composite/*.hlsl")
+        add_includedirs("tests/native/stubs", "tests/native", "src", "sdk", "tools/browser_shared")
+        set_pcxxheader("tests/native/stubs/pch.h")
+        add_packages("nlohmann_json")
+        add_syslinks("d3d11", "dxgi")
+        add_tests("default")
+    target_end()
+end
 
 native_test("oskui-prisma-compat-tests", {
     "tests/native/skyrim_prisma_compat_tests.cpp",

@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 namespace OSFUI::Skyrim
@@ -235,6 +236,15 @@ namespace OSFUI::Skyrim
 					return SharedRingDesc::kSharedMemoryProduced;
 			}
 			return 0;
+		}
+
+		// A hidden view may be waiting on its first reveal and never reach Composite.
+		[[nodiscard]] std::optional<std::uint64_t> PollProducedSerialLocked()
+		{
+			const auto produced = ProducedSerialLocked();
+			if (produced != UINT64_MAX) return produced;
+			RequestFallbackLocked("GPU produce fence failed");
+			return std::nullopt;
 		}
 
 		void ReleaseRingLocked()
@@ -589,7 +599,8 @@ namespace OSFUI::Skyrim
 		auto& impl = *m_impl;
 		std::scoped_lock lock(impl.drawMutex);
 		if (!impl.initialized || !impl.frames || !impl.RingReadyLocked()) return false;
-		return impl.frames->RevealReady(impl.activeGeneration, impl.ProducedSerialLocked(), a_width, a_height);
+		const auto produced = impl.PollProducedSerialLocked();
+		return produced && impl.frames->RevealReady(impl.activeGeneration, *produced, a_width, a_height);
 	}
 
 	bool D3D11OverlayRenderer::PreparedFrameReady(std::uint32_t a_width, std::uint32_t a_height) const
@@ -597,12 +608,9 @@ namespace OSFUI::Skyrim
 		auto& impl = *m_impl;
 		std::scoped_lock lock(impl.drawMutex);
 		if (!impl.initialized || !impl.frames || !impl.RingReadyLocked()) return false;
-		const auto produced = impl.ProducedSerialLocked();
-		if (produced == UINT64_MAX) {
-			impl.RequestFallbackLocked("GPU produce fence failed");
-			return false;
-		}
-		return impl.frames->PreparationReady(impl.activeGeneration, produced, a_width, a_height);
+		const auto produced = impl.PollProducedSerialLocked();
+		if (!produced) return false;
+		return impl.frames->PreparationReady(impl.activeGeneration, *produced, a_width, a_height);
 	}
 
 	bool D3D11OverlayRenderer::Composite(ID3D11RenderTargetView* a_rtv, std::uint32_t a_width, std::uint32_t a_height)
@@ -617,13 +625,10 @@ namespace OSFUI::Skyrim
 		impl.TryAdoptPendingRingLocked();
 		if (!impl.RingReadyLocked()) return false;
 
-		const auto produced = impl.ProducedSerialLocked();
-		if (produced == UINT64_MAX) {
-			impl.RequestFallbackLocked("GPU produce fence failed");
-			return false;
-		}
+		const auto produced = impl.PollProducedSerialLocked();
+		if (!produced) return false;
 
-		const auto frame = impl.frames->Record(kImmediateListId, impl.activeGeneration, produced);
+		const auto frame = impl.frames->Record(kImmediateListId, impl.activeGeneration, *produced);
 		if (!frame) return false;
 
 		ID3D11ShaderResourceView* srv = nullptr;
