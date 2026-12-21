@@ -51,6 +51,9 @@ namespace OSFUI
 	void Runtime::OnViewLoad(std::string_view a_viewId, bool a_failed, std::string_view a_url, std::string_view a_description, int a_errorCode)
 	{
 		const std::string id(a_viewId);
+		// A second load result can already be in the local batch when teardown
+		// removes the view and its retry budget.
+		if (!m_presentation.IsInstantiated(id)) return;
 		// Pointer ownership never survives a navigation.
 		m_relativePointer.Cancel(id);
 		if (!a_failed && m_browserHostRecovery.CanAcceptResponse()) {
@@ -120,7 +123,11 @@ namespace OSFUI
 			return;
 		}
 
-		for(const auto& id : m_viewRecovery.TakeDue(m_nowSeconds)) {
+		for (const auto& id : m_viewRecovery.TakeDue(m_nowSeconds)) {
+			if (!m_presentation.IsInstantiated(id)) {
+				m_viewRecovery.Clear(id);
+				continue;
+			}
 			const auto* manifest = m_views.Find(id);
 #if defined(OSFUI_GAME_SKYRIM)
 			const auto prisma = Skyrim::PrismaCompatService::Get().RetryManifest(id);

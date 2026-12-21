@@ -47,7 +47,7 @@ namespace OSFUI
 		bool Initialize();
 		void OnPostLoad();
 		void OnPostPostDataLoad();
-		void Update();
+		void Update(std::chrono::steady_clock::time_point a_now = std::chrono::steady_clock::now());
 
 		// Safe to query from the window-message thread.
 		bool IsVisible() const;

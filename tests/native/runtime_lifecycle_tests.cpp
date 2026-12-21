@@ -204,6 +204,42 @@ namespace
         CHECK(CountLifecycle(view, API::ViewLifecyclePhase::kShown) == shownBefore + 1);
     }
 
+    void RetryExhaustion()
+    {
+        PluginLoad();
+        PostLoad();
+        DataReady();
+        LoadHud();
+        env.revealFrameReady = true;
+        OpenMenu();
+        runtime().EnqueueCloseView("acme/menu");
+        runtime().Update();
+        CHECK(env.hidden.at("acme/menu"));
+        auto fail = [] {
+            env.notifications.push_back([] {
+                env.load({ .viewId = "acme/menu", .failed = true, .description = "Resume failed" });
+            });
+        };
+        auto count = [] { return std::ranges::count(env.navigations, "acme/menu"); };
+        auto now = std::chrono::steady_clock::now();
+        for (int seconds : { 2, 5, 15 }) {
+            const auto previous = count();
+            fail();
+            runtime().Update(now);
+            now += std::chrono::seconds(seconds);
+            runtime().Update(now);
+            CHECK(count() == previous + 1);
+        }
+        const auto previous = count();
+        fail();
+        fail(); // already in the same batch when the first failure tears down the view
+        runtime().Update(now);
+        CHECK(!env.hidden.contains("acme/menu"));
+        runtime().Update(now + std::chrono::seconds(3));
+        CHECK(count() == previous && !env.hidden.contains("acme/menu"));
+        CheckReleased();
+    }
+
     void NormalLifecycle()
     {
         PluginLoad();
@@ -1135,6 +1171,7 @@ int main(int argc, char** argv)
         NormalLifecycle();
     }
     else if (scenario == "hud-menu-reopen") HudMenuReopen();
+    else if (scenario == "retry-exhaustion") RetryExhaustion();
     else if (scenario == "pipeline-failure") {
         PluginLoad();
         PostLoad();

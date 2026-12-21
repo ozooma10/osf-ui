@@ -489,7 +489,7 @@ for _, backend in ipairs({"webview2", "cef"}) do
         "src/API/BridgeApi.cpp", "src/Bridge/MessageBridge.cpp", "src/Bridge/RetainedStateStore.cpp",
         "src/Dependency/OSFSettingsClient.cpp", "src/Core/Json.cpp"}, {
         defines = {"OSFUI_BROWSER_CEF=" .. (backend == "cef" and "1" or "0"), "OSFUI_WORLD_VIEWS=1"}, args = {backend},
-        scenarios = {"normal", "hud-menu-reopen", "pipeline-failure", "developer-mode", "stale-selection", "missing-settings",
+        scenarios = {"normal", "hud-menu-reopen", "pipeline-failure", "retry-exhaustion", "developer-mode", "stale-selection", "missing-settings",
             "renderer-init-failure", "input-hook-failure", "focus-menu-failure", "menu-events-failure",
             "suppression-failure", "recovery", "game-device-failure", "surfaces", "surface-input", "surface-fullscreen",
             "surface-reload"}})

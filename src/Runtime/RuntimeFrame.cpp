@@ -273,13 +273,12 @@ namespace OSFUI
 		UpdateViewReveal();
 	}
 
-	void Runtime::Update()
+	void Runtime::Update(std::chrono::steady_clock::time_point a_now)
 	{
 		if (!m_osfSettings.Available()) return;
 		// Other window hooks can swallow focus messages. Repair the browser gate before Back or input is routed.
 		OnGameWindowActivation(OverlayInputHook::IsGameWindowActive());
-		const auto now = std::chrono::steady_clock::now();
-		m_nowSeconds = std::chrono::duration<double>(now.time_since_epoch()).count();
+		m_nowSeconds = std::chrono::duration<double>(a_now.time_since_epoch()).count();
 		ProcessLifecycleWork();
 		// Retire the old session before pumping replies or admitting new page requests.
 		// A greeting in this drain must also see the cleared session state.
@@ -313,7 +312,7 @@ namespace OSFUI
 		UpdateBridgeAvailability();
 		// Process queued replies before checking timeouts.
 		if (m_bridge) {
-			m_bridge->Tick(now);
+			m_bridge->Tick(a_now);
 #if defined(OSFUI_GAME_SKYRIM)
 			API::Papyrus::PruneRequests(*m_bridge);
 #endif
