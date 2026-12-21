@@ -224,7 +224,11 @@ namespace OSFUI
             }
             const bool allowed=m_inputCapture.IntegrationAvailable() && !MenuEventSink::SurfaceBlocked() &&
                 !m_presentation.ActiveMenu() && !m_viewOpens.PendingMenu() && OverlayInputHook::IsGameWindowActive();
-            m_surfaces.UpdateInteraction(allowed,neutral,static_cast<bool>(m_compositor),[this]{return m_osfSettings.AcquireInputSuppression();});
+            bool fullscreenAvailable = static_cast<bool>(m_compositor);
+#if !defined(OSFUI_GAME_SKYRIM)
+            fullscreenAvailable = fullscreenAvailable && !m_compositor->Failed();
+#endif
+            m_surfaces.UpdateInteraction(allowed,neutral,fullscreenAvailable,[this]{return m_osfSettings.AcquireInputSuppression();});
         }
         const auto after=m_surfaces.InputRenderer();
         const bool changed = (m_lastSurfaceInput.owner_before(after) || after.owner_before(m_lastSurfaceInput)) ||

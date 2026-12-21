@@ -29,6 +29,13 @@ Both editions wait for a usable D3D12 frame before enabling pointer input. If th
 game cannot import the browser's frame buffers, OSF UI closes the overlay, releases
 input and pause, and retries the browser host with shared memory.
 
+If a D3D12 completion signal fails, OSF UI makes up to three attempts on the
+same queue. If all three fail, it disables the overlay for the session and
+releases input and pause. GPU resources stay reserved until completion is
+proven. If a fullscreen surface cannot allocate its descriptors or
+textures, OSF UI ends that interaction. The HUD and the in-world surface
+remain available.
+
 Individual views retry failed loads after 2, 5, then 15 seconds. Repeated wake
 failures leave the scheduled retry time unchanged. A successful load resets the
 view's retry budget.

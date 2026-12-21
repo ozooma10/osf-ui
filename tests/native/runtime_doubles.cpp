@@ -104,7 +104,11 @@ namespace OSFUI
     void BrowserHostClient::Resize(std::uint32_t, std::uint32_t) {}
     void BrowserHostClient::SetViewport(std::uint32_t, std::uint32_t) {}
     void BrowserHostClient::ResetPresentation() { env.preparedFrameReady = false; }
-    void BrowserHostClient::SetPointerInputEnabled(bool enabled) { env.pointerInput = enabled; }
+    void BrowserHostClient::SetPointerInputEnabled(bool enabled)
+    {
+        if (m_impl->name.empty()) env.pointerInput = enabled;
+        else env.surfacePointerInput = enabled;
+    }
     void BrowserHostClient::DrainNotifications()
     {
         auto pending = std::exchange(env.notifications, {});
@@ -149,8 +153,13 @@ namespace OSFUI
     D3D12Compositor::D3D12Compositor(std::shared_ptr<SharedFrameConsumer>) : m_impl(std::make_unique<Impl>()) { ++env.compositorCreations; }
     D3D12Compositor::~D3D12Compositor() = default;
     void D3D12Compositor::Update() {}
+    bool D3D12Compositor::Failed() const { return env.compositorFailed; }
+    bool D3D12Compositor::FullscreenFailed() const { return env.fullscreenFailed; }
     void D3D12Compositor::SetVisible(bool visible) { env.compositorVisible = visible; }
-    void D3D12Compositor::SetFullscreenSource(std::shared_ptr<SurfaceFrames> source) { env.compositorFullscreen = source != nullptr; }
+    void D3D12Compositor::SetFullscreenSource(std::shared_ptr<SurfaceFrames> source) {
+        env.compositorFullscreen = source != nullptr;
+        if (!source) env.fullscreenFailed = false;
+    }
     bool D3D12Compositor::RevealFrameReady(std::uint32_t, std::uint32_t) const { return env.revealFrameReady; }
     bool D3D12Compositor::PreparedFrameReady(std::uint32_t, std::uint32_t) const { return env.preparedFrameReady; }
 

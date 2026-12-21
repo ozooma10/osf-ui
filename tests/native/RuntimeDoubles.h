@@ -41,8 +41,11 @@ namespace RuntimeTest
         bool cursorFree = false;
         bool paused = false;
         bool compositorVisible = false;
+        bool compositorFailed = false;
+        bool fullscreenFailed = false;
         bool compositorFullscreen = false;
         bool pointerInput = false;
+        bool surfacePointerInput = false;
         bool preparedFrameReady = false;
         bool revealFrameReady = false;
         bool gameDeviceHealthy = true;

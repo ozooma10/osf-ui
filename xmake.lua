@@ -212,6 +212,7 @@ if is_config("game", "skyrim") then
             "src/API/PapyrusBindHook.cpp",
             "src/Compat/V1/**.cpp",
             "src/Composite/D3D12Compositor.cpp",
+            "src/Composite/D3D12Operations.cpp",
             "src/Composite/D3D12SharedRing.cpp",
             "src/Composite/EngineD3D12.cpp",
             "src/Composite/UiPass.cpp",
@@ -396,8 +397,6 @@ for _, suite in ipairs({
     -- Installed consumer mods; skips unless tests/consumers/Test-Consumers.ps1 sets OSFUI_CONSUMER_DATA.
     {"consumer_mods", join({"src/Compat/V1/SettingsCodec.cpp", "src/Compat/V1/KeyNames.cpp", "src/Compat/V1/LegacyViews.cpp",
         "tools/browser_shared/BrowserPipe.cpp"}, manifest), {rundir = true, syslinks = {"advapi32"}}},
-    {"d3d12_shared_ring", {"src/Composite/D3D12SharedRing.cpp", "src/Render/SharedFrameConsumer.cpp",
-        "src/Views/ViewRevealGate.cpp"}, {syslinks = {"d3d12", "dxgi"}}},
     {"dev_view_files", {"src/Views/Dev/DevViewFiles.cpp", "src/Views/Dev/DevViewReloadWorker.cpp", "src/Views/ViewCache.cpp"}},
     {"gamepad_navigation"},
     {"gamepad_session", {"src/Input/GamepadSession.cpp", "src/Input/ViewInputGrants.cpp"}},
@@ -412,7 +411,7 @@ for _, suite in ipairs({
     {"settings_client", join({"src/Dependency/OSFSettingsClient.cpp"}, bridge), {rundir = true}},
     {"settings_view_example", join({"examples/settings-view/src/SettingsViewConsumer.cpp"}, bridge)},
     {"shared_frame_state"},
-    {"surface_frames", {"src/Surfaces/SurfaceFrames.cpp", "src/Render/SharedFrameConsumer.cpp",
+    {"surface_frames", {"src/Surfaces/SurfaceFrames.cpp", "src/Composite/D3D12Operations.cpp", "src/Render/SharedFrameConsumer.cpp",
         "tools/browser_shared/BrowserTextureRing.cpp", "src/Core/Json.cpp"},
         {includes = {"src"}, syslinks = {"d3d11", "d3d12", "dxgi"}}},
     {"texture_ring_slots"},
@@ -437,10 +436,30 @@ for _, suite in ipairs({
         join({"tests/native/" .. suite[1] .. "_tests.cpp"}, suite[2] or {}), suite[3])
 end
 
--- Real CommonLibSF ABI & atexit teardown regression tests (desktop only, stubbed REL::IDDB).
+-- Exercise the production D3D12 pipeline on WARP with working and invalid shaders.
+for _, invalid in ipairs({false, true}) do
+    local name = invalid and "osfui-d3d12-pipeline-failure-tests" or "osfui-d3d12-shared-ring-tests"
+    native_test(name, {
+        "tests/native/d3d12_shared_ring_tests.cpp", "src/Surfaces/SurfaceFrames.cpp",
+        "src/Composite/D3D12Compositor.cpp", "src/Composite/D3D12SharedRing.cpp",
+        "src/Render/SharedFrameConsumer.cpp", "src/Views/ViewRevealGate.cpp",
+    }, {includes = {"src"}, syslinks = {"d3d12", "dxgi"}})
+    target(name)
+        if invalid then
+            add_includedirs("tests/native/invalid_shaders")
+            add_defines("OSFUI_TEST_INVALID_SHADERS")
+        else
+            add_rules("osfui.overlay-shader")
+            add_files("src/Composite/*.hlsl")
+        end
+    target_end()
+end
+
 target("osfui-wv2-lifecycle-tests")
     add_deps("osfui-webview2-host")
 target_end()
+
+-- Real CommonLibSF ABI & atexit teardown regression tests (desktop only, stubbed REL::IDDB).
 
 if not is_config("game", "skyrim") then
     for _, suite in ipairs({"focus_menu_abi", "hook_teardown"}) do
@@ -470,7 +489,7 @@ for _, backend in ipairs({"webview2", "cef"}) do
         "src/API/BridgeApi.cpp", "src/Bridge/MessageBridge.cpp", "src/Bridge/RetainedStateStore.cpp",
         "src/Dependency/OSFSettingsClient.cpp", "src/Core/Json.cpp"}, {
         defines = {"OSFUI_BROWSER_CEF=" .. (backend == "cef" and "1" or "0"), "OSFUI_WORLD_VIEWS=1"}, args = {backend},
-        scenarios = {"normal", "hud-menu-reopen", "developer-mode", "stale-selection", "missing-settings",
+        scenarios = {"normal", "hud-menu-reopen", "pipeline-failure", "developer-mode", "stale-selection", "missing-settings",
             "renderer-init-failure", "input-hook-failure", "focus-menu-failure", "menu-events-failure",
             "suppression-failure", "recovery", "game-device-failure", "surfaces", "surface-input", "surface-fullscreen",
             "surface-reload"}})

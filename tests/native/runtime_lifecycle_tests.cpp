@@ -937,7 +937,7 @@ void SurfaceFullscreenLifecycle()
     runtime().Update(); runtime().Update(); env.engineFocus=true; runtime().Update();
     CHECK((seen.phases==std::vector{API::Surfaces::Phase::Started}));
     CHECK(runtime().IsInputCaptured() && service.FullscreenActive() && env.inputTarget=="acme/tv");
-    CHECK(env.paused && env.cursorFree && env.pointerInput && env.compositorFullscreen);
+    CHECK(env.paused && env.cursorFree && env.surfacePointerInput && env.compositorFullscreen);
 
     // A 16:9 surface on a 16:10 client: 80 px bars above and below at 2560x1600.
     runtime().OnGameWindowMouseAbsolute(1280,800,2560,1600);
@@ -951,17 +951,45 @@ void SurfaceFullscreenLifecycle()
     CHECK(runtime().OnGameWindowKeyboard({.vk=0x1B,.down=true}));
     runtime().Update(); CheckReleased();
     CHECK((seen.phases==std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended}));
-    CHECK(!service.FullscreenActive() && !env.pointerInput && !env.compositorFullscreen);
+    CHECK(!service.FullscreenActive() && !env.surfacePointerInput && !env.compositorFullscreen);
     env.mouse.clear();
     runtime().OnGameWindowMouseButton(0,true);
     CHECK(env.mouse.empty());
+
+    // A fullscreen heap or texture failure ends this interaction and permits a fresh attempt.
+    seen={};
+    CHECK(service.BeginInteraction(tv,fullscreen,callback,&seen));
+    runtime().Update(); runtime().Update();
+    CHECK(service.FullscreenActive() && env.paused && runtime().IsInputCaptured());
+    env.fullscreenFailed=true;
+    runtime().Update();
+    CHECK((seen.phases==std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended}));
+    CHECK(seen.reason=="fullscreen-unavailable" && !service.FullscreenActive() && !env.compositorFullscreen);
+    CHECK(!env.surfacePointerInput && !env.compositorFailed);
+    CheckReleased();
+
+    // A cached pipeline failure must release independent fullscreen capture too.
+    seen={};
+    CHECK(service.BeginInteraction(tv,fullscreen,callback,&seen));
+    runtime().Update(); runtime().Update();
+    CHECK(service.FullscreenActive() && env.paused && runtime().IsInputCaptured());
+    env.compositorFailed=true;
+    runtime().Update();
+    CHECK((seen.phases==std::vector{API::Surfaces::Phase::Started,API::Surfaces::Phase::Ended}));
+    CHECK(seen.reason=="fullscreen-unavailable" && !service.FullscreenActive() && !env.surfacePointerInput && !env.compositorFullscreen);
+    CheckReleased();
+    seen={};
+    CHECK(service.BeginInteraction(tv,fullscreen,callback,&seen));
+    runtime().Update();
+    CHECK((seen.phases==std::vector{API::Surfaces::Phase::Rejected}) && seen.reason=="fullscreen-unavailable");
+    CheckReleased();
 
     // In-world interactions on the same view stay pointerless and unpaused.
     seen={};
     CHECK(service.BeginInteraction(tv,{},callback,&seen));
     runtime().Update(); runtime().Update();
     CHECK((seen.phases==std::vector{API::Surfaces::Phase::Started}));
-    CHECK(!service.FullscreenActive() && !env.paused && !env.cursorFree && !env.pointerInput && !env.compositorFullscreen);
+    CHECK(!service.FullscreenActive() && !env.paused && !env.cursorFree && !env.surfacePointerInput && !env.compositorFullscreen);
     service.CancelInteraction(); runtime().Update(); CheckReleased();
     service.Release(tv); runtime().Update();
 }
@@ -1107,6 +1135,21 @@ int main(int argc, char** argv)
         NormalLifecycle();
     }
     else if (scenario == "hud-menu-reopen") HudMenuReopen();
+    else if (scenario == "pipeline-failure") {
+        PluginLoad();
+        PostLoad();
+        DataReady();
+        LoadHud();
+        env.revealFrameReady = true;
+        OpenMenu();
+        env.compositorFailed = true; // the active UI format cannot be drawn
+        runtime().Update();
+        CheckReleased();
+        CHECK(!env.compositorVisible && !runtime().IsVisible() && !api().IsReady());
+        runtime().EnqueueOpenView("acme/menu");
+        runtime().Update();
+        CHECK(!runtime().IsInputCaptured() && !env.restarts);
+    }
     else if (scenario == "surface-input") SurfaceInputLifecycle();
     else if (scenario == "surface-reload") SurfaceReloadLifecycle();
     else if (scenario == "surface-fullscreen") SurfaceFullscreenLifecycle();

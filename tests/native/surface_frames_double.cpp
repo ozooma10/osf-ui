@@ -17,7 +17,10 @@ namespace OSFUI
         if (RuntimeTest::beforeSurfaceCopy) RuntimeTest::beforeSurfaceCopy();
         return {};
     }
-    std::optional<SurfaceFrames::DrawFrame> SurfaceFrames::RecordDraw(ID3D12GraphicsCommandList*, ID3D12Device*) { return std::nullopt; }
+    SurfaceFrames::DrawResult SurfaceFrames::RecordDraw(ID3D12GraphicsCommandList*, ID3D12Device*)
+    {
+        return std::unexpected(DrawError::NotReady);
+    }
     const std::shared_ptr<SharedFrameConsumer>& SurfaceFrames::Consumer() const { static const std::shared_ptr<SharedFrameConsumer> none; return none; }
     bool SurfaceFrames::Idle()
     {

@@ -1,6 +1,6 @@
 #include "Surfaces/SurfaceFrames.h"
 #include "Composite/D3D12Compositor.h"
-#include "Composite/D3D12Prologue.h"
+#include "Composite/D3D12Operations.h"
 #include <cstddef>
 #include <cstring>
 #include <wrl/client.h>
@@ -64,8 +64,10 @@ namespace OSFUI
             texDesc.SampleDesc.Count = 1;
             for (std::uint32_t i = 0; i < ringSlotCount; ++i) {
                 if (ring[i]) continue;
-                if (FAILED(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &texDesc,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&ring[i])))) {
+                const auto hr = CreateFullscreenTexture(device.Get(), defaultHeap, texDesc, ring[i].GetAddressOf());
+                if (FAILED(hr)) {
+                    REX::ERROR("SurfaceFrames: fullscreen texture allocation failed (slot {}, hr=0x{:08X})",
+                        i, static_cast<std::uint32_t>(hr));
                     return false;
                 }
             }
@@ -343,22 +345,24 @@ namespace OSFUI
             return status;
         }
     };
-    std::optional<SurfaceFrames::DrawFrame> SurfaceFrames::RecordDraw(ID3D12GraphicsCommandList* list, ID3D12Device* onDevice)
+    SurfaceFrames::DrawResult SurfaceFrames::RecordDraw(ID3D12GraphicsCommandList* list, ID3D12Device* onDevice)
     {
         std::scoped_lock lock(m_impl->mutex);
         auto& impl = *m_impl;
-        if (!list || !onDevice || impl.status.failed || (impl.device && impl.device.Get() != onDevice)) return std::nullopt;
+        if (!list || !onDevice || impl.status.failed || (impl.device && impl.device.Get() != onDevice))
+            return std::unexpected(DrawError::Unavailable);
         if (!impl.device) impl.device = onDevice;
-        if (!impl.Adopt()) return std::nullopt;
+        if (!impl.Adopt()) return std::unexpected(impl.status.failed ? DrawError::Unavailable : DrawError::NotReady);
         const auto produced = impl.producer ? impl.producer->GetCompletedValue() : SharedRingDesc::kSharedMemoryProduced;
-        if (produced == UINT64_MAX) return std::nullopt;
-        if (impl.IsSharedMemory() && !impl.EnsureDrawTextures()) return std::nullopt;
+        if (produced == UINT64_MAX) return std::unexpected(DrawError::Unavailable);
+        // A fullscreen allocation failure does not invalidate the in-world copy.
+        if (impl.IsSharedMemory() && !impl.EnsureDrawTextures()) return std::unexpected(DrawError::Unavailable);
         const auto listId = reinterpret_cast<std::uintptr_t>(list);
         const auto frame = impl.frames->Record(listId, impl.generation, produced);
-        if (!frame) return std::nullopt;
+        if (!frame) return std::unexpected(DrawError::NotReady);
         if (frame->sharedSlot >= impl.ring.size() || !impl.ring[frame->sharedSlot]) {
             impl.frames->DiscardRecorded(listId);
-            return std::nullopt;
+            return std::unexpected(DrawError::Unavailable);
         }
         if (impl.IsSharedMemory()) {
             const auto slot = frame->sharedSlot;

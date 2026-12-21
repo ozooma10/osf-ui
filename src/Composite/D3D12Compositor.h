@@ -33,6 +33,8 @@ namespace OSFUI
 		~D3D12Compositor();
 
 		void Update();
+		[[nodiscard]] bool Failed() const;
+		[[nodiscard]] bool FullscreenFailed() const;
 		void SetVisible(bool a_visible);
 		// Tick thread. While set, the UI pass draws this surface letterboxed over black instead of the overlay.
 		void SetFullscreenSource(std::shared_ptr<SurfaceFrames> a_source);

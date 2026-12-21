@@ -1,5 +1,6 @@
 #include "Composite/D3D12Compositor.h"
 #include "Composite/D3D12SharedRing.h"
+#include "Composite/D3D12Operations.h"
 
 #include "Composite/EngineD3D12.h"
 #include "Composite/UiTargetFormat.h"
@@ -8,8 +9,6 @@
 #include "Render/SharedFrameConsumer.h"
 #include "Surfaces/SurfaceFrames.h"
 #include "REL/Utility.h"
-
-#include "Composite/D3D12Prologue.h" 
 
 #include "OverlayVS.h"
 #include "OverlayPS.h"
@@ -21,6 +20,7 @@
 #include <iterator>
 #include <mutex>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "Win32Util.h"
@@ -199,6 +199,7 @@ namespace OSFUI
 
 		bool setupAttempted{ false };
 		bool setupOk{ false };
+		std::atomic_bool drawFailed{ false };
 
 		DrawResources draw;
 		D3D12SharedRing sharedRing;
@@ -206,15 +207,15 @@ namespace OSFUI
 		struct QueueTimeline
 		{
 			ID3D12CommandQueue* queue;
-			ID3D12Fence* fence;
+			ID3D12Fence* fence{ nullptr };
 			std::uint64_t nextValue{ 1 };
 			std::uint64_t outstanding{ 0 }, retired{ 0 };
+			std::uint64_t pendingSignal{ 0 };
+			unsigned failures{ 0 };
 		};
 		std::mutex timelineMutex;
 		std::vector<QueueTimeline> timelines;
 		std::atomic_bool hasOutstandingSignals{ false };
-		bool completionFailureLogged{ false }; // timelineMutex
-
 
 		bool overlayDrawLogged{ false };  // guarded by sharedRing.drawMutex
 
@@ -242,7 +243,7 @@ namespace OSFUI
 				desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 				desc.NumDescriptors = SharedRingDesc::kMaxSlots;
 				desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-				if (FAILED(a_device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heap)))) {
+				if (FAILED(CreateFullscreenHeap(a_device, desc, &heap))) {
 					failed = true;
 					REX::ERROR("D3D12Compositor: fullscreen SRV heap creation failed");
 					return false;
@@ -261,6 +262,7 @@ namespace OSFUI
 		SurfaceFrames* requestedFullscreen{ nullptr }; // tick-thread identity, owned by fullscreen while attached
 		bool overlayVisible{ false }; // tick thread
 		std::atomic_bool drawRequested{ false };
+		std::atomic_bool fullscreenFailed{ false };
 		std::vector<std::shared_ptr<SurfaceDrawResources>> surfaceReaders;
 		std::atomic_bool hasSurfaceReaders{ false };
 		bool fullscreenDrawLogged{ false }; // guarded by sharedRing.drawMutex
@@ -290,14 +292,37 @@ namespace OSFUI
 			PollCompletionsLocked();
 		}
 
+		// timelineMutex held. A later signal covers all earlier work on this
+		// queue, even if fence creation or signaling failed at submission.
+		void SignalPending(QueueTimeline& a_timeline)
+		{
+			constexpr unsigned kMaxAttempts = 3;
+			if (a_timeline.failures >= kMaxAttempts) return;
+			auto hr = a_timeline.fence ? S_OK : CreateCompletionFence(engine.device, &a_timeline.fence);
+			if (SUCCEEDED(hr)) hr = SignalCompletion(a_timeline.queue, a_timeline.fence, a_timeline.pendingSignal);
+			if (SUCCEEDED(hr)) {
+				a_timeline.outstanding = std::exchange(a_timeline.pendingSignal, 0);
+				a_timeline.failures = 0;
+			} else if (++a_timeline.failures == kMaxAttempts) {
+				// No proof of completion. Keep these reads pinned and release input.
+				drawFailed.store(true, std::memory_order_release);
+				REX::ERROR("D3D12Compositor: GPU completion signal failed after retries (hr=0x{:08X})", static_cast<std::uint32_t>(hr));
+			}
+		}
+
 		void PollCompletionsLocked()
 		{
 			bool outstanding = false;
 			for (auto& timeline : timelines) {
+				if (timeline.pendingSignal && !drawFailed.load(std::memory_order_acquire)) {
+					SignalPending(timeline);
+					if (timeline.pendingSignal) outstanding = true;
+				}
 				if (!timeline.outstanding) continue;
 				const auto completed = timeline.fence->GetCompletedValue();
 				if (completed == UINT64_MAX) {
 					// Device loss is terminal for this fence and proves no read completed.
+					drawFailed.store(true, std::memory_order_release);
 					timeline.outstanding = 0;
 					continue;
 				}
@@ -348,30 +373,18 @@ namespace OSFUI
 			}
 			if (!overlayRead && surfaceReads.empty()) return;
 			auto timeline = std::ranges::find_if(timelines, [a_queue](const QueueTimeline& a_value) { return a_value.queue == a_queue; });
-			HRESULT hr = S_OK;
 			if (timeline == timelines.end()) {
-				ID3D12Fence* fence = nullptr;
-				hr = engine.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
-				if (SUCCEEDED(hr)) {
-					timelines.push_back({ a_queue, fence });
-					a_queue->AddRef();
-					timeline = std::prev(timelines.end());
-				}
+				timelines.push_back({ a_queue });
+				a_queue->AddRef();
+				timeline = std::prev(timelines.end());
 			}
-			std::uint64_t value = 0;
-			if (SUCCEEDED(hr)) {
-				value = timeline->nextValue++;
-				hr = a_queue->Signal(timeline->fence, value);
-				if (SUCCEEDED(hr)) {
-					timeline->outstanding = value;
-					hasOutstandingSignals.store(true, std::memory_order_release);
-				}
-			}
-			if (FAILED(hr) && !completionFailureLogged) {
-				completionFailureLogged = true;
-				REX::ERROR("D3D12Compositor: GPU completion signal failed (hr=0x{:08X}); affected slots remain reserved", static_cast<std::uint32_t>(hr));
-			}
-			const auto queueId = SUCCEEDED(hr) ? reinterpret_cast<std::uintptr_t>(a_queue) : 0;
+			// Reserve a distinct value even on failure. Neither an older signal
+			// nor completion on another queue can release the submitted slots.
+			const auto value = timeline->nextValue++;
+			timeline->pendingSignal = value;
+			SignalPending(*timeline);
+			hasOutstandingSignals.store(true, std::memory_order_release);
+			const auto queueId = reinterpret_cast<std::uintptr_t>(a_queue);
 			if (overlayRead) frames->Submitted(lists, queueId, value);
 			for (auto* consumer : surfaceReads) consumer->Submitted(lists, queueId, value);
 		}
@@ -458,7 +471,11 @@ namespace OSFUI
 			}
 
 			// Both formats are known before the render pass. A failed format leaves the other usable.
-			for (const auto& pipeline : draw.pipelines) draw.EnsurePipeline(engine.device, pipeline.format);
+			bool anyPipeline = false;
+			for (const auto& pipeline : draw.pipelines) {
+				if (draw.EnsurePipeline(engine.device, pipeline.format)) anyPipeline = true;
+			}
+			if (!anyPipeline) return;
 
 			if (!InstallQueueHook()) {
 				REX::ERROR("D3D12Compositor: setup failed; overlay disabled this session");
@@ -473,7 +490,7 @@ namespace OSFUI
 		// Call after ScaleformEnd, before the target transitions. Replaces RT, viewport and scissor.
 		[[nodiscard]] bool RecordOverlay(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer, const D3D12_RESOURCE_DESC& desc)
 		{
-			if (!setupOk || !draw.rtvHeap || !a_buffer) {
+			if (!setupOk || drawFailed.load(std::memory_order_acquire) || !draw.rtvHeap || !a_buffer) {
 				return false;
 			}
 
@@ -484,7 +501,12 @@ namespace OSFUI
 			if (produced == UINT64_MAX) return false;
 			const auto rtvFormat = UiTargetFormat::ResolveRtv(desc.Format);
 			auto* pso = draw.EnsurePipeline(engine.device, rtvFormat);
-			if (!pso) return false;
+			if (!pso) {
+				// This is the game's actual UI format. Restarting the browser
+				// cannot repair a cached failure to create its pipeline.
+				drawFailed.store(true, std::memory_order_release);
+				return false;
+			}
 			const auto frame = frames->Record(reinterpret_cast<std::uintptr_t>(a_list), sharedRing.activeGeneration, produced);
 			if (!frame) return false;
 			const auto ringSlot = frame->sharedSlot;
@@ -531,10 +553,21 @@ namespace OSFUI
 		{
 			const auto rtvFormat = UiTargetFormat::ResolveRtv(a_desc.Format);
 			auto* pso = draw.EnsurePipeline(engine.device, rtvFormat);
-			if (!pso) return false;
+			if (!pso) {
+				drawFailed.store(true, std::memory_order_release);
+				return false;
+			}
 			// Allocate before reserving a frame so failure leaves no unsubmitted read behind.
-			const auto frame = fullscreen->EnsureHeap(engine.device) ?
-				fullscreen->frames->RecordDraw(a_list, engine.device) : std::nullopt;
+			if (fullscreenFailed.load(std::memory_order_acquire)) return false;
+			if (!fullscreen->EnsureHeap(engine.device)) {
+				fullscreenFailed.store(true, std::memory_order_release);
+				return false;
+			}
+			const auto frame = fullscreen->frames->RecordDraw(a_list, engine.device);
+			if (!frame && frame.error() == SurfaceFrames::DrawError::Unavailable) {
+				fullscreenFailed.store(true, std::memory_order_release);
+				return false;
+			}
 			if (frame) {
 				std::scoped_lock lock(timelineMutex);
 				if (std::ranges::find(surfaceReaders, fullscreen) == surfaceReaders.end()) surfaceReaders.push_back(fullscreen);
@@ -628,6 +661,7 @@ namespace OSFUI
 		} else {
 			m_impl->fullscreen.reset();
 		}
+		m_impl->fullscreenFailed.store(false, std::memory_order_release);
 		m_impl->requestedFullscreen = m_impl->fullscreen ? m_impl->fullscreen->frames.get() : nullptr;
 		m_impl->drawRequested.store(m_impl->overlayVisible || m_impl->requestedFullscreen, std::memory_order_release);
 		REX::INFO("D3D12Compositor: fullscreen surface {}", m_impl->fullscreen ? "attached" : "detached");
@@ -636,7 +670,7 @@ namespace OSFUI
 	bool OverlayDrawRequested()
 	{
 		auto* self = static_cast<D3D12Compositor::Impl*>(g_overlay.load(std::memory_order_acquire));
-		return self && self->drawRequested.load(std::memory_order_acquire);
+		return self && self->drawRequested.load(std::memory_order_acquire) && !self->drawFailed.load(std::memory_order_acquire);
 	}
 
 	bool RecordOverlayIntoRenderTarget(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_buffer, const D3D12_RESOURCE_DESC& a_desc)
@@ -662,14 +696,24 @@ namespace OSFUI
 		m_impl->drawRequested.store(a_visible || m_impl->requestedFullscreen, std::memory_order_release);
 	}
 
+	bool D3D12Compositor::Failed() const
+	{
+		return (m_impl->setupAttempted && !m_impl->setupOk) || m_impl->drawFailed.load(std::memory_order_acquire);
+	}
+
+	bool D3D12Compositor::FullscreenFailed() const
+	{
+		return m_impl->fullscreenFailed.load(std::memory_order_acquire);
+	}
+
 	bool D3D12Compositor::RevealFrameReady(std::uint32_t a_width, std::uint32_t a_height) const
 	{
-		return m_impl->setupOk && m_impl->sharedRing.RevealFrameReady(*m_impl->frames, a_width, a_height);
+		return m_impl->setupOk && !Failed() && m_impl->sharedRing.RevealFrameReady(*m_impl->frames, a_width, a_height);
 	}
 
 	bool D3D12Compositor::PreparedFrameReady(std::uint32_t a_width, std::uint32_t a_height) const
 	{
-		if (!m_impl->setupOk) return false;
+		if (!m_impl->setupOk || Failed()) return false;
 		std::scoped_lock lock(m_impl->sharedRing.drawMutex);
 		const auto& ring = m_impl->sharedRing;
 		if (!ring.IsReady()) return false;

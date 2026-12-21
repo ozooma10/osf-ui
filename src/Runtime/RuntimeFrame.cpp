@@ -251,6 +251,22 @@ namespace OSFUI
 		}
 		if (m_compositor) {
 			m_compositor->Update(); // retire reads and adopt rings even while hidden
+#if !defined(OSFUI_GAME_SKYRIM)
+			if (m_compositor->Failed()) {
+				// Fullscreen surfaces also use this pipeline and hold pause independently of menus.
+				const bool fullscreen = m_surfaces.FullscreenActive();
+				if (fullscreen) m_surfaces.FinishInteraction("fullscreen-unavailable");
+				if (m_browserHostRecovery.PhaseValue() != BrowserHostRecovery::Phase::Disabled) {
+					OnRendererFailure({ .stage = "game-device", .description = "The D3D12 overlay cannot draw the game's UI target." });
+				} else if (fullscreen) {
+					ApplyViewPresentationPolicy();
+				}
+			} else if (m_surfaces.FullscreenActive() && m_compositor->FullscreenFailed()) {
+				// Only the fullscreen source failed. The HUD is still usable.
+				m_surfaces.FinishInteraction("fullscreen-unavailable");
+				ApplyViewPresentationPolicy();
+			}
+#endif
 		}
 		m_renderer->Update(); // starts a newly demanded host in this update
 		UpdatePendingOpen();
