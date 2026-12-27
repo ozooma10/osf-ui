@@ -185,6 +185,7 @@ if is_config("game", "skyrim") then
     -- Skyrim SE/AE/GOG port (OSK UI). Stages into dist/osk-ui/<backend>/ only.
     target("OSK UI")
         set_basename("OSKUI")
+        set_version("2.1.2")
         set_values("commonlib.plugin.install", false)
         add_defines("OSFUI_GAME_SKYRIM=1")
         add_defines("OSFUI_BROWSER_CEF=" .. (get_config("browser_backend") == "cef" and "1" or "0"))
