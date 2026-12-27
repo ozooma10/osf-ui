@@ -81,6 +81,7 @@ namespace OSFUI
 		std::uint32_t backBufferHeight{ 0 };
 		bool setupAttempted{ false };
 		bool setupOk{ false };
+		bool communityShaders{ false };
 
 		explicit Impl(std::shared_ptr<SharedFrameConsumer> a_frames)
 			: renderer(std::move(a_frames), [](std::string_view a_reason) {
@@ -163,9 +164,11 @@ namespace OSFUI
 				engine.Release();
 				return;
 			}
+			communityShaders = ::GetModuleHandleW(L"CommunityShaders.dll") != nullptr;
 			setupOk = true;
 			g_activeCompositor.store(this, std::memory_order_release);
-			REX::INFO("D3D11Compositor: armed (transport={})", Skyrim::ActiveTransportName(transport));
+			REX::INFO("D3D11Compositor: armed (transport={}, communityShaders={})",
+				Skyrim::ActiveTransportName(transport), communityShaders);
 		}
 
 		void OnPresent(IDXGISwapChain* a_swapChain)
@@ -173,7 +176,10 @@ namespace OSFUI
 			if (!setupOk || a_swapChain != engine.swapChain || !renderer.IsVisible()) return;
 			std::scoped_lock lock(rtvMutex);
 			if (!EnsureBackBufferRtvLocked(a_swapChain)) return;
-			(void)renderer.Composite(backBufferRtv, backBufferWidth, backBufferHeight);
+			// Draw once before chaining Present. CS owns the subsequent HDR conversion
+			// and the separate UI layer submitted to FidelityFX on generated frames.
+			auto* ui = communityShaders ? Skyrim::CommunityShadersView(*a_swapChain) : nullptr;
+			(void)renderer.Composite(backBufferRtv, backBufferWidth, backBufferHeight, ui);
 		}
 
 		static HRESULT STDMETHODCALLTYPE PresentHook(IDXGISwapChain* a_swapChain, UINT a_syncInterval, UINT a_flags)

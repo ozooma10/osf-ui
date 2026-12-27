@@ -19,6 +19,7 @@
 #include <Windows.h>
 #include <d3d11_4.h>
 #include <dxgi1_4.h>
+#include <REX/W32/Bridge.h>
 
 #include <atomic>
 #include <mutex>
@@ -34,6 +35,12 @@ namespace OSFUI::Skyrim
 		bool g_isDxvk{ false };
 		bool g_dxvkInteropReady{ false };
 		std::atomic_bool g_fallbackForced{ false };
+
+		const RE::BSGraphics::RendererWindow& CurrentWindow(const RE::BSGraphics::RendererData& data) noexcept
+		{
+			const auto* window = RE::BSGraphics::Renderer::GetCurrentRenderWindow();
+			return window ? *window : data.renderWindows[0];
+		}
 
 		void EnsureTransportProbed(ID3D11Device* a_device)
 		{
@@ -73,18 +80,15 @@ namespace OSFUI::Skyrim
 			return result;
 		}
 		auto& data = renderer->GetRuntimeData();
-		auto* rawDevice = reinterpret_cast<ID3D11Device*>(data.forwarder);
-		auto* rawContext = reinterpret_cast<ID3D11DeviceContext*>(data.context);
+		auto* rawDevice = REX::W32::AsReal(data.forwarder);
+		auto* rawContext = REX::W32::AsReal(data.context);
 		if (!rawDevice) {
-			rawDevice = reinterpret_cast<ID3D11Device*>(RE::BSGraphics::Renderer::GetDevice());
+			rawDevice = REX::W32::AsReal(RE::BSGraphics::Renderer::GetDevice());
 		}
 
-		auto* renderWin = RE::BSGraphics::Renderer::GetCurrentRenderWindow();
-		if (!renderWin) {
-			renderWin = &data.renderWindows[0];
-		}
-		auto* rawSwapChain = renderWin ? reinterpret_cast<IDXGISwapChain*>(renderWin->swapChain) : nullptr;
-		HWND hwnd = renderWin ? reinterpret_cast<HWND>(renderWin->hWnd) : nullptr;
+		const auto& window = CurrentWindow(data);
+		auto* rawSwapChain = REX::W32::AsReal(window.swapChain);
+		HWND hwnd = reinterpret_cast<HWND>(window.hWnd);
 
 		if (!rawDevice || !rawContext || !rawSwapChain) {
 			return result;
@@ -107,6 +111,17 @@ namespace OSFUI::Skyrim
 
 		EnsureTransportProbed(result.device);
 		return result;
+	}
+
+	ID3D11RenderTargetView* CommunityShadersView(IDXGISwapChain& swapChain) noexcept
+	{
+		auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+		if (!renderer) return nullptr;
+		const auto& data = renderer->GetRuntimeData();
+		if (REX::W32::AsReal(CurrentWindow(data).swapChain) != &swapChain) return nullptr;
+
+		// HDRDisplay::SetUIBuffer publishes the target used by Skyrim's own UI.
+		return REX::W32::AsReal(data.renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER].RTV);
 	}
 
 	HWND LocateSkyrimWindow()

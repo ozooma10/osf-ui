@@ -18,6 +18,8 @@
 #endif
 #include <Windows.h>
 #include <d3d11_4.h>
+#include <d3d12.h>
+#include <d3d11on12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
@@ -89,7 +91,7 @@ namespace
 		a_ctx->CopyResource(a_dst, src.Get());
 	}
 
-	std::array<std::uint8_t, 4> ReadBackRgba8Pixel(ID3D11Device* a_dev, ID3D11DeviceContext* a_ctx, ID3D11Texture2D* a_rt)
+	std::array<std::uint8_t, 4> ReadPixelBytes(ID3D11Device* a_dev, ID3D11DeviceContext* a_ctx, ID3D11Texture2D* a_rt)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
 		a_rt->GetDesc(&desc);
@@ -266,7 +268,7 @@ namespace
 		CHECK(restoredTopo == D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
 
 		// Verify exact premultiplied-over blend: out = src + dst * (1 - 128/255).
-		const auto px = ReadBackRgba8Pixel(consumerDev.device.Get(), consumerDev.context.Get(), rtTex.Get());
+		const auto px = ReadPixelBytes(consumerDev.device.Get(), consumerDev.context.Get(), rtTex.Get());
 		const double invA = 1.0 - (128.0 / 255.0);
 		const int expectR = static_cast<int>(std::lround(120.0 + 100.0 * invA));
 		const int expectG = static_cast<int>(std::lround(60.0 + 200.0 * invA));
@@ -285,6 +287,147 @@ namespace
 		CHECK(!consumer->HasReads());
 		ring.Acknowledge(lastSlot, lastSerial);
 		renderer.Shutdown();
+	}
+
+	// Exercise the CS presentation contract without loading Skyrim. The DX12
+	// translation layer exposes a stable wrapped target. HDR/FG can redirect
+	// only the framebuffer RTV to a separate premultiplied RGBA8 layer.
+	void TestCommunityShadersOn12(TextureRing::Transport transport)
+	{
+		ComPtr<IDXGIFactory4> factory;
+		ComPtr<IDXGIAdapter> adapter;
+		ComPtr<ID3D12Device> dx12;
+		ComPtr<ID3D12CommandQueue> queue;
+		const D3D12_COMMAND_QUEUE_DESC queueDesc{};
+		CHECK(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))));
+		CHECK(factory && SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))));
+		CHECK(adapter && SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dx12))));
+		CHECK(dx12 && SUCCEEDED(dx12->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue))));
+		if (!queue) return;
+		IUnknown* queues[]{ queue.Get() };
+		ComPtr<ID3D11Device> device;
+		ComPtr<ID3D11DeviceContext> context;
+		ComPtr<ID3D11On12Device> on12;
+		CHECK(SUCCEEDED(D3D11On12CreateDevice(dx12.Get(), D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+			nullptr, 0, queues, 1, 0, &device, &context, nullptr)));
+		CHECK(device && SUCCEEDED(device.As(&on12)));
+		if (!on12) return;
+
+		constexpr UINT kSize = 16;
+		D3D12_HEAP_PROPERTIES heap{};
+		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		desc.Width = desc.Height = kSize;
+		desc.DepthOrArraySize = desc.MipLevels = 1;
+		desc.SampleDesc.Count = 1;
+		desc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+		ComPtr<ID3D12Resource> scene12;
+		CHECK(SUCCEEDED(dx12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+			D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, IID_PPV_ARGS(&scene12))));
+		const D3D11_RESOURCE_FLAGS flags{ D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE };
+		ComPtr<ID3D11Texture2D> scene;
+		ComPtr<ID3D11RenderTargetView> sceneView;
+		CHECK(scene12 && SUCCEEDED(on12->CreateWrappedResource(scene12.Get(), &flags,
+			D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE, IID_PPV_ARGS(&scene))));
+		CHECK(scene && SUCCEEDED(device->CreateRenderTargetView(scene.Get(), nullptr, &sceneView)));
+		if (!sceneView) return;
+		WarpDevice producer;
+		const bool created = producer.Create();
+		CHECK(created);
+		if (!created) return;
+		auto frames = std::make_shared<SharedFrameConsumer>();
+		frames->SetPresentation(1, true);
+		D3D11OverlayRenderer renderer(frames);
+		const auto mode = transport == TextureRing::Transport::SharedGpu ?
+			ActiveTransport::NativeD3D11 : ActiveTransport::SharedMemory;
+		CHECK(renderer.Initialize(device.Get(), context.Get(), mode));
+		renderer.SetVisible(true);
+		TextureRing ring;
+		std::uint32_t slotIndex{};
+		std::uint64_t serial{};
+		WireRingToConsumer(ring, producer, *frames, transport, slotIndex, serial);
+		CHECK(!ring.Ensure(kSize, kSize));
+		const auto slot = ring.Acquire();
+		CHECK(slot);
+		if (!slot) return;
+		FillSolidBgra(producer.device.Get(), producer.context.Get(), ring.Texture(*slot), kSize, kSize, 30, 60, 120, 128);
+		CHECK(!ring.Publish(*slot, 1, true));
+		renderer.Update();
+		// Drivers without cross-API fence sharing must still display a static page.
+		if (frames->TakeSharedMemoryRequest()) {
+			CHECK(transport == TextureRing::Transport::SharedGpu);
+			CHECK(!ring.SwitchToSharedMemory());
+			renderer.Update();
+			CHECK(renderer.ActiveMode() == ActiveTransport::SharedMemory);
+		} else {
+			CHECK(renderer.ActiveMode() == mode);
+		}
+		for (int i = 0; i < 100 && !renderer.RevealFrameReady(kSize, kSize); ++i) ::Sleep(1);
+		CHECK(renderer.RevealFrameReady(kSize, kSize));
+
+		auto makeView = [](ID3D11Device& owner, UINT size, DXGI_FORMAT format) {
+			D3D11_TEXTURE2D_DESC spec{};
+			spec.Width = spec.Height = size;
+			spec.MipLevels = spec.ArraySize = spec.SampleDesc.Count = 1;
+			spec.Format = format;
+			spec.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+			ComPtr<ID3D11Texture2D> texture;
+			ComPtr<ID3D11RenderTargetView> view;
+			CHECK(SUCCEEDED(owner.CreateTexture2D(&spec, nullptr, &texture)));
+			CHECK(texture && SUCCEEDED(owner.CreateRenderTargetView(texture.Get(), nullptr, &view)));
+			return std::pair{ texture, view };
+		};
+		const auto [ui, uiView] = makeView(*device.Get(), kSize, DXGI_FORMAT_R8G8B8A8_UNORM);
+		const auto [nextUI, nextView] = makeView(*device.Get(), kSize, DXGI_FORMAT_R8G8B8A8_UNORM);
+		if (!uiView || !nextView) return;
+		constexpr float kClear[4]{};
+		constexpr std::array<std::uint8_t, 4> kBlank{};
+		constexpr std::array<std::uint8_t, 4> kOverlay{ 120, 60, 30, 128 };
+		const auto read = [&](ID3D11Texture2D* texture) {
+			return ReadPixelBytes(device.Get(), context.Get(), texture);
+		};
+		const auto draw = [&](ID3D11RenderTargetView* view) {
+			context->ClearRenderTargetView(sceneView.Get(), kClear);
+			CHECK(renderer.Composite(sceneView.Get(), kSize, kSize, view));
+		};
+
+		// Generation on: the scene stays HUD-free and UI alpha is preserved exactly.
+		ID3D11Resource* wrapped[]{ scene.Get() };
+		on12->AcquireWrappedResources(wrapped, 1);
+		context->ClearRenderTargetView(uiView.Get(), kClear);
+		draw(uiView.Get());
+		CHECK(read(ui.Get()) == kOverlay);
+		CHECK(read(scene.Get()) == kBlank);
+
+		// Pause, resize, an unrelated device and an HDR scene must never reuse
+		// the previous UI target. The normal back buffer is still drawable.
+		const auto oldSize = makeView(*device.Get(), kSize / 2, DXGI_FORMAT_R8G8B8A8_UNORM);
+		const auto other = makeView(*producer.device.Get(), kSize, DXGI_FORMAT_R8G8B8A8_UNORM);
+		const auto hdr = makeView(*device.Get(), kSize, DXGI_FORMAT_R16G16B16A16_FLOAT);
+		const std::array<ID3D11RenderTargetView*, 5> fallbackViews{
+			nullptr, sceneView.Get(), oldSize.second.Get(), other.second.Get(), hdr.second.Get()
+		};
+		for (auto* view : fallbackViews) {
+			draw(view);
+			CHECK(read(scene.Get()) != kBlank);
+		}
+
+		// Resume on a replacement layer, with existing translucent vanilla UI.
+		constexpr float kVanilla[4]{ 0, 64.f / 255.f, 0, 128.f / 255.f };
+		context->ClearRenderTargetView(nextView.Get(), kVanilla);
+		draw(nextView.Get());
+		const auto blended = read(nextUI.Get());
+		CHECK(blended[0] == 120 && blended[1] == 92 && blended[2] == 30 && blended[3] == 192);
+		CHECK(read(ui.Get()) == kOverlay);
+		CHECK(read(scene.Get()) == kBlank);
+		on12->ReleaseWrappedResources(wrapped, 1);
+		context->Flush();
+		renderer.Update();
+		CHECK(!frames->HasReads());
+		ring.Acknowledge(slotIndex, serial);
+		CHECK(SUCCEEDED(dx12->GetDeviceRemovedReason()));
 	}
 
 	void TestFailedSignalRetiresViaQueries()
@@ -393,6 +536,8 @@ int main()
 	TestCompositeTransport(TextureRing::Transport::SharedMemory, ActiveTransport::SharedMemory);
 	TestCompositeTransport(TextureRing::Transport::SharedGpu, ActiveTransport::NativeD3D11);
 	TestCompositeTransport(TextureRing::Transport::SharedGpu, ActiveTransport::NativeD3D11, true);
+	TestCommunityShadersOn12(TextureRing::Transport::SharedGpu);
+	TestCommunityShadersOn12(TextureRing::Transport::SharedMemory);
 	TestFailedSignalRetiresViaQueries();
 	TestFallbackSignalOnInvalidSharedHandle();
 	using namespace OSFUI::Skyrim;

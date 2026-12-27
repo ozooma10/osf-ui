@@ -526,6 +526,7 @@ for _, failedFence in ipairs({false, true}) do
             "src/Core/Json.cpp")
         if not failedFence then
             add_files("src/Skyrim/Composite/DxvkVulkanImporter.cpp")
+            add_syslinks("d3d12")
         end
         add_rules("osfui.overlay-shader")
         add_files("src/Composite/*.hlsl")

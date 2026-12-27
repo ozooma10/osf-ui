@@ -20,6 +20,7 @@
 #include <Windows.h>
 #include <d3d11_4.h>
 #include <dxgi1_4.h>
+#include <wrl/client.h>
 #include "Skyrim/Composite/D3D11Submission.h"
 
 #include <array>
@@ -38,6 +39,35 @@ namespace OSFUI::Skyrim
 
 		constexpr std::uintptr_t kImmediateListId = 1;
 		constexpr std::uintptr_t kImmediateQueueId = 1;
+
+		// Both CS HDR and the DX12 frame-generation proxy consume a full-size
+		// premultiplied SDR UI layer. Never blend browser pixels into an HDR scene
+		// texture, a stale pre-resize view, or another device's target.
+		bool IsCommunityShadersUI(ID3D11RenderTargetView& view, ID3D11DeviceContext& context,
+			std::uint32_t width, std::uint32_t height) noexcept
+		{
+			using Microsoft::WRL::ComPtr;
+			D3D11_RENDER_TARGET_VIEW_DESC desc{};
+			view.GetDesc(&desc);
+			if (desc.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || desc.Texture2D.MipSlice != 0 ||
+				desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) return false;
+
+			// Streamline can wrap the engine device pointer. Compare the devices
+			// reported by the immediate context and view instead.
+			ComPtr<ID3D11Device> contextDevice;
+			ComPtr<ID3D11Device> viewDevice;
+			context.GetDevice(&contextDevice);
+			view.GetDevice(&viewDevice);
+			if (!viewDevice || viewDevice.Get() != contextDevice.Get()) return false;
+
+			ComPtr<ID3D11Resource> resource;
+			ComPtr<ID3D11Texture2D> texture;
+			view.GetResource(&resource);
+			if (!resource || FAILED(resource.As(&texture))) return false;
+			D3D11_TEXTURE2D_DESC target{};
+			texture->GetDesc(&target);
+			return target.Width == width && target.Height == height;
+		}
 
 		// Preserves every D3D11 immediate-context binding touched by the overlay draw
 		// so Skyrim, ENB, Community Shaders, and ImGui see untouched pipeline state.
@@ -613,10 +643,11 @@ namespace OSFUI::Skyrim
 		return impl.frames->PreparationReady(impl.activeGeneration, *produced, a_width, a_height);
 	}
 
-	bool D3D11OverlayRenderer::Composite(ID3D11RenderTargetView* a_rtv, std::uint32_t a_width, std::uint32_t a_height)
+	bool D3D11OverlayRenderer::Composite(ID3D11RenderTargetView* backBuffer, std::uint32_t width,
+		std::uint32_t height, ID3D11RenderTargetView* communityShadersUI)
 	{
 		auto& impl = *m_impl;
-		if (!a_rtv || a_width == 0 || a_height == 0 || !IsVisible()) return false;
+		if (!backBuffer || !width || !height || !IsVisible()) return false;
 
 		std::scoped_lock lock(impl.drawMutex);
 		if (!impl.initialized || !impl.frames) return false;
@@ -665,11 +696,14 @@ namespace OSFUI::Skyrim
 			return false;
 		}
 
+		const bool useUI = communityShadersUI && communityShadersUI != backBuffer &&
+			IsCommunityShadersUI(*communityShadersUI, *impl.context, width, height);
+		auto* target = useUI ? communityShadersUI : backBuffer;
 		{
 			D3D11StateGuard guard(impl.context, impl.omUavCount);
-			const D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(a_width), static_cast<float>(a_height), 0.0f, 1.0f };
+			const D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f };
 			const FLOAT blendFactor[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
-			impl.context->OMSetRenderTargets(1, &a_rtv, nullptr);
+			impl.context->OMSetRenderTargets(1, &target, nullptr);
 			impl.context->RSSetViewports(1, &vp);
 			impl.context->RSSetState(impl.rasterizer);
 			impl.context->OMSetBlendState(impl.blend, blendFactor, 0xFFFFFFFFu);
@@ -691,8 +725,9 @@ namespace OSFUI::Skyrim
 
 		if (!impl.firstDrawLogged) {
 			impl.firstDrawLogged = true;
-			REX::INFO("D3D11OverlayRenderer: first overlay composite ({} slot {} serial {} -> {}x{})",
-				ActiveTransportName(impl.ringTransport), frame->sharedSlot, frame->frameIndex, a_width, a_height);
+			REX::INFO("D3D11OverlayRenderer: first overlay composite ({} slot {} serial {} -> {}x{}, target={})",
+				ActiveTransportName(impl.ringTransport), frame->sharedSlot, frame->frameIndex, width, height,
+				useUI ? "Community Shaders framebuffer" : "back buffer");
 		}
 		return true;
 	}

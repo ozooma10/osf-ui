@@ -63,6 +63,16 @@ If GPU import fails after startup, the game requests a new shared-memory ring fr
 
 Override transport behavior in `Data/SKSE/Plugins/OSKUI.ini` (`Transport=auto|d3d11|dxvk|shared-memory`, `DxvkVulkanInterop=true|false`).
 
+### Community Shaders, DX12, frame generation and HDR
+
+Leave `Transport=auto`. Both browser editions detect `CommunityShaders.dll` at compositor startup. Enable HDR and frame generation in Community Shaders where your renderer supports them. OSK UI follows the same target as Skyrim's UI for both native and Prisma views.
+
+On every visible game frame, OSK UI reads the current `kFRAMEBUFFER.RTV` before forwarding `Present`. [Community Shaders 2.1.5](https://github.com/community-shaders/skyrim-community-shaders/blob/v2.1.5/src/Features/HDRDisplay.cpp#L870-L923) can redirect that view alone to a separate RGBA8 layer. OSK UI blends premultiplied browser pixels there once. Community Shaders handles paper white, HDR encoding and UI composition for generated frames. The [D3D11On12 renderer](https://github.com/community-shaders/skyrim-community-shaders/blob/e81f9a50fe9a184957b62cfeb88b823a8076be92/src/D3D12Loader.cpp#L173-L196) also exposes a D3D11 view of its DX12 target.
+
+OSK UI keeps no reference to the redirected view between frames. If the view is missing, belongs to another device or window, or has the wrong size or format, OSK UI uses its ordinary back buffer. Changing browser transport only affects how pixels reach Skyrim.
+
+**Verification.** Run `xmake test "oskui-d3d11-overlay-tests/*"` on Windows for D3D11On12 pixel readback with a wrapped 10-bit scene and a separate UI layer. This test uses WARP and simulated target changes. For an in-game check, confirm `communityShaders=true` in the compositor startup log, then compare the same translucent HUD and menu with HDR and frame generation individually, together and off. Pan the camera, pause and resume, then resize. Check that text stays sharp, transparency and brightness match the other UI, and the overlay never disappears or draws twice.
+
 ## Authoring Views
 
 Place view folders under `Data/SKSE/Plugins/OSK/UI/views/<mod-id>/<view-name>/` with the same `manifest.json` format documented in [authoring.md](authoring.md). Load `/shared/oskui.js` (or `/shared/osfui.js` — `window.oskui` and `window.osfui` alias the same bridge).

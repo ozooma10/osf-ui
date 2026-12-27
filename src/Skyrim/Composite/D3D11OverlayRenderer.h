@@ -42,8 +42,9 @@ namespace OSFUI::Skyrim
 		[[nodiscard]] bool RevealFrameReady(std::uint32_t a_width, std::uint32_t a_height) const;
 		[[nodiscard]] bool PreparedFrameReady(std::uint32_t a_width, std::uint32_t a_height) const;
 
-		// Composites the latest ready frame into a_rtv. Returns true when a quad was drawn.
-		bool Composite(ID3D11RenderTargetView* a_rtv, std::uint32_t a_width, std::uint32_t a_height);
+		// All views are borrowed for this call. A valid CS UI layer replaces the scene target.
+		bool Composite(ID3D11RenderTargetView* backBuffer, std::uint32_t width, std::uint32_t height,
+			ID3D11RenderTargetView* communityShadersUI = nullptr);
 
 		[[nodiscard]] ActiveTransport ActiveMode() const noexcept;
 
